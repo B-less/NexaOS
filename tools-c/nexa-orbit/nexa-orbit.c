@@ -264,12 +264,18 @@ static void window_app(const char *app_id, char *out, size_t cap)
 {
     GDesktopAppInfo *i = app_info(app_id);
     const char *al = alias_of(app_id), *wm;
+    /* Store apps: the window says "<id>", the broker installed
+     * nexa-<id>.desktop (older installs have no StartupWMClass). */
+    char store[ORBIT_ID_LEN + 8] = "";
+    if (strncmp(app_id, "nexa-", 5)) snprintf(store, sizeof store, "nexa-%.*s", ORBIT_ID_LEN - 6, app_id);
     if (i) {
         snprintf(out, cap, "%s", app_id);
     } else if (al && (i = app_info(al))) {
         snprintf(out, cap, "%s", al);
     } else if (O.wmclass && (wm = g_hash_table_lookup(O.wmclass, app_id))) {
         snprintf(out, cap, "%s", wm);
+    } else if (store[0] && (i = app_info(store))) {
+        snprintf(out, cap, "%s", store);
     } else {
         snprintf(out, cap, "%s", app_id);
     }
