@@ -11,6 +11,13 @@
 - The initramfs no longer carries GPU firmware (up to ~27 MB less for GRUB
   to read on AMD machines).
 
+### Apps
+- Nexa AI answers faster: replies stream in word by word (on-device and
+  Claude), and file results reach the model as short text instead of
+  indented JSON, so on the on-device model the answer about a 41-file
+  folder starts after ~20 s instead of ~85 s. Slips like `~Downloads`,
+  `/Downloads` and searching from `/` now mean the home folders.
+
 ## 3.2.0 (2026-10-12)
 
 Everything since the 3.1.0 import. Tested in QEMU (BIOS and UEFI); the

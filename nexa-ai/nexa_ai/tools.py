@@ -273,7 +273,10 @@ def write_text_file(args):
 
 
 def search_files(args):
-    return _hands("search", {"pattern": args.get("query", ""), "path": args.get("root") or "~"})
+    # The small model asks for root "/" when it means "everywhere": for the
+    # assistant that is the home folder.
+    root = args.get("root")
+    return _hands("search", {"pattern": args.get("query", ""), "path": "~" if root in (None, "", "/") else root})
 
 
 def move_file(args):

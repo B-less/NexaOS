@@ -53,6 +53,36 @@ def request(method, path, body=None, timeout=600):
     return payload
 
 
+def stream(method, path, body, timeout=600):
+    """Like request(), for a streamed answer: yields the response's lines
+    (bytes) as they arrive. An error status raises MindError as request() does."""
+    conn = _UnixHTTPConnection(SOCKET, timeout)
+    try:
+        try:
+            conn.request(method, path, body=json.dumps(body), headers={"Content-Type": "application/json"})
+            resp = conn.getresponse()
+        except (OSError, http.client.HTTPException) as e:
+            raise MindUnreachable(f"Nexa Mind isn't reachable: {e}")
+        if resp.status != 200:
+            data = resp.read()
+            try:
+                payload = json.loads(data or b"null")
+            except ValueError:
+                payload = None
+            detail = payload.get("error") if isinstance(payload, dict) else f"HTTP {resp.status}"
+            raise MindError(resp.status, f"Nexa Mind: {detail}")
+        try:
+            while True:
+                line = resp.readline()
+                if not line:
+                    return
+                yield line
+        except (OSError, http.client.HTTPException) as e:
+            raise MindUnreachable(f"Nexa Mind stopped answering: {e}")
+    finally:
+        conn.close()
+
+
 def status():
     """The service's status dict, or None if it isn't running."""
     try:

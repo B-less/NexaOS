@@ -11,7 +11,7 @@ import json
 import uuid
 
 from nexa_common import mind
-from .client import ApiError, NetworkError
+from .client import ApiError, NetworkError, sse_events
 
 # A laptop CPU reads prompts at ~40 tokens/s (docs/NEXA_MIND.md), so the
 # local model gets a short system prompt and only the most useful tools.
@@ -81,13 +81,50 @@ def from_openai(resp):
     return {"content": content, "stop_reason": stop}
 
 
-def create_message(api_key, model, system, messages, tools, max_tokens=LOCAL_MAX_TOKENS, timeout=600):
+def create_message(api_key, model, system, messages, tools, max_tokens=LOCAL_MAX_TOKENS, timeout=600, on_text=None):
     """Same contract as client.create_message; api_key is ignored (the
-    socket's permissions and the service's peer check do the access control)."""
+    socket's permissions and the service's peer check do the access control).
+    With on_text, the answer streams in: on_text(0, s) for each piece of text."""
     oa_messages, oa_tools = to_openai(system, messages, tools)
     body = {"messages": oa_messages, "max_tokens": min(max_tokens, LOCAL_MAX_TOKENS), "temperature": 0.3}
     if oa_tools:
         body["tools"] = oa_tools
     if model:
         body["model"] = model
-    return from_openai(_request("POST", "/v1/chat/completions", body, timeout=timeout))
+    if not on_text:
+        return from_openai(_request("POST", "/v1/chat/completions", body, timeout=timeout))
+    body["stream"] = True
+    try:
+        return from_openai(join_stream(mind.stream("POST", "/v1/chat/completions", body, timeout), on_text))
+    except mind.MindUnreachable as e:
+        raise NetworkError(str(e))
+    except mind.MindError as e:
+        raise ApiError(str(e))
+
+
+def join_stream(lines, on_text):
+    """OpenAI-style streamed chunks -> the one completion they add up to
+    (text and tool calls), calling on_text as text arrives."""
+    text, calls, finish = [], {}, None
+    for chunk in sse_events(l for l in lines if not l.startswith(b"data: [DONE]")):
+        if "error" in chunk:
+            err = chunk["error"]
+            raise ApiError(f"Nexa Mind: {err.get('message', err) if isinstance(err, dict) else err}")
+        for choice in chunk.get("choices") or []:
+            delta = choice.get("delta") or {}
+            if delta.get("content"):
+                text.append(delta["content"])
+                on_text(0, delta["content"])
+            for tc in delta.get("tool_calls") or []:
+                c = calls.setdefault(tc.get("index", 0), {"id": None, "name": "", "arguments": ""})
+                c["id"] = tc.get("id") or c["id"]
+                fn = tc.get("function") or {}
+                c["name"] += fn.get("name") or ""
+                c["arguments"] += fn.get("arguments") or ""
+            finish = choice.get("finish_reason") or finish
+    msg = {"content": "".join(text)}
+    if calls:
+        msg["tool_calls"] = [{"id": c["id"], "type": "function",
+                              "function": {"name": c["name"], "arguments": c["arguments"]}}
+                             for _, c in sorted(calls.items())]
+    return {"choices": [{"message": msg, "finish_reason": finish}]}

@@ -241,6 +241,23 @@ Documents/, Downloads/ …"), so the model corrects itself instead of asking
 the user. Both came from the first test on the HP, where "tidy my
 Downloads" failed on a live system without a Downloads folder (every home
 now starts with Desktop, Documents, Downloads, Music, Pictures, Videos).
+The small model's other slips are read the way it meant them: `~Downloads`
+is `~/Downloads`, and `/Downloads` is `~/Downloads` when the system has no
+`/Downloads` (a path whose first folder exists on the system keeps its
+meaning, and is refused outside home); a search with root `/` searches home.
+
+**Faster replies.** The answer streams: the assistant window shows the
+words as the model writes them (Nexa Mind and Claude alike), instead of
+nothing until the whole reply is done. Tool results reach the model as
+short text (`nexa_ai/brief.py`): names grouped under their folder, lists
+cut at 25 files or 40 folder entries with the rest counted, file contents
+as plain text, other results as compact JSON. Indented JSON had the model
+read 2-4 times as much before it could answer; a tidy plan stays complete
+because `apply_moves` needs every move back. Measured with the default
+model (Qwen2.5 1.5B, 4 CPU threads), same questions, before and after:
+"what's in my Downloads folder" (41 files) first words at 19-23 s instead
+of an empty wait of 82-89 s; "which files are duplicates" 11-12 s instead
+of 15-37 s; "find my invoice files" 7-13 s instead of 11-20 s.
 
 The on-device model gets a core set of 10 tools plus topic groups chosen
 from what the user has said in the conversation (network, tidying,
