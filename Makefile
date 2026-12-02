@@ -32,7 +32,7 @@ ROOTFS_RELDIR := $(patsubst $(BASE_DIR)/%,%,$(ROOTFS_DIR))
 DIST_RELDIR := $(patsubst $(BASE_DIR)/%,%,$(DIST_DIR))
 
 .PHONY: help all clean distclean setup build boot iso package docker ci test docs
-.PHONY: kernel rootfs disk initramfs apps nexa-apps gui-apps stage-gui-rootfs install-deps check-env refresh native test-native test-files-app test-desktop-card test-titlebar test-store-app publish-store iconset test-theme-live test-desktop-drives preload-map test-nexa-later test-settings-devices test-editor-app test-viewer-app test-pdf-app test-music-app test-browser-features test-photos-app test-intent test-backup-app test-mail-app test-constellation test-voice
+.PHONY: test-kernel-modules kernel rootfs disk initramfs apps nexa-apps gui-apps stage-gui-rootfs install-deps check-env refresh native test-native test-files-app test-desktop-card test-titlebar test-store-app publish-store iconset test-theme-live test-desktop-drives preload-map test-nexa-later test-settings-devices test-editor-app test-viewer-app test-pdf-app test-music-app test-browser-features test-photos-app test-intent test-backup-app test-mail-app test-constellation test-voice
 .SECONDARY:
 
 # ============================================================================
@@ -403,6 +403,12 @@ test-theme-live: nexa-apps
 # The Nexa Store window against the real engine and signed catalogues.
 test-store-app: native nexa-apps
 	@sh scripts/test-store-app.sh
+
+# The GPU drivers as signed modules, in QEMU with Alpine's kmod: signatures
+# enforced (an unsigned module refused), depmod aliases, modprobe of each,
+# blacklists honoured, and the real nexa-gpu service. Needs `make kernel`.
+test-kernel-modules:
+	@sh scripts/test-kernel-modules.sh
 
 # The window buttons (minimize / maximize / close) of NexaOS apps and of the
 # Video Player clicked with a virtual mouse in a headless Sway.
