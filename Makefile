@@ -102,11 +102,19 @@ kernel: setup
 	@# has no pipefail, so the build's own exit status goes through a file
 	@# (it used to say "Kernel built" and copy the old bzImage).
 	@cd $(KERNEL_DIR)/linux-$(KERNEL_VERSION) && \
-		{ $(MAKE) -j$(PARALLEL_JOBS) bzImage 2>&1; echo $$? > $(BUILD_DIR)/.kernel-status; } | tee -a $(BUILD_LOG); \
+		{ $(MAKE) -j$(PARALLEL_JOBS) bzImage modules 2>&1; echo $$? > $(BUILD_DIR)/.kernel-status; } | tee -a $(BUILD_LOG); \
 		status=$$(cat $(BUILD_DIR)/.kernel-status); rm -f $(BUILD_DIR)/.kernel-status; \
 		if [ "$$status" != 0 ]; then echo "$(COLOR_RED)✗ Kernel build failed (see above)$(COLOR_RESET)"; exit 1; fi
 	@cp $(KERNEL_DIR)/linux-$(KERNEL_VERSION)/arch/x86/boot/bzImage $(DIST_DIR)/bzImage
-	@echo "$(COLOR_GREEN)✓ Kernel built: $(DIST_DIR)/bzImage$(COLOR_RESET)"
+	@# Loadable drivers (the GPU ones), signed at build time with a key made
+	@# in the kernel tree (certs/signing_key.pem, never copied out): the
+	@# kernel refuses any module not signed with it (MODULE_SIG_FORCE).
+	@# build-disk-image.sh copies them into the system and indexes them.
+	@rm -rf $(DIST_DIR)/modules
+	@cd $(KERNEL_DIR)/linux-$(KERNEL_VERSION) && \
+		$(MAKE) -s modules_install INSTALL_MOD_PATH=$(DIST_DIR)/modules INSTALL_MOD_STRIP=1 DEPMOD=true
+	@rm -f $(DIST_DIR)/modules/lib/modules/*/build $(DIST_DIR)/modules/lib/modules/*/source
+	@echo "$(COLOR_GREEN)✓ Kernel built: $(DIST_DIR)/bzImage, modules in $(DIST_DIR)/modules$(COLOR_RESET)"
 
 # ============================================================================
 # CORE BINARIES

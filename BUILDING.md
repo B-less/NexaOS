@@ -26,9 +26,12 @@ Boot key (below), it starts with Secure Boot on. Never clear a PC's Secure
 Boot keys for it: Windows then won't start (docs/SECURE_BOOT.md).
 
 The kernel source lives in `kernel/linux-6.18.33`; its config is
-`kernel.config.6.18.33` (copy it to `.config` there). The kernel is
-monolithic (no modules): every driver, including WiFi, Bluetooth, WireGuard
-and graphics, is built in.
+`kernel.config.6.18.33` (copy it to `.config` there). Nearly every driver,
+including WiFi, Bluetooth and WireGuard, is built in; the GPU drivers (i915,
+xe, amdgpu, nouveau) are signed modules. `make kernel` builds both and puts
+the modules in `dist/modules`, which `make disk` copies into the system and
+indexes (depmod). The signing key is made in the kernel tree on the first
+build (`certs/signing_key.pem`) and never leaves it.
 
 ## Everyday rebuilds
 
@@ -90,7 +93,8 @@ the `setup` step of `make kernel` cannot write there. If `make kernel` fails at
 `setup`, build the kernel directly:
 
 ```bash
-cd kernel/linux-6.18.33 && make -j"$(nproc)" bzImage && cp arch/x86/boot/bzImage ../../dist/bzImage
+cd kernel/linux-6.18.33 && make -j"$(nproc)" bzImage modules && cp arch/x86/boot/bzImage ../../dist/bzImage \
+  && rm -rf ../../dist/modules && make modules_install INSTALL_MOD_PATH="$PWD/../../dist/modules" INSTALL_MOD_STRIP=1 DEPMOD=true
 ```
 
 ## Testing

@@ -102,14 +102,14 @@ Status as of 2026-10-11. Legend:
 - [~] Alpine 3.19 is end-of-life: moving to 3.24.2 (see Roadmap)
 - [ ] Package server URL is QEMU-only (`PKG_SERVER_URL=http://10.0.2.2:8080`, plain HTTP)
 
-## 11. Real-hardware drivers (kernel is monolithic, so each needs a rebuild)
+## 11. Real-hardware drivers (built in, except the GPU drivers: signed modules)
 
-- [~] (config done 2026-10-11, needs kernel build + real-PC test) GPU: no `DRM_I915`/`DRM_XE`/`DRM_AMDGPU`/`DRM_NOUVEAU`, so real PCs get only the UEFI framebuffer (fixed resolution, no brightness, CPU rendering); BIOS-mode boots may get no graphics
+- [~] (2026-12-02: kernel + modules build, boots in QEMU; needs `make disk` + real-PC test) GPU: i915, xe, amdgpu and nouveau are signed loadable modules (`MODULE_SIG_FORCE`), loaded before the desktop by `nexa-gpu`; firmware (incl. `linux-firmware-xe`, `linux-firmware-nvidia`) comes from the system disk. Was: no GPU drivers, so real PCs got only the UEFI framebuffer
 - [~] (config done) Ethernet: no `R8169` (Realtek, the most common), no `IGB`
 - [~] (config done; Broadcom/Realtek/MediaTek/Atheros firmware added) WiFi: only Intel (`IWLWIFI`) and `ATH9K`; no Realtek `RTW88/RTW89`, MediaTek `MT7921E/MT7925E`, Atheros `ATH10K/11K/12K`, Broadcom `BRCMFMAC`
 - [~] (config done, incl. `PINCTRL`, `PCI_MSI` which was also off) Laptop touchpads: no `I2C_HID_ACPI`, `HID_MULTITOUCH`, `I2C_DESIGNWARE_*`
-- [ ] Still missing: Bluetooth (needs bluez + UI too), Intel SOF audio (firmware at probe), NVIDIA (`nouveau`), Intel Lunar Lake+ (`xe`). Done: webcam, backlight, card readers, VMD, laptop hotkeys. Was: no Bluetooth, webcam (`MEDIA_SUPPORT`), backlight (`BACKLIGHT_CLASS_DEVICE`), Intel SOF audio
-- [~] i915/amdgpu firmware copied into the initramfs (needs rebuild). Firmware is from 20240312, so GPUs newer than early 2024 may fail until Alpine is upgraded
+- [ ] Still missing: Bluetooth (needs bluez + UI too), Intel SOF audio (firmware at probe), (NVIDIA `nouveau` and Intel Lunar Lake+ `xe`: now modules, see above). Done: webcam, backlight, card readers, VMD, laptop hotkeys. Was: no Bluetooth, webcam (`MEDIA_SUPPORT`), backlight (`BACKLIGHT_CLASS_DEVICE`), Intel SOF audio
+- [ ] i915/amdgpu firmware in the initramfs is no longer needed (the GPU drivers are modules, loaded after the system disk is mounted): drop `initramfs-i915/amdgpu.cpio` from the initramfs build, the ISO and installed GRUB entries to shorten boot. Firmware is now from 20260519 (Alpine 3.24)
 
 ## 12. Apps
 

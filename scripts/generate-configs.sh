@@ -381,7 +381,8 @@ description="Start the Nexa desktop sessions"
 depend() {
     need localmount
     use dbus seatd
-    after devfs
+    # nexa-gpu: the real graphics driver owns the screen before the desktop opens it.
+    after devfs nexa-gpu
 }
 
 # nexa-sessiond (Rust) runs everyone's desktop: the first person's at
@@ -450,6 +451,40 @@ SWAY_EOF
     # "video", which "user" is a member of.
     [ -x "$MNT_DIR/etc/init.d/udev" ] && ln -sf /etc/init.d/udev "$MNT_DIR/etc/runlevels/default/udev"
     [ -x "$MNT_DIR/etc/init.d/udev-trigger" ] && ln -sf /etc/init.d/udev-trigger "$MNT_DIR/etc/runlevels/default/udev-trigger"
+
+    # The GPU drivers (i915, xe, amdgpu, nouveau) are loadable modules, so
+    # their firmware comes from the system disk and a machine only loads its
+    # own. udev's coldplug would load them too, but in the background: the
+    # desktop could start on the firmware framebuffer (simpledrm) and lose it
+    # a moment later when the real driver takes the screen over. This loads
+    # the driver of each display adapter first, then lets udev finish making
+    # its device nodes, and the desktop waits for it. With "nomodeset" (the
+    # safe graphics boot entry) the drivers decline and simpledrm stays.
+    cat > "$MNT_DIR/etc/init.d/nexa-gpu" << 'GPU_EOF'
+#!/sbin/openrc-run
+description="Load the graphics driver before the desktop starts"
+
+depend() {
+    need udev
+    after udev-trigger
+    before sway
+}
+
+start() {
+    ebegin "Loading the graphics driver"
+    local d
+    for d in /sys/bus/pci/devices/*; do
+        case "$(cat "$d/class" 2>/dev/null)" in 0x03*) ;; *) continue ;; esac
+        # Already driven (a built-in driver, or udev was quicker).
+        [ -e "$d/driver" ] && continue
+        modprobe -b -q "$(cat "$d/modalias")" 2>/dev/null || true
+    done
+    udevadm settle -t 10 2>/dev/null || true
+    eend 0
+}
+GPU_EOF
+    chmod +x "$MNT_DIR/etc/init.d/nexa-gpu"
+    ln -sf /etc/init.d/nexa-gpu "$MNT_DIR/etc/runlevels/default/nexa-gpu"
     chown -R user:user "$MNT_DIR/home/user" 2>/dev/null || true
 
     echo "[*] Generating network (DHCP) service..."
