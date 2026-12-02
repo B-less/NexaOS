@@ -79,6 +79,11 @@ for fwdir in i915 amdgpu; do
         cp -a "$ROOTFS_DIR/lib/firmware/$fwdir" "$FW_STAGE/$fwdir/lib/firmware/"
     fi
 done
+# xe (Intel Lunar Lake and newer) keeps its GuC/HuC firmware in xe/, and
+# ships in the same archive as i915 so the Intel boot entry loads it.
+if [ -d "$ROOTFS_DIR/lib/firmware/xe" ]; then
+    cp -a "$ROOTFS_DIR/lib/firmware/xe" "$FW_STAGE/i915/lib/firmware/"
+fi
 # Intel Wi-Fi firmware too: iwlwifi is built into the kernel and looks for
 # its firmware the moment it finds the card, before the system disk is
 # there - without it here, Wi-Fi depended on re-probing the card later (a
