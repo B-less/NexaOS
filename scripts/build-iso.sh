@@ -217,6 +217,21 @@ search --no-floppy --file /boot/nexa-live.id --set=root --hint="$bootdev"
 CFG_EOF
 [ -n "$GV_ENFORCE" ] && printf 'set check_signatures=enforce\nexport check_signatures\n' >> "$STAGE/embedded.cfg"
 printf 'configfile ($root)/boot/grub/grub.cfg\n' >> "$STAGE/embedded.cfg"
+# Only reached when the menu didn't load (a Dell with Secure Boot off ended
+# at a bare "grub>" with no clue why). Once more without the hint, in case it
+# pointed at the wrong drive, then say what happened and how to go on, so the
+# person sees more than a prompt and can report what GRUB saw.
+cat >> "$STAGE/embedded.cfg" << 'CFG_EOF'
+search --no-floppy --file /boot/nexa-live.id --set=root
+configfile ($root)/boot/grub/grub.cfg
+echo "NexaOS couldn't open its start menu on this USB stick."
+echo "  GRUB started from: $cmdpath"
+echo "  It looked for the menu on: ($root)"
+echo "To start by hand: type  ls  to list the drives, then for each one, e.g. (hd1,msdos1):"
+echo "  ls (hd1,msdos1)/boot/    (the stick has nexa-live.id there)"
+echo "  configfile (hd1,msdos1)/boot/grub/grub.cfg"
+echo "Please report what this screen and  ls  show."
+CFG_EOF
 # One GRUB image with every module it needs built in (`grub-mkimage`, not
 # a standalone image with modules in a memdisk): with Secure Boot on, GRUB
 # refuses to load module files, so nothing may need loading. Only the
