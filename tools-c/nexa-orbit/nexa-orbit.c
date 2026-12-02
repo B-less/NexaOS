@@ -52,6 +52,7 @@
 #define FOLD_LINE 4.0   /* width of the line of light when folded */
 #define FOLD_HIT 6      /* how far from the edge the folded line takes the pointer */
 #define LAUNCH_S 8.0    /* stop showing "starting" if no window comes by then */
+#define TIMED_S 60.0    /* a start is timed up to this long (a first start from a USB stick can be slow) */
 #define KEY_IDLE_S 20   /* give the keyboard back after this long without a key */
 #define MAX_PROCS 8192
 
@@ -67,6 +68,9 @@ struct item {
     unsigned long long ticks;
     gint64 ticks_at;            /* when ticks was read (us), 0 = never */
     gint64 launched;            /* us, 0 = not starting */
+    gint64 timed_at;            /* us, when a start being timed began; 0 = none
+                                   (a second copy of a running app isn't timed) */
+    int starts;                 /* timed starts since the Dock started (this session) */
 };
 
 static struct {
@@ -384,6 +388,31 @@ static void rebuild(void)
 
 static void write_state(void);
 
+/* How long the app took from the click to its first window, for Nexa
+ * Pulse (nexa-boottime report): appended to
+ * ~/.local/state/nexa/app-starts.tsv as "epoch<TAB>id<TAB>ms<TAB>first",
+ * first = 1 for its first start in this session, when its files may still
+ * have to come from the disk. nexa-boottime keeps the file short. */
+static void record_start(struct item *it, gint64 now_us)
+{
+    if (!it->timed_at || !it->id[0]) return;
+    const char *state = g_getenv("XDG_STATE_HOME");
+    gchar *dir = state && *state ? g_build_filename(state, "nexa", NULL)
+                                 : g_build_filename(g_get_home_dir(), ".local", "state", "nexa", NULL);
+    gchar *path = g_build_filename(dir, "app-starts.tsv", NULL);
+    g_mkdir_with_parents(dir, 0700);
+    FILE *f = fopen(path, "a");
+    if (f) {
+        fprintf(f, "%lld\t%s\t%lld\t%d\n", (long long)(g_get_real_time() / G_USEC_PER_SEC), it->id,
+                (long long)((now_us - it->timed_at) / 1000), it->starts == 0);
+        fclose(f);
+    }
+    it->starts++;
+    it->timed_at = 0;
+    g_free(path);
+    g_free(dir);
+}
+
 static void apply_windows(void)
 {
     for (int i = 0; i < O.n; i++) O.it[i].running = O.it[i].focused = O.it[i].urgent = O.it[i].minimized = O.it[i].nwin = 0;
@@ -399,6 +428,7 @@ static void apply_windows(void)
         it->focused |= O.wins[w].focused;
         it->urgent |= O.wins[w].urgent;
         minimized[i] += O.wins[w].minimized;
+        record_start(it, g_get_monotonic_time());
         it->launched = 0;  /* its window is here */
     }
     for (int i = 0; i < O.n; i++) {
@@ -503,6 +533,7 @@ static gboolean every_2s(gpointer d)
     double t = now_s();
     for (int i = 1; i < O.n; i++) {
         any |= O.it[i].running;
+        if (O.it[i].timed_at && t - O.it[i].timed_at / 1e6 > TIMED_S) O.it[i].timed_at = 0;
         if (O.it[i].launched && t - O.it[i].launched / 1e6 > LAUNCH_S) {
             O.it[i].launched = 0;
             gtk_widget_queue_draw(O.area);
@@ -599,6 +630,7 @@ static void launch(struct item *it)
         w->started = g_get_monotonic_time();
         g_child_watch_add(pid, child_done, w);
         it->launched = g_get_monotonic_time();
+        it->timed_at = it->running ? 0 : it->launched;
         start_anim();
     } else {
         g_printerr("nexa-orbit: couldn't start %s: %s\n", it->id, err->message);

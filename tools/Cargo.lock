@@ -515,6 +515,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexa-boottime"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde_json",
+]
+
+[[package]]
 name = "nexa-brokerd"
 version = "0.1.0"
 dependencies = [

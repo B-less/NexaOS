@@ -164,6 +164,10 @@ if grep -qw splash /proc/cmdline 2>/dev/null && [ -x /bin/bootsplash ]; then
     exec >/dev/kmsg 2>&1
 fi
 splash() { [ -n "$SPLASH" ] && /bin/bootsplash "$@" >/dev/null 2>&1; return 0; }
+# Boot timing marks: the kernel timestamps them; nexa-boottime reads them
+# back from the kernel log once the system is up.
+bootmark() { echo "nexa-boot: $1" > /dev/kmsg 2>/dev/null; return 0; }
+bootmark initramfs
 splash 5 "Starting NexaOS..."
 
 ensure_block_node() {
@@ -197,6 +201,8 @@ try_mount_root() {
         if [ -x /mnt/root/sbin/init ]; then
             echo "[INIT] Found /sbin/init, executing switch_root..."
             splash 35 "Starting services..."
+            bootmark root-found
+            bootmark switch-root
             exec switch_root /mnt/root /sbin/init
         fi
         echo "[INIT] ERROR: /sbin/init not found in /mnt/root"
@@ -395,6 +401,7 @@ if [ -n "$LIVE_DEV" ] && [ -f /mnt/cdrom/nexa.img ]; then
             -o lowerdir=/mnt/lower,upperdir="$UPPER",workdir="$WORK" \
             /mnt/root 2>/dev/null; then
             echo "[INIT] Live overlay mounted"
+            bootmark root-found
             if [ -n "$PERSIST_DEV" ]; then
                 # /home lives on the partition itself (not in system-<id>),
                 # seeded from the image the first time.
@@ -414,6 +421,7 @@ if [ -n "$LIVE_DEV" ] && [ -f /mnt/cdrom/nexa.img ]; then
                     || echo "[INIT] WARN: could not move live medium mount"
                 echo "[INIT] Found /sbin/init, executing switch_root (live)..."
                 splash 35 "Starting services..."
+                bootmark switch-root
                 exec switch_root /mnt/root /sbin/init
             fi
             echo "[INIT] ERROR: /sbin/init not found in live overlay"

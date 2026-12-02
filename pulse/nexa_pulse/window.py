@@ -37,6 +37,8 @@ treeview header button { background-image: none; background-color: @nexa_surface
 #why-possible { color: @nexa_muted; border: 1px solid @nexa_muted; border-radius: 8px; padding: 0 7px; font-size: 8pt; }
 #why-text { color: @nexa_text; }
 #why-evidence { color: @nexa_muted; font-size: 8pt; }
+#step-name { color: @nexa_text; }
+#step-time { color: @nexa_muted; font-feature-settings: "tnum"; }
 #why-row { background-image: none; background-color: @nexa_surface; border-radius: 10px; }
 """
 
@@ -112,6 +114,47 @@ class Graph(Gtk.DrawingArea):
         return False
 
 
+class Bars(Gtk.DrawingArea):
+    """Boot steps as one bar split into parts (stacked=True), or one bar per
+    boot, oldest on the left (stacked=False)."""
+
+    def __init__(self, stacked, height):
+        super().__init__()
+        self.stacked = stacked
+        self.values = []
+        self.set_size_request(-1, height)
+        self.connect("draw", self._draw)
+
+    def set_values(self, values):
+        self.values = [max(float(v), 0.0) for v in values]
+        self.queue_draw()
+
+    def _draw(self, widget, cr):
+        w, h = widget.get_allocated_width(), widget.get_allocated_height()
+        colours = _accents()
+        total = sum(self.values) if self.stacked else max(self.values, default=0)
+        if total <= 0:
+            return False
+        if self.stacked:
+            x = 0.0
+            for i, v in enumerate(self.values):
+                part = v / total * w
+                cr.set_source_rgba(*colours[i % 2], 0.95 if i % 2 == 0 else 0.75)
+                cr.rectangle(x, 0, max(part - 2, 1), h)
+                cr.fill()
+                x += part
+        else:
+            gap = 6
+            bar = min(28.0, (w - gap * (len(self.values) - 1)) / max(len(self.values), 1))
+            for i, v in enumerate(self.values):
+                bh = max(v / total * (h - 2), 2)
+                newest = i == len(self.values) - 1
+                cr.set_source_rgba(*colours[0], 0.95 if newest else 0.45)
+                cr.rectangle(i * (bar + gap), h - bh, bar, bh)
+                cr.fill()
+        return False
+
+
 class Card(Gtk.Box):
     def __init__(self, title, graph):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
@@ -160,6 +203,8 @@ class PulseWindow(Gtk.Window):
         self.notebook.append_page(self._processes_page(), Gtk.Label(label="Processes"))
         self.notebook.append_page(self._performance_page(), Gtk.Label(label="Performance"))
         self.notebook.append_page(self._why_page(), Gtk.Label(label="Why?"))
+        self.notebook.append_page(self._startup_page(), Gtk.Label(label="Startup"))
+        self.notebook.connect("switch-page", lambda _n, page, _i: page is self._startup_box and self.load_startup())
         self.add(self.notebook)
         self.connect("key-press-event", self._on_key)
 
@@ -383,6 +428,120 @@ class PulseWindow(Gtk.Window):
         self._why_list.show_all()
         return False
 
+    # ---- Startup ---------------------------------------------------------
+
+    def _startup_page(self):
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        page.set_border_width(14)
+        self._startup_box = page
+        head = Gtk.Box(spacing=8)
+        self._boot_total = Gtk.Label(xalign=0)
+        self._boot_total.set_name("card-value")
+        head.pack_start(self._boot_total, True, True, 0)
+        refresh = self._toolbtn("Refresh", lambda *_: self.load_startup(), None)
+        head.pack_end(refresh, False, False, 0)
+        page.pack_start(head, False, False, 0)
+        self._boot_trend = Gtk.Label(xalign=0, wrap=True)
+        self._boot_trend.set_name("card-detail")
+        page.pack_start(self._boot_trend, False, False, 0)
+
+        card = Card("This boot, from power on to the lock screen", Bars(stacked=True, height=18))
+        self._steps_bar = card.graph
+        self._steps_grid = Gtk.Grid(column_spacing=16, row_spacing=2)
+        card.pack_start(self._steps_grid, False, False, 0)
+        card.value.destroy()
+        card.detail.destroy()
+        page.pack_start(card, False, False, 0)
+
+        self._history_card = Card("Recent boots", Bars(stacked=False, height=48))
+        page.pack_start(self._history_card, False, False, 0)
+
+        self._apps_store = Gtk.ListStore(str, str, str, str, int)
+        view = Gtk.TreeView(model=self._apps_store)
+        view.set_headers_visible(True)
+        for i, title in enumerate(("App", "First start", "Later starts", "Starts")):
+            cell = Gtk.CellRendererText(xalign=0 if i == 0 else 1)
+            col = Gtk.TreeViewColumn(title, cell, text=i)
+            col.set_expand(i == 0)
+            col.set_alignment(0 if i == 0 else 1)
+            view.append_column(col)
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_min_content_height(120)
+        scroll.add(view)
+        apps = Card("App starts from the Dock: from the click to the app's window", scroll)
+        apps.value.destroy()
+        apps.detail.set_text("“First start” is the first time in a session, when the app is read from the "
+                             "disk; later starts are usually faster.")
+        apps.detail.set_line_wrap(True)
+        page.pack_start(apps, True, True, 0)
+        return page
+
+    def load_startup(self):
+        self._boot_total.set_text("Reading…")
+
+        def work():
+            GLib.idle_add(self._show_startup, stats.startup())
+
+        threading.Thread(target=work, daemon=True).start()
+        return False
+
+    def _show_startup(self, report):
+        for child in self._steps_grid.get_children():
+            child.destroy()
+        if report is None:
+            self._boot_total.set_text("Startup times aren't available")
+            self._boot_trend.set_text("nexa-boottime didn't answer.")
+            self._steps_bar.set_values([])
+            return False
+        boot = report.get("boot") or {}
+        total = boot.get("total_seconds")
+        steps = boot.get("steps") or []
+        if total is not None:
+            self._boot_total.set_text(f"Started in {stats.seconds(total)}")
+        elif steps:
+            self._boot_total.set_text("Still starting")
+        else:
+            self._boot_total.set_text("This boot wasn't timed")
+        totals = stats.boot_totals(report, stats.boot_id())
+        self._boot_trend.set_text(stats.boot_trend(totals) if total is not None else "")
+        self._steps_bar.set_values([s.get("seconds") or 0 for s in steps])
+        for row, s in enumerate(steps):
+            key = Gtk.DrawingArea()
+            key.set_size_request(10, 10)
+            key.set_valign(Gtk.Align.CENTER)
+            key.connect("draw", self._draw_key, row)
+            self._steps_grid.attach(key, 0, row, 1, 1)
+            name = Gtk.Label(label=s.get("label", s.get("step", "")), xalign=0)
+            name.set_name("step-name")
+            t = Gtk.Label(label=stats.seconds(s.get("seconds")), xalign=1)
+            t.set_name("step-time")
+            self._steps_grid.attach(name, 1, row, 1, 1)
+            self._steps_grid.attach(t, 2, row, 1, 1)
+        self._steps_grid.show_all()
+
+        totals = totals[-20:]
+        self._history_card.graph.set_values(totals)
+        self._history_card.value.set_text(stats.seconds(totals[-1]) if totals else "")
+        self._history_card.detail.set_text(
+            f"The last {len(totals)} boot{'s' if len(totals) != 1 else ''}, this one on the right" if totals
+            else "This boot wasn't timed.")
+
+        self._apps_store.clear()
+        for a in report.get("apps") or []:
+            name = self._app_names.get(a.get("app", ""), a.get("app", ""))
+            self._apps_store.append([name, stats.ms_text(a.get("first_ms")), stats.ms_text(a.get("again_ms")),
+                                     str(a.get("starts", 0)), a.get("first_ms") or 0])
+        return False
+
+    @staticmethod
+    def _draw_key(widget, cr, row):
+        # the same colours as the bar's parts (Bars._draw)
+        cr.set_source_rgba(*_accents()[row % 2], 0.95 if row % 2 == 0 else 0.75)
+        cr.arc(5, 5, 4.5, 0, 6.2832)
+        cr.fill()
+        return False
+
     # ---- Performance -----------------------------------------------------
 
     def _performance_page(self):
@@ -443,6 +602,8 @@ def main():
     win.show_all()
     if "--performance" in sys.argv[1:]:
         win.notebook.set_current_page(1)
+    if "--startup" in sys.argv[1:]:
+        win.notebook.set_current_page(3)
     if "--why" in sys.argv[1:]:
         i = sys.argv.index("--why")
         topic = sys.argv[i + 1] if i + 1 < len(sys.argv) else "slow"

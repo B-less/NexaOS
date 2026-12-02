@@ -108,6 +108,8 @@ cd kernel/linux-6.18.33 && make -j"$(nproc)" bzImage modules && cp arch/x86/boot
 | `make test-kernel-modules` | After `make kernel`: boots `dist/bzImage` in QEMU with Alpine's kmod and `dist/modules`; module signatures enforced (a module with its signature cut off is refused), depmod aliases for i915/xe/amdgpu/nouveau, `modprobe` of each, blacklists honoured, and the real `nexa-gpu` service. ~10 s |
 | `python3 scripts/test-live-boot.py` | Boots the ISO (UEFI, as a USB stick) in QEMU, screenshots the desktop, logs in on serial and reports Alpine version, firewall, kernel hardening, SSH off, firmware errors, running desktop parts, Bluetooth service, WireGuard |
 | `python3 scripts/test-install-cycle.py [--uefi]` | Boots the live ISO, installs to a blank virtual disk with a custom username and password, boots the installed disk alone and logs in |
+| `sh scripts/test-orbit.sh` | The Dock in a headless Sway with a real pointer: pinned apps, launching, focus, folding, live config and theme, and app start times (click to window, a second copy not counted) |
+| `sh scripts/test-sway-renderer.sh` | `nexa-desktop`'s Sway renderer: the GPU (gles2) on real GPU drivers, the CPU (pixman) on virtual ones, and the fallback to pixman, remembered per machine, when the GPU can't start Sway (real Sway in a container with no render node) |
 | `sh scripts/test-app-headless.sh APP_DIR MODULE out.png` | Runs one app in a headless Sway container and saves a screenshot (see the script for `SETUP`, `WALLPAPER`, `APP_ARGS`) |
 
 A VM has no real GPU, so QEMU always exercises the Sway session; Hyprland is

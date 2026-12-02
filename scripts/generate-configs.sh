@@ -313,6 +313,11 @@ if command -v seatd >/dev/null 2>&1; then
     export LIBSEAT_BACKEND=seatd
 fi
 
+# Boot timing (nexa-boottime): services are up as far as the desktop needs.
+# Root's marks go to the kernel log, which users can't read: collected again
+# into /run/nexa-boot.json (inittab collected the earlier ones).
+[ "$NEXA_SESSION_PRIMARY" = 1 ] && { nexa-boottime mark desktop-starting; nexa-boottime collect; } >/dev/null 2>&1
+
 if command -v sway >/dev/null 2>&1; then
     # The boot animation stays up until Sway itself ends it (its config's
     # first exec, nexa-boot-finish --handover).
@@ -323,16 +328,13 @@ if command -v sway >/dev/null 2>&1; then
 
     export WLR_BACKENDS="${WLR_BACKENDS:-drm,libinput}"
     export XDG_SESSION_TYPE=wayland
-    # Force the CPU (pixman) renderer instead of GLES2/EGL. Hardware EGL
-    # depends on the host's virtual GPU actually exposing 3D acceleration
-    # (e.g. VirtualBox's VMSVGA driver reports "No 3D enabled" unless the
-    # VM has "Enable 3D Acceleration" checked, and even then it's inconsistent
-    # across hosts), and when it's unavailable sway doesn't reliably fall
-    # back on its own -- it just fails to create a renderer and exits. Pixman
-    # skips GPU/EGL entirely, so the desktop comes up the same way regardless
-    # of the underlying virtual GPU or its acceleration state.
-    export WLR_RENDERER="${WLR_RENDERER:-pixman}"
-
+    # The renderer: a user's desktop gets it from nexa-desktop, which uses
+    # the GPU (gles2) on a real GPU driver and the CPU (pixman) otherwise,
+    # falling back to pixman when the GPU fails. Hardware EGL depends on the
+    # GPU actually exposing 3D acceleration (VirtualBox's VMSVGA reports "No
+    # 3D enabled" unless the VM has it switched on), and without it sway
+    # doesn't fall back on its own: it fails to create a renderer and exits.
+    # A WLR_RENDERER set here (kernel command line, /etc/profile) is kept.
     if [ -n "$NEXA_USER" ]; then
         # waybar (and other apps) expect a session bus; without one, glib's
         # dbus autolaunch tries to use X11 and fails ("Cannot autolaunch
@@ -342,9 +344,11 @@ if command -v sway >/dev/null 2>&1; then
         # its argument.
         DBUS_RUN="dbus-run-session --"
         command -v dbus-run-session >/dev/null 2>&1 || DBUS_RUN=""
-        exec su "$NEXA_USER" -c "unset WAYLAND_DISPLAY; export XDG_RUNTIME_DIR='$XDG_RUNTIME_DIR'; export LIBSEAT_BACKEND='${LIBSEAT_BACKEND:-}'; export WLR_BACKENDS='$WLR_BACKENDS'; export WLR_RENDERER='$WLR_RENDERER'; export XDG_SESSION_TYPE=wayland; export GSETTINGS_BACKEND=keyfile; export NEXA_SESSION_PRIMARY='$NEXA_SESSION_PRIMARY'; exec $DBUS_RUN /usr/local/bin/nexa-desktop"
+        exec su "$NEXA_USER" -c "unset WAYLAND_DISPLAY; export XDG_RUNTIME_DIR='$XDG_RUNTIME_DIR'; export LIBSEAT_BACKEND='${LIBSEAT_BACKEND:-}'; export WLR_BACKENDS='$WLR_BACKENDS'; ${WLR_RENDERER:+export WLR_RENDERER='$WLR_RENDERER';} export XDG_SESSION_TYPE=wayland; export GSETTINGS_BACKEND=keyfile; export NEXA_SESSION_PRIMARY='$NEXA_SESSION_PRIMARY'; exec $DBUS_RUN /usr/local/bin/nexa-desktop"
     fi
 
+    # No user (the root fallback): the CPU renderer, which always works.
+    export WLR_RENDERER="${WLR_RENDERER:-pixman}"
     unset WAYLAND_DISPLAY
     exec $SWAY_CMD
 fi
@@ -1054,7 +1058,10 @@ PROGRESS_EOF
 #                    never comes, the animation gives up by itself (120 s).
 #   (nothing)        close the ring, fade out, give the text console back.
 case "$1" in
-    --handover) exec bootsplash --handover ;;
+    --handover)
+        # Boot timing (nexa-boottime): the desktop's first frame is up.
+        [ "${NEXA_SESSION_PRIMARY:-1}" = 1 ] && nexa-boottime mark desktop-drawn 2>/dev/null
+        exec bootsplash --handover ;;
     --if-no-desktop) [ -e /run/openrc/started/sway ] && exit 0 ;;
 esac
 [ -f /run/bootsplash.pid ] && kill "$(cat /run/bootsplash.pid)" 2>/dev/null
@@ -1097,6 +1104,7 @@ BOOTSPLASH_EOF
 ::sysinit:/sbin/openrc sysinit
 ::sysinit:/sbin/openrc boot
 ::wait:/sbin/openrc default
+::wait:/bin/sh -c '/usr/local/bin/nexa-boottime mark services-done; /usr/local/bin/nexa-boottime collect' >/dev/null 2>&1
 ::wait:/usr/local/bin/nexa-boot-finish --if-no-desktop
 ::ctrlaltdel:/sbin/openrc reboot
 ::shutdown:/sbin/openrc shutdown
@@ -1198,6 +1206,7 @@ exec nexa-orbit
 exec nexa-living
 exec nexa-idle
 # Background services, once the lock screen, bar and Dock have drawn:
+# nexa-boottime save adds this boot's timings to the history Nexa Pulse shows.
 # nexa-later (C) waits until the kernel's pressure counters show the system
 # has settled (at most 20 s), then starts them. Started with everything
 # else they slowed down what's on screen. In order: battery warnings; which
@@ -1206,7 +1215,7 @@ exec nexa-idle
 # resource modes, background-work budget); Nexa Link (silent until a device
 # is paired; its pop-ups are part of nexa-parts); Nexa Doctor (restarts
 # desktop parts that stop, fixes common problems).
-exec nexa-later 'nexa-battery-watch' 'nexa-kerneld focus-watch' 'nexa-patternd serve' 'nexa-microbrain serve' 'nexa-linkd serve' 'nexa-doctor watch'
+exec nexa-later 'nexa-battery-watch' 'nexa-kerneld focus-watch' 'nexa-patternd serve' 'nexa-microbrain serve' 'nexa-linkd serve' 'nexa-doctor watch' 'nexa-boottime save'
 
 # Keybindings
 bindsym $mod+Return exec $term
@@ -1347,7 +1356,7 @@ exec-once = nexa-orbit
 exec-once = nexa-living
 exec-once = nexa-idle
 # Background services once the screen has drawn (see the Sway config).
-exec-once = nexa-later 'nexa-battery-watch' 'nexa-kerneld focus-watch' 'nexa-patternd serve' 'nexa-microbrain serve' 'nexa-linkd serve' 'nexa-doctor watch'
+exec-once = nexa-later 'nexa-battery-watch' 'nexa-kerneld focus-watch' 'nexa-patternd serve' 'nexa-microbrain serve' 'nexa-linkd serve' 'nexa-doctor watch' 'nexa-boottime save'
 exec-once = nexa-keyboard-layout
 
 general {
@@ -1546,7 +1555,28 @@ gpu_ok() {
     return 1
 }
 
+# Sway draws with the GPU (gles2) when a real GPU driver is loaded, else with
+# the CPU (pixman). If it can't start on the GPU, this machine is remembered
+# (until its GPU driver or kernel changes) and Sway starts on the CPU, now and
+# at later logins. WLR_RENDERER set by the user wins.
+gpu_failed="$HOME/.cache/nexa/sway-gpu-failed"
+gpu_id() {
+    for drv in /sys/class/drm/card[0-9]*/device/driver; do
+        basename "$(readlink "$drv" 2>/dev/null)"
+    done | sort -u | tr '\n' ' '
+    uname -r
+}
 start_sway() {
+    if [ -z "${WLR_RENDERER:-}" ] && gpu_ok && [ "$(cat "$gpu_failed" 2>/dev/null)" != "$(gpu_id)" ]; then
+        started=$(date +%s)
+        WLR_RENDERER=gles2 sway -c /etc/sway/config && exit 0
+        status=$?
+        # It ran, and ended later: a crash after the desktop was up, not this GPU.
+        [ $(( $(date +%s) - started )) -lt 20 ] || exit "$status"
+        mkdir -p "${gpu_failed%/*}"
+        gpu_id > "$gpu_failed"
+        echo "nexa-desktop: Sway couldn't start on the GPU; using the CPU renderer" >&2
+    fi
     export WLR_RENDERER="${WLR_RENDERER:-pixman}"
     exec sway -c /etc/sway/config
 }

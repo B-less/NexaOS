@@ -40,7 +40,27 @@ signed HTTPS repositories.
    Hyprland on a real GPU (its driver is i915, xe, amdgpu, radeon or nouveau;
    all four are modules here) and Sway otherwise,
    or if Hyprland exits within 20 s. `~/.config/nexa/session` overrides it.
+   Sway draws with the GPU (`WLR_RENDERER=gles2`) on those same drivers and
+   with the CPU (pixman) on virtual or basic display adapters; if it can't
+   start on the GPU it starts again on the CPU and remembers that for this
+   machine (`~/.cache/nexa/sway-gpu-failed`) until the driver or kernel
+   changes. Video is decoded on the GPU through VA-API (intel-media-driver,
+   libva-intel-driver, mesa-va-gallium) where the GPU can.
    On installed systems `nexa-login-lock` asks for the password first.
+6. **Timing.** `nexa-boottime` (Rust) measures each step of the boot:
+   the firmware and boot loader from ACPI FPDT, then marks written to the
+   kernel log (`/dev/kmsg`, kernel timestamps) by the initramfs
+   (`initramfs`, `root-found`, `switch-root`), OpenRC's inittab
+   (`services-done`, then `nexa-boottime collect` saves them to
+   `/run/nexa-boot.json`, readable by users since `dmesg_restrict` hides the
+   kernel log), `nexa-session` (`desktop-starting`), `nexa-boot-finish`
+   (`desktop-drawn`) and `nexa-login-lock` (`lock-screen`). The user's own
+   marks go to `$XDG_RUNTIME_DIR/nexa-boot.marks`. A few minutes after login
+   `nexa-boottime save` keeps the boot in
+   `~/.local/state/nexa/boot-history.jsonl` (the last 30). The Dock
+   (`nexa-orbit`) times each app start from the click to its first window
+   (`~/.local/state/nexa/app-starts.tsv`). Pulse's Startup tab and
+   `nexa-boottime report` show all of it.
 
 ## Desktop
 

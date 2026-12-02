@@ -110,3 +110,66 @@ def human_bytes(n):
             return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
         n /= 1024
     return f"{n:.1f} TB"
+
+
+# ---- Startup: boot and app-start times (measured by nexa-boottime) -------
+
+BOOTTIME = "/usr/local/bin/nexa-boottime"
+
+
+def startup(command=(BOOTTIME, "report", "--json"), timeout=5):
+    """nexa-boottime's report (this boot's steps, earlier boots, app starts
+    from the Dock), or None when it can't be read."""
+    import json
+    import subprocess
+    try:
+        out = subprocess.run(list(command), capture_output=True, text=True, timeout=timeout, check=True).stdout
+        report = json.loads(out)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    return report if isinstance(report, dict) else None
+
+
+def seconds(s):
+    """5.234 -> "5.2 s", 0.04 -> "0.04 s", None -> "-"."""
+    if s is None:
+        return "-"
+    return f"{s:.2f} s" if s < 1 else f"{s:.1f} s"
+
+
+def ms_text(ms):
+    if ms is None:
+        return "-"
+    return f"{ms} ms" if ms < 1000 else f"{ms / 1000:.1f} s"
+
+
+def boot_id(path="/proc/sys/kernel/random/boot_id"):
+    try:
+        return _read(path).strip()
+    except OSError:
+        return ""
+
+
+def boot_totals(report, this_boot=""):
+    """Boot times, oldest first, ending with this boot's when it was timed.
+    nexa-boottime saves a boot a few minutes after it, so this boot may or may
+    not be in the history yet; it is counted once either way."""
+    earlier = [h["total_seconds"] for h in reversed(report.get("history") or [])
+               if isinstance(h.get("total_seconds"), (int, float)) and (not this_boot or h.get("boot_id") != this_boot)]
+    now = (report.get("boot") or {}).get("total_seconds")
+    return earlier + [now] if isinstance(now, (int, float)) else earlier
+
+
+def boot_trend(totals):
+    """Boot times, oldest first -> a short sentence comparing the last one
+    with the ones before it, or "" with fewer than two boots."""
+    if len(totals) < 2:
+        return ""
+    before = sorted(totals[:-1])
+    mid = len(before) // 2
+    median = before[mid] if len(before) % 2 else (before[mid - 1] + before[mid]) / 2
+    diff = totals[-1] - median
+    if abs(diff) < max(0.5, median * 0.05):
+        return f"About the same as usual ({seconds(median)})."
+    which = f"the middle of the last {len(before)} boots was" if len(before) > 1 else "the boot before took"
+    return f"{seconds(abs(diff))} {'slower' if diff > 0 else 'faster'} than usual ({which} {seconds(median)})."

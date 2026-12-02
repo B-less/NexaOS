@@ -88,6 +88,10 @@ CHECKS = (
     'V1=$(cut -c4- /sys/class/tty/tty0/active); S2=$(pgrep -u ama2 -x sway | wc -l); L1=$(pgrep -u user -x nexa-locker | wc -l); '
     'R2=$(nexa-sessiond switch user | head -1); sleep 3; V2=$(cut -c4- /sys/class/tty/tty0/active); P2=$(pgrep -u user -x sway | head -1); '
     'echo "USERSWITCH=$R1|$V1|ama2_sway:$S2|user_locked:$L1|$R2|$V2|same:$([ -n "$P1" ] && [ "$P1" = "$P2" ] && echo yes || echo no)"',
+    # Boot timing as the desktop user sees it (Pulse > Startup): the steps
+    # measured this boot and the total. Expect kernel,find,services,desktop,lock
+    # (QEMU's OVMF has no ACPI FPDT, so no firmware,loader steps here).
+    r"""echo BOOTTIME=$(su user -s /bin/sh -c 'XDG_RUNTIME_DIR=/run/user/1000 nexa-boottime report --json' | python3 -c 'import json,sys; b=json.load(sys.stdin)["boot"]; print(",".join(s["step"] for s in b["steps"]), b["total_seconds"])')""",
 )
 
 
@@ -206,7 +210,7 @@ def main(argv):
         report = [l for l in text.rsplit(marker, 1)[0].splitlines()
                   if l.startswith(("ALPINE=", "FIREWALL=", "KPTR=", "PTRACE_SCOPE=", "SSHD=", "FW_ERRORS=", "RUN:", "NOT:",
                                    "ICON_THEME=", "UNLOCK_EMPTY=", "BROWSER_SANDBOX=", "BLUETOOTHD=", "IWD=", "SEATD=",
-                                   "WIREGUARD=", "POLICY_ROUTING=", "APPS=", "MIND=", "HANDS=", "NEXA_INSTALL=", "BROKER=", "BROKER_DENY=", "LIVE_STICK=", "FILEOPS=", "KERNELD=", "SESSIONS=", "CONSOLE=", "USERSWITCH="))] if text.count(marker) >= 2 else []
+                                   "WIREGUARD=", "POLICY_ROUTING=", "APPS=", "MIND=", "HANDS=", "NEXA_INSTALL=", "BROKER=", "BROKER_DENY=", "LIVE_STICK=", "FILEOPS=", "KERNELD=", "SESSIONS=", "CONSOLE=", "USERSWITCH=", "BOOTTIME="))] if text.count(marker) >= 2 else []
         if not no_checks:
             print("\n".join(report) if report else "no report (serial login failed?)\n--- serial tail\n" + text[-1500:])
         if extra and text.count("EXTRA_END") >= 2:
