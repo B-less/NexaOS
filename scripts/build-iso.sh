@@ -74,9 +74,10 @@ trap 'rm -rf "$STAGE"' EXIT
 
 mkdir -p "$STAGE/boot/isolinux"
 cp "$DIST_DIR/bzImage" "$STAGE/boot/vmlinuz"
-# The initramfs in three pieces (see build-initramfs.sh) so the boot loader
-# reads only the GPU firmware this machine can use.
-for f in initramfs-core.cpio.gz initramfs-i915.cpio initramfs-amdgpu.cpio initramfs-iwlwifi.cpio initramfs-sof.cpio; do
+# The initramfs in pieces (see build-initramfs.sh) so the boot loader reads
+# only the firmware this machine can use. No GPU firmware: the GPU drivers
+# are modules and read theirs from nexa.img.
+for f in initramfs-core.cpio.gz initramfs-iwlwifi.cpio initramfs-sof.cpio; do
     cp "$DIST_DIR/$f" "$STAGE/boot/$f"
 done
 # Boot readahead map, checked against nexa.img at the top.
@@ -103,12 +104,12 @@ PROMPT 1
 LABEL nexa
   MENU LABEL NexaOS (live)
   KERNEL /boot/vmlinuz
-  APPEND initrd=/boot/initramfs-core.cpio.gz,/boot/initramfs-i915.cpio,/boot/initramfs-amdgpu.cpio,/boot/initramfs-iwlwifi.cpio,/boot/initramfs-sof.cpio nexa.live mac80211_hwsim.radios=0 usb-storage.delay_use=200ms quiet splash loglevel=3 vt.global_cursor_default=0 console=ttyS0 console=tty0
+  APPEND initrd=/boot/initramfs-core.cpio.gz,/boot/initramfs-iwlwifi.cpio,/boot/initramfs-sof.cpio nexa.live mac80211_hwsim.radios=0 usb-storage.delay_use=200ms quiet splash loglevel=3 vt.global_cursor_default=0 console=ttyS0 console=tty0
 
 LABEL fresh
   MENU LABEL NexaOS (live, don't load saved changes)
   KERNEL /boot/vmlinuz
-  APPEND initrd=/boot/initramfs-core.cpio.gz,/boot/initramfs-i915.cpio,/boot/initramfs-amdgpu.cpio,/boot/initramfs-iwlwifi.cpio,/boot/initramfs-sof.cpio nexa.live nexa.nopersist mac80211_hwsim.radios=0 usb-storage.delay_use=200ms quiet splash loglevel=3 vt.global_cursor_default=0 console=ttyS0 console=tty0
+  APPEND initrd=/boot/initramfs-core.cpio.gz,/boot/initramfs-iwlwifi.cpio,/boot/initramfs-sof.cpio nexa.live nexa.nopersist mac80211_hwsim.radios=0 usb-storage.delay_use=200ms quiet splash loglevel=3 vt.global_cursor_default=0 console=ttyS0 console=tty0
 CFG_EOF
 
 # UEFI. The volume label can't be used to find the boot files: Rufus's ISO
@@ -120,23 +121,20 @@ touch "$STAGE/boot/nexa-live.id"
 mkdir -p "$STAGE/boot/grub" "$STAGE/EFI/BOOT"
 cat > "$STAGE/boot/grub/grub.cfg" << 'CFG_EOF'
 insmod all_video
-# GPU firmware: Intel's with an Intel CPU, AMD's with an AMD one (read from
-# the firmware's SMBIOS tables), both when that can't be told. Intel Wi-Fi
-# firmware always: AMD laptops often have Intel Wi-Fi cards too. Intel
-# audio DSP firmware (SOF) with an Intel CPU, or when that can't be told.
-set nexa_gpu=both
+# No GPU firmware here: the GPU drivers are modules and read it from
+# nexa.img. Intel Wi-Fi firmware always: AMD laptops often have Intel Wi-Fi
+# cards too. Intel audio DSP firmware (SOF) unless the CPU is AMD's (read
+# from the firmware's SMBIOS tables; kept when that can't be told).
+set nexa_amd=
 if smbios --type 4 --get-string 7 --set nexa_cpu; then
-    if regexp Intel "$nexa_cpu"; then set nexa_gpu=intel; fi
-    if regexp "AMD|Advanced Micro" "$nexa_cpu"; then set nexa_gpu=amd; fi
+    if regexp "AMD|Advanced Micro" "$nexa_cpu"; then set nexa_amd=1; fi
 fi
-export nexa_gpu
+export nexa_amd
 function nexa_initrd {
-    if [ "$nexa_gpu" = intel ]; then
-        initrd /boot/initramfs-core.cpio.gz /boot/initramfs-i915.cpio /boot/initramfs-iwlwifi.cpio /boot/initramfs-sof.cpio
-    elif [ "$nexa_gpu" = amd ]; then
-        initrd /boot/initramfs-core.cpio.gz /boot/initramfs-amdgpu.cpio /boot/initramfs-iwlwifi.cpio
+    if [ "$nexa_amd" = 1 ]; then
+        initrd /boot/initramfs-core.cpio.gz /boot/initramfs-iwlwifi.cpio
     else
-        initrd /boot/initramfs-core.cpio.gz /boot/initramfs-i915.cpio /boot/initramfs-amdgpu.cpio /boot/initramfs-iwlwifi.cpio /boot/initramfs-sof.cpio
+        initrd /boot/initramfs-core.cpio.gz /boot/initramfs-iwlwifi.cpio /boot/initramfs-sof.cpio
     fi
 }
 # Boot straight away, no menu and no waiting (the boot animation takes the
@@ -170,7 +168,7 @@ menuentry "NexaOS (live, don't load saved changes)" {
     linux /boot/vmlinuz nexa.live nexa.nopersist mac80211_hwsim.radios=0 usb-storage.delay_use=200ms quiet splash loglevel=3 vt.global_cursor_default=0 console=ttyS0 console=tty0
     nexa_initrd
 }
-# Skips the i915/amdgpu drivers and stays on the firmware framebuffer.
+# The GPU drivers (modules) decline to start: stays on the firmware framebuffer.
 menuentry "NexaOS (live, safe graphics)" {
     linux /boot/vmlinuz nexa.live mac80211_hwsim.radios=0 usb-storage.delay_use=200ms nomodeset quiet splash loglevel=3 vt.global_cursor_default=0 console=ttyS0 console=tty0
     nexa_initrd
@@ -219,6 +217,21 @@ search --no-floppy --file /boot/nexa-live.id --set=root --hint="$bootdev"
 CFG_EOF
 [ -n "$GV_ENFORCE" ] && printf 'set check_signatures=enforce\nexport check_signatures\n' >> "$STAGE/embedded.cfg"
 printf 'configfile ($root)/boot/grub/grub.cfg\n' >> "$STAGE/embedded.cfg"
+# Only reached when the menu didn't load (a Dell with Secure Boot off ended
+# at a bare "grub>" with no clue why). Once more without the hint, in case it
+# pointed at the wrong drive, then say what happened and how to go on, so the
+# person sees more than a prompt and can report what GRUB saw.
+cat >> "$STAGE/embedded.cfg" << 'CFG_EOF'
+search --no-floppy --file /boot/nexa-live.id --set=root
+configfile ($root)/boot/grub/grub.cfg
+echo "NexaOS couldn't open its start menu on this USB stick."
+echo "  GRUB started from: $cmdpath"
+echo "  It looked for the menu on: ($root)"
+echo "To start by hand: type  ls  to list the drives, then for each one, e.g. (hd1,msdos1):"
+echo "  ls (hd1,msdos1)/boot/    (the stick has nexa-live.id there)"
+echo "  configfile (hd1,msdos1)/boot/grub/grub.cfg"
+echo "Please report what this screen and  ls  show."
+CFG_EOF
 # One GRUB image with every module it needs built in (`grub-mkimage`, not
 # a standalone image with modules in a memdisk): with Secure Boot on, GRUB
 # refuses to load module files, so nothing may need loading. Only the
@@ -308,7 +321,7 @@ rm -f "$STAGE/grub.efi"
 if [ -n "$GV_ENFORCE" ]; then
     grub_sign "$STAGE/boot/grub/grub.cfg"
     grub_sign "$STAGE/boot/vmlinuz"
-    for f in initramfs-core.cpio.gz initramfs-i915.cpio initramfs-amdgpu.cpio initramfs-iwlwifi.cpio initramfs-sof.cpio; do
+    for f in initramfs-core.cpio.gz initramfs-iwlwifi.cpio initramfs-sof.cpio; do
         [ -f "$STAGE/boot/$f" ] && grub_sign "$STAGE/boot/$f"
     done
     echo "[*] GRUB verification: the kernel, initramfs and grub.cfg are GPG-signed; a tampered kernel is refused at boot"

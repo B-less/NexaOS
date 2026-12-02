@@ -73,7 +73,11 @@ def confirm(name, args):
 
 
 def print_event(kind, payload):
-    if kind == "text":
+    if kind == "text_delta":
+        print(payload, end="", flush=True)
+    elif kind == "text_done":
+        print()
+    elif kind == "text":
         print(payload)
     elif kind == "tool_call":
         arg_str = ", ".join(f"{k}={v}" for k, v in (payload["args"] or {}).items())
@@ -93,7 +97,7 @@ def ask(cfg, query, allow_control_override=None):
     try:
         agent.run(
             cfg["api_key"], None if backend == "local" else cfg["model"], query, allow_control,
-            cfg["require_confirmation"], confirm, make_logger(), print_event, backend=backend,
+            cfg["require_confirmation"], confirm, make_logger(), print_event, backend=backend, stream=True,
         )
     except (client.NetworkError, client.ApiError) as e:
         print(f"({backend_label(backend)} unavailable: {e})")

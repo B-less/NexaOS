@@ -21,6 +21,22 @@ mkdir -p "$ROOTFS_DIR/boot"
 cp "$DIST_DIR/bzImage" "$ROOTFS_DIR/boot/vmlinuz"
 cp "$DIST_DIR/initramfs.cpio.gz" "$ROOTFS_DIR/boot/initramfs.cpio.gz"
 
+# The kernel's loadable drivers (make kernel puts them in dist/modules), for
+# exactly this kernel: old versions go, so a module can never be loaded into
+# a kernel it wasn't built (and signed) for. depmod writes the index
+# (modules.alias) udev uses to load a device's driver: without it nothing
+# loads, so a failure here stops the build instead of being a warning.
+if [ ! -d "$DIST_DIR/modules/lib/modules" ]; then
+    echo "ERROR: $DIST_DIR/modules is missing: run 'make kernel' first" >&2
+    exit 1
+fi
+kver=$(ls "$DIST_DIR/modules/lib/modules")
+rm -rf "$ROOTFS_DIR/lib/modules"/[0-9]*
+mkdir -p "$ROOTFS_DIR/lib/modules"
+cp -a "$DIST_DIR/modules/lib/modules/$kver" "$ROOTFS_DIR/lib/modules/"
+chroot "$ROOTFS_DIR" /sbin/depmod -a "$kver"
+echo "[OK] kernel modules: $kver, $(find "$ROOTFS_DIR/lib/modules/$kver" -name '*.ko*' | wc -l) modules"
+
 # rootfs/ is extracted and staged mostly by the host user, so most of it shows
 # up here as uid/gid 1000 -- the same ids as the desktop "user" account, and
 # mke2fs -d bakes them into the image. That handed "user" ownership of /etc,

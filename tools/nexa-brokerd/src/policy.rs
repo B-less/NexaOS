@@ -371,7 +371,10 @@ impl Action {
         use Action::*;
         let a = |sandbox: bool, write: Vec<&'static str>, exec: bool, net: Vec<u16>, timeout_s: u64| Access { sandbox, write, exec, net, timeout_s };
         match self {
-            Reboot | Poweroff => a(true, vec![], true, vec![], 20),
+            // Unconfined: reboot/poweroff work by signalling init (PID 1),
+            // which Landlock signal scoping forbids from inside a domain.
+            // The worker runs only the fixed program, with no arguments.
+            Reboot | Poweroff => a(false, vec![], true, vec![], 20),
             Suspend => a(true, vec!["/sys/power"], false, vec![], 24 * 3600),
             SetGovernor(_) => a(true, vec!["/sys/devices/system/cpu"], false, vec![], 10),
             SetBrightness(_) => a(true, vec!["/sys/devices", "/sys/class/backlight"], false, vec![], 10),
@@ -508,6 +511,16 @@ mod tests {
         assert_eq!(parse("start_service", &json!({"name": "sshd"}), &r).unwrap().level(), Level::Password);
         assert_eq!(parse("enable_service", &json!({"name": "tor"}), &r).unwrap(), Action::ServiceAtBoot { name: "tor".into(), enable: true });
         assert!(!parse("restart_service", &json!({"name": "tor"}), &r).unwrap().access().sandbox, "services start unconfined");
+    }
+
+    #[test]
+    fn power_off_and_restart_can_signal_init() {
+        // Landlock signal scoping would stop poweroff/reboot from reaching
+        // PID 1 ("Operation not permitted"), so they must run unconfined.
+        let r = Path::new("/");
+        for act in ["poweroff", "reboot"] {
+            assert!(!parse(act, &json!({}), r).unwrap().access().sandbox, "{act} must run unconfined");
+        }
     }
 
     #[test]

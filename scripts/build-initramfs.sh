@@ -51,12 +51,11 @@ for applet in mount umount switch_root mkdir mknod cat grep sed cut ls \
     ln -sf busybox "$STAGE/bin/$applet"
 done
 
-# GPU firmware has to be here, not just on the root filesystem. The kernel
-# is monolithic, so i915/amdgpu probe before any root is mounted, and they
-# take the screen over from the firmware framebuffer (simpledrm) first --
-# without their firmware at that moment, amdgpu fails and leaves a black
-# screen. The kernel's firmware loader waits for this initramfs to unpack.
-# (Wi-Fi/Ethernet firmware stays on the rootfs; wifi-probe re-probes those.)
+# No GPU firmware here: the GPU drivers (i915, xe, amdgpu, nouveau) are
+# loadable modules, loaded by nexa-gpu after the system disk is mounted, so
+# they read their firmware from its /lib/firmware. Only built-in drivers that
+# ask for firmware while probing (Intel Wi-Fi and audio DSP, below) need it
+# in here. The kernel's firmware loader waits for this initramfs to unpack.
 # The boot animation starts from here, in the first second of boot, and keeps
 # running across switch_root (see bootsplash.c).
 if [ -x "$ROOTFS_DIR/usr/local/bin/bootsplash" ]; then
@@ -69,16 +68,10 @@ if [ -x "$ROOTFS_DIR/usr/local/bin/nexa-preload" ]; then
     cp "$ROOTFS_DIR/usr/local/bin/nexa-preload" "$STAGE/bin/nexa-preload"
 fi
 
-# GPU firmware goes in archives of its own (below), so a boot loader can
-# load only the one this machine needs (the ISO's GRUB picks by CPU maker).
+# Firmware goes in archives of its own (below), so a boot loader can load
+# only what this machine needs (the ISO's GRUB leaves Intel audio out on AMD).
 FW_STAGE=$(mktemp -d)
 trap 'rm -rf "$STAGE" "$FW_STAGE"' EXIT
-for fwdir in i915 amdgpu; do
-    if [ -d "$ROOTFS_DIR/lib/firmware/$fwdir" ]; then
-        mkdir -p "$FW_STAGE/$fwdir/lib/firmware"
-        cp -a "$ROOTFS_DIR/lib/firmware/$fwdir" "$FW_STAGE/$fwdir/lib/firmware/"
-    fi
-done
 # Intel Wi-Fi firmware too: iwlwifi is built into the kernel and looks for
 # its firmware the moment it finds the card, before the system disk is
 # there - without it here, Wi-Fi depended on re-probing the card later (a
@@ -171,6 +164,10 @@ if grep -qw splash /proc/cmdline 2>/dev/null && [ -x /bin/bootsplash ]; then
     exec >/dev/kmsg 2>&1
 fi
 splash() { [ -n "$SPLASH" ] && /bin/bootsplash "$@" >/dev/null 2>&1; return 0; }
+# Boot timing marks: the kernel timestamps them; nexa-boottime reads them
+# back from the kernel log once the system is up.
+bootmark() { echo "nexa-boot: $1" > /dev/kmsg 2>/dev/null; return 0; }
+bootmark initramfs
 splash 5 "Starting NexaOS..."
 
 ensure_block_node() {
@@ -204,6 +201,8 @@ try_mount_root() {
         if [ -x /mnt/root/sbin/init ]; then
             echo "[INIT] Found /sbin/init, executing switch_root..."
             splash 35 "Starting services..."
+            bootmark root-found
+            bootmark switch-root
             exec switch_root /mnt/root /sbin/init
         fi
         echo "[INIT] ERROR: /sbin/init not found in /mnt/root"
@@ -402,6 +401,7 @@ if [ -n "$LIVE_DEV" ] && [ -f /mnt/cdrom/nexa.img ]; then
             -o lowerdir=/mnt/lower,upperdir="$UPPER",workdir="$WORK" \
             /mnt/root 2>/dev/null; then
             echo "[INIT] Live overlay mounted"
+            bootmark root-found
             if [ -n "$PERSIST_DEV" ]; then
                 # /home lives on the partition itself (not in system-<id>),
                 # seeded from the image the first time.
@@ -421,6 +421,7 @@ if [ -n "$LIVE_DEV" ] && [ -f /mnt/cdrom/nexa.img ]; then
                     || echo "[INIT] WARN: could not move live medium mount"
                 echo "[INIT] Found /sbin/init, executing switch_root (live)..."
                 splash 35 "Starting services..."
+                bootmark switch-root
                 exec switch_root /mnt/root /sbin/init
             fi
             echo "[INIT] ERROR: /sbin/init not found in live overlay"
@@ -444,16 +445,17 @@ exec /bin/sh
 INIT_EOF
 chmod +x "$STAGE/init"
 
-# Five archives: the core (gzip), and Intel and AMD GPU, Intel Wi-Fi and
-# Intel audio DSP firmware (stored as plain cpio: the GPU and Wi-Fi files
-# are zstd-compressed already). The kernel unpacks archives laid end to
-# end, so $OUT - the one installed systems and direct QEMU boots use - is
-# simply all of them together.
+# Three archives: the core (gzip), and Intel Wi-Fi and Intel audio DSP
+# firmware (stored as plain cpio: the Wi-Fi files are zstd-compressed
+# already). The kernel unpacks archives laid end to end, so $OUT - the one
+# installed systems and direct QEMU boots use - is simply all of them
+# together. (The GPU firmware archives of older builds are removed.)
 dir=$(dirname "$OUT")
+rm -f "$dir/initramfs-i915.cpio" "$dir/initramfs-amdgpu.cpio"
 ( cd "$STAGE" && find . -print0 | cpio --null -o --format=newc 2>/dev/null | gzip -9 ) > "$dir/initramfs-core.cpio.gz"
-for fwdir in i915 amdgpu iwlwifi sof; do
+for fwdir in iwlwifi sof; do
     mkdir -p "$FW_STAGE/$fwdir"
     ( cd "$FW_STAGE/$fwdir" && find . -print0 | cpio --null -o --format=newc 2>/dev/null ) > "$dir/initramfs-$fwdir.cpio"
 done
-cat "$dir/initramfs-core.cpio.gz" "$dir/initramfs-i915.cpio" "$dir/initramfs-amdgpu.cpio" "$dir/initramfs-iwlwifi.cpio" "$dir/initramfs-sof.cpio" > "$OUT"
-echo "[OK] initramfs: core $(du -h "$dir/initramfs-core.cpio.gz" | cut -f1), Intel GPU firmware $(du -h "$dir/initramfs-i915.cpio" | cut -f1), AMD $(du -h "$dir/initramfs-amdgpu.cpio" | cut -f1), Intel Wi-Fi $(du -h "$dir/initramfs-iwlwifi.cpio" | cut -f1), Intel audio DSP $(du -h "$dir/initramfs-sof.cpio" | cut -f1); all together $(du -h "$OUT" | cut -f1)"
+cat "$dir/initramfs-core.cpio.gz" "$dir/initramfs-iwlwifi.cpio" "$dir/initramfs-sof.cpio" > "$OUT"
+echo "[OK] initramfs: core $(du -h "$dir/initramfs-core.cpio.gz" | cut -f1), Intel Wi-Fi $(du -h "$dir/initramfs-iwlwifi.cpio" | cut -f1), Intel audio DSP $(du -h "$dir/initramfs-sof.cpio" | cut -f1); all together $(du -h "$OUT" | cut -f1)"

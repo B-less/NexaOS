@@ -9,6 +9,8 @@ if [ -f "$marker" ]; then
     rm -f "$marker"
     exec nexa-lock --boot
 fi
+# Boot timing (nexa-boottime): the boot is done when this comes up.
+[ "${NEXA_SESSION_PRIMARY:-1}" = 1 ] && nexa-boottime mark lock-screen 2>/dev/null
 # The opt-out is for the desktop that starts at boot only: a desktop
 # started by "Switch person" was asked for by someone else, so it always
 # opens locked, whatever its owner chose.

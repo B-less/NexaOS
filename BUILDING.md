@@ -26,9 +26,12 @@ Boot key (below), it starts with Secure Boot on. Never clear a PC's Secure
 Boot keys for it: Windows then won't start (docs/SECURE_BOOT.md).
 
 The kernel source lives in `kernel/linux-6.18.33`; its config is
-`kernel.config.6.18.33` (copy it to `.config` there). The kernel is
-monolithic (no modules): every driver, including WiFi, Bluetooth, WireGuard
-and graphics, is built in.
+`kernel.config.6.18.33` (copy it to `.config` there). Nearly every driver,
+including WiFi, Bluetooth and WireGuard, is built in; the GPU drivers (i915,
+xe, amdgpu, nouveau) are signed modules. `make kernel` builds both and puts
+the modules in `dist/modules`, which `make disk` copies into the system and
+indexes (depmod). The signing key is made in the kernel tree on the first
+build (`certs/signing_key.pem`) and never leaves it.
 
 ## Everyday rebuilds
 
@@ -90,7 +93,8 @@ the `setup` step of `make kernel` cannot write there. If `make kernel` fails at
 `setup`, build the kernel directly:
 
 ```bash
-cd kernel/linux-6.18.33 && make -j"$(nproc)" bzImage && cp arch/x86/boot/bzImage ../../dist/bzImage
+cd kernel/linux-6.18.33 && make -j"$(nproc)" bzImage modules && cp arch/x86/boot/bzImage ../../dist/bzImage \
+  && rm -rf ../../dist/modules && make modules_install INSTALL_MOD_PATH="$PWD/../../dist/modules" INSTALL_MOD_STRIP=1 DEPMOD=true
 ```
 
 ## Testing
@@ -101,8 +105,11 @@ cd kernel/linux-6.18.33 && make -j"$(nproc)" bzImage && cp arch/x86/boot/bzImage
 | `make test-native` | Rust workspace tests (sandbox, packages, Nexa Mind, file actions with undo/trash/Landlock), signed-package round trips, and Nexa Mind answering with the real model |
 | `make test-desktop-card` | The desktop "For you" card (bottom layer, never takes the keyboard, a button per suggestion with its reason, Don't suggest, Move, Hide for today, off = no card) and Nexus' Suggested row, against the real `nexa-patternd` holding a synthetic month; screenshots in dist/card-test/ |
 | `make test-files-app` | The Files window driven like a person would (clicks, right-click menus, Ctrl+A/C/X/V/Z, F2, Delete, Backspace, mouse back button, Ctrl+scroll), copying, moving, the Trash and undo through the real `nexa-fileops` engine, plus a screenshot (dist/files-test.png) |
+| `make test-kernel-modules` | After `make kernel`: boots `dist/bzImage` in QEMU with Alpine's kmod and `dist/modules`; module signatures enforced (a module with its signature cut off is refused), depmod aliases for i915/xe/amdgpu/nouveau, `modprobe` of each, blacklists honoured, and the real `nexa-gpu` service. ~10 s |
 | `python3 scripts/test-live-boot.py` | Boots the ISO (UEFI, as a USB stick) in QEMU, screenshots the desktop, logs in on serial and reports Alpine version, firewall, kernel hardening, SSH off, firmware errors, running desktop parts, Bluetooth service, WireGuard |
 | `python3 scripts/test-install-cycle.py [--uefi]` | Boots the live ISO, installs to a blank virtual disk with a custom username and password, boots the installed disk alone and logs in |
+| `sh scripts/test-orbit.sh` | The Dock in a headless Sway with a real pointer: pinned apps, launching, focus, folding, live config and theme, and app start times (click to window, a second copy not counted) |
+| `sh scripts/test-sway-renderer.sh` | `nexa-desktop`'s Sway renderer: the GPU (gles2) on real GPU drivers, the CPU (pixman) on virtual ones, and the fallback to pixman, remembered per machine, when the GPU can't start Sway (real Sway in a container with no render node) |
 | `sh scripts/test-app-headless.sh APP_DIR MODULE out.png` | Runs one app in a headless Sway container and saves a screenshot (see the script for `SETUP`, `WALLPAPER`, `APP_ARGS`) |
 
 A VM has no real GPU, so QEMU always exercises the Sway session; Hyprland is

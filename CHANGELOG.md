@@ -1,5 +1,36 @@
 # Changelog
 
+## Unreleased
+
+### Base
+- GPU drivers (Intel i915 and xe, AMD amdgpu, NVIDIA nouveau) are signed
+  loadable modules: each machine loads only its own, with firmware from the
+  system disk, so NVIDIA and Intel Lunar Lake+ graphics get their real
+  driver. The kernel refuses unsigned modules. `nexa-gpu` loads the driver
+  before the desktop starts.
+- The initramfs no longer carries GPU firmware (up to ~27 MB less for GRUB
+  to read on AMD machines).
+
+### Desktop
+- Sway (the desktop when Hyprland isn't used) draws with the GPU on Intel,
+  AMD and NVIDIA (nouveau) graphics instead of always with the CPU. If the
+  GPU can't start it, it starts on the CPU and remembers that for the
+  machine until the driver or kernel changes.
+- Video is decoded on the GPU (VA-API drivers for Intel, AMD and NVIDIA) in
+  Media and the Browser, where the hardware supports the format.
+- Startup timing: Nexa Pulse has a Startup tab showing how long this boot
+  took, step by step (the PC's own start-up, boot loader, kernel, finding
+  the system, services, desktop, lock screen), recent boots, and how long
+  each app takes to open from the Dock, first and later starts.
+  `nexa-boottime report` prints the same.
+
+### Apps
+- Nexa AI answers faster: replies stream in word by word (on-device and
+  Claude), and file results reach the model as short text instead of
+  indented JSON, so on the on-device model the answer about a 41-file
+  folder starts after ~20 s instead of ~85 s. Slips like `~Downloads`,
+  `/Downloads` and searching from `/` now mean the home folders.
+
 ## 3.2.0 (2026-10-12)
 
 Everything since the 3.1.0 import. Tested in QEMU (BIOS and UEFI); the

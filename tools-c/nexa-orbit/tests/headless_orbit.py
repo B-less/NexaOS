@@ -110,6 +110,18 @@ check(wait(lambda: state()[1]["nexa-browser"]["cpu"] > 50, 9), "Browser's activi
       str(state()[1].get("nexa-browser", {}).get("cpu")))
 check(state()[1]["nexa-files"]["cpu"] < 20, "Files, idle, is not shown as busy", str(state()[1]["nexa-files"]["cpu"]))
 
+# Each start is timed, click to window, for Nexa Pulse (nexa-boottime).
+STARTS = os.path.expanduser("~/.local/state/nexa/app-starts.tsv")
+def starts():
+    try:
+        return [l.split("\t") for l in open(STARTS).read().splitlines()]
+    except OSError:
+        return []
+check(wait(lambda: len(starts()) >= 2, 4), "both starts are timed", str(starts()))
+by_app = {r[1]: r for r in starts()}
+check("nexa-files" in by_app and 50 < int(by_app["nexa-files"][2]) < 10000 and by_app["nexa-files"][3] == "1",
+      "Files' start time: from the click to its window, marked as its first start", str(starts()))
+
 # Clicking a running app brings it forward.
 pointer("move", 38, screen_y("nexa-files"), "wait", 100, "click")
 check(wait(lambda: state()[1]["nexa-files"]["focused"], 4), "clicking running Files brings it in front")
@@ -177,6 +189,17 @@ held.wait()
 check(sum(1 for w in windows() if w["app_id"] == "mystery-app") == 1, "the unknown app's window is there before closing")
 mystery.terminate()
 check(wait(lambda: "mystery-app" not in state()[2], 6), "an unpinned app leaves the rail when its window closes")
+
+# A second copy of a running app isn't a start to time.
+with open(CONF, "w") as f:
+    f.write("pinned=nexa-notes,nexa-files\n")
+wait(lambda: state()[0]["folded"] == 0, 4)
+before = len(starts())
+copies = sum(1 for w in windows() if w["app_id"] == "nexa-files")
+pointer("move", 38, screen_y("nexa-files"), "wait", 100, "mclick")
+check(wait(lambda: sum(1 for w in windows() if w["app_id"] == "nexa-files") > copies, 10), "a middle click opens a second Files")
+time.sleep(1)
+check(len(starts()) == before, "a second copy of a running app adds no start time", str(starts()))
 
 # Memory (PSS), for the plan's measurements.
 try:
