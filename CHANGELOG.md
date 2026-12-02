@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Base
+- GPU drivers (Intel i915 and xe, AMD amdgpu, NVIDIA nouveau) are signed
+  loadable modules: each machine loads only its own, with firmware from the
+  system disk, so NVIDIA and Intel Lunar Lake+ graphics get their real
+  driver. The kernel refuses unsigned modules. `nexa-gpu` loads the driver
+  before the desktop starts.
+- The initramfs no longer carries GPU firmware (up to ~27 MB less for GRUB
+  to read on AMD machines).
+
 ## 3.2.0 (2026-10-12)
 
 Everything since the 3.1.0 import. Tested in QEMU (BIOS and UEFI); the

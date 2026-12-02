@@ -109,7 +109,7 @@ Status as of 2026-10-11. Legend:
 - [~] (config done; Broadcom/Realtek/MediaTek/Atheros firmware added) WiFi: only Intel (`IWLWIFI`) and `ATH9K`; no Realtek `RTW88/RTW89`, MediaTek `MT7921E/MT7925E`, Atheros `ATH10K/11K/12K`, Broadcom `BRCMFMAC`
 - [~] (config done, incl. `PINCTRL`, `PCI_MSI` which was also off) Laptop touchpads: no `I2C_HID_ACPI`, `HID_MULTITOUCH`, `I2C_DESIGNWARE_*`
 - [ ] Still missing: Bluetooth (needs bluez + UI too), Intel SOF audio (firmware at probe), (NVIDIA `nouveau` and Intel Lunar Lake+ `xe`: now modules, see above). Done: webcam, backlight, card readers, VMD, laptop hotkeys. Was: no Bluetooth, webcam (`MEDIA_SUPPORT`), backlight (`BACKLIGHT_CLASS_DEVICE`), Intel SOF audio
-- [ ] i915/amdgpu firmware in the initramfs is no longer needed (the GPU drivers are modules, loaded after the system disk is mounted): drop `initramfs-i915/amdgpu.cpio` from the initramfs build, the ISO and installed GRUB entries to shorten boot. Firmware is now from 20260519 (Alpine 3.24)
+- [~] (2026-12-02, needs ISO rebuild + boot test) GPU firmware removed from the initramfs, the ISO (isolinux, GRUB, signing) and installed systems: the GPU drivers are modules and read it from the system disk. GRUB now only leaves Intel audio firmware out on AMD CPUs. Firmware is from 20260519 (Alpine 3.24)
 
 ## 12. Apps
 
