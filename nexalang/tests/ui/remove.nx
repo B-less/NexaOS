@@ -10,6 +10,7 @@ fn show(e: UiEvent) {
         Submitted(id, text) => { print("submitted {id}: {text}") }
         Toggled(id, on) => { print("toggled {id}: {on}") }
         Selected(id, row) => { print("selected {id}: row {row}") }
+        Moved(id, value) => { print("moved {id}: {value}") }
         Activated(id, row) => { print("activated {id}: row {row}") }
         Closed => { print("closed") }
         Tick => { print("tick") }

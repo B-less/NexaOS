@@ -1,0 +1,7 @@
+// trap: a slider's high end (5) must be above its low end (5)
+use ui
+fn main() -> !void {
+    let page = ui.start("trap-test", "Trap")?
+    ui.slider(page, 5, 5)
+    return ok()
+}

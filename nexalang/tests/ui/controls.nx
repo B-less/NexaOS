@@ -1,0 +1,60 @@
+// The widgets added in 0.11 (slider, number box, dropdown, progress bar,
+// separator, image, text area), driven by the keyboard (controls.steps).
+// Changes the program makes must never come back as events.
+use ui
+
+fn show(e: UiEvent) {
+    match e {
+        Clicked(id) => { print("clicked {id}") }
+        Changed(id, text) => { print("changed {id}: {text}") }
+        Submitted(id, text) => { print("submitted {id}: {text}") }
+        Toggled(id, on) => { print("toggled {id}: {on}") }
+        Selected(id, row) => { print("selected {id}: row {row}") }
+        Moved(id, value) => { print("moved {id}: {value}") }
+        Activated(id, row) => { print("activated {id}: row {row}") }
+        Closed => { print("closed") }
+        Tick => { print("tick") }
+        Edited(id) => { print("edited {id}") }
+        Output(id, text) => { print("output {id}: {text}") }
+        Finished(id, code) => { print("finished {id}: {code}") }
+    }
+}
+
+fn main() -> !void {
+    // a slider's high end must be above its low end
+    let page = ui.start("controls-test", "Controls")?
+    print("page {page}")
+    let sld = ui.slider(page, 0, 10)
+    let spn = ui.spinner(page, 1, 5)
+    let drop = ui.dropdown(page)
+    ui.set_items(drop, ["Red", "Green", "Blue"])
+    ui.separator(page)
+    let bar = ui.progress(page)
+    let pic = ui.image(page, "")
+    let area = ui.text_area(page, "Notes")
+    print("ids {sld} {spn} {drop} {bar} {pic} {area}")
+
+    // the program's own changes make no events
+    ui.set_number(sld, 3)
+    ui.set_number(spn, 2)
+    ui.select(drop, 2)
+    ui.set_progress(bar, 40)
+    ui.set_text(area, "hi")
+    print("slider {ui.number(sld)}, spinner {ui.number(spn)}, choice {unwrap_or(ui.selected(drop), -1)}, area {ui.get_text(area)}")
+
+    // out-of-range values are clamped, not errors
+    ui.set_number(spn, 99)
+    print("spinner clamped to {ui.number(spn)}")
+    ui.set_progress(bar, 250)
+
+    ui.focus(sld)
+    while true {
+        let e = ui.wait()
+        show(e)
+        match e {
+            Closed => { return ok() }
+            _ => { }
+        }
+    }
+    return ok()
+}
