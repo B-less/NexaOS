@@ -92,7 +92,9 @@ def ask(cfg, query, allow_control_override=None):
     allow_control = cfg["allow_control"] if allow_control_override is None else allow_control_override
     backend = pick_backend(cfg)
     if backend is None:
-        print(local_fallback.answer(query))
+        # No model at all: plain commands still work (the quick path).
+        if agent.quick(query, allow_control, cfg["require_confirmation"], confirm, make_logger(), print_event) is None:
+            print(local_fallback.answer(query))
         return
     try:
         agent.run(

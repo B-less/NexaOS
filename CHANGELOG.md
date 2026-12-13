@@ -40,6 +40,13 @@
   first before anything that deletes, buys or sends, never reads or types
   passwords, does nothing while the screen is locked, and Super+Escape
   stops it. Sway only for now.
+- Nexa AI does plain commands at once ("turn down the volume", "open
+  Downloads", "lock the screen") with MicroBrain's tiny command model,
+  without the language model: about 60 ms instead of 6-39 s with the
+  on-device model, which also got some of them wrong. It works even with
+  no language model installed. Anything more (two requests, questions,
+  summarising, deleting) still goes to the language model. Plan:
+  docs/SMALL_MODELS_PLAN.md.
 - Settings > Assistant: the Voice rows and their labels are readable on
   the dark theme (they were nearly invisible).
 

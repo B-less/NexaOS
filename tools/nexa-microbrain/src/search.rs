@@ -534,6 +534,90 @@ pub fn ask(query: &str, all_apps: &BTreeMap<String, App>, list: &[Workspace], ho
     Results { hits: out, ambiguous, note }
 }
 
+/// What the assistant does with a request: carry out one action at once
+/// (`hit`), or hand it to its language model (`why` says what it lacks).
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Route {
+    pub hit: Option<Hit>,
+    pub why: &'static str,
+}
+
+/// Words that join two requests: those need the language model to split.
+const JOINS: &[&str] = &["and", "then", "also", "after", "before", "but", "while", "plus", "or"];
+/// Words asking to do more with a thing than open or set it: Nexus's
+/// commands can only open the Trash, so "empty the trash" is the
+/// assistant's job (it asks first), not "Open the Trash".
+const DOES_MORE: &[&str] = &["empty", "clear", "clean", "sort", "summarise", "summarize", "summary", "tidy", "organise", "organize",
+                             "count", "list", "move", "copy", "rename", "compress", "zip", "share", "send", "print", "backup", "upload",
+                             "restore", "fix", "repair", "install", "uninstall", "update", "upgrade", "download", "read", "explain",
+                             "compare", "edit", "schedule", "remind", "later", "minutes", "hours", "tomorrow"];
+/// A sentence starting with these asks about something.
+const QUESTION: &[&str] = &["how", "what", "whats", "why", "when", "where", "who", "which", "is", "are", "does", "do", "did",
+                            "should", "am", "was", "were", "has", "have"];
+/// Actions that change something (asking about them isn't asking to do them).
+const CHANGES: &[&str] = &["brightness", "volume", "mode", "quiet", "layer", "power", "lock"];
+
+/// The assistant's fast path: only a single, plain command the tiny model
+/// is sure of, with no word it doesn't know for that command, becomes an
+/// action; anything more (two requests, a question about a setting, words
+/// like "summarise" or "tidy", a long name) goes to the language model,
+/// which can do more but takes seconds. Never a guess, never deleting.
+pub fn route(query: &str, all_apps: &BTreeMap<String, App>, list: &[Workspace], home: &Path) -> Route {
+    let model_only = |why| Route { hit: None, why };
+    let q = query.trim();
+    if q.is_empty() || q.chars().count() > 120 {
+        return model_only("too long for a quick command");
+    }
+    // One sentence: a full stop, ! or ? only at the end ("report.pdf" is a name).
+    let body = q.trim_end_matches(['.', '!', '?', ' ']);
+    if body.contains([',', ';', '\n', '?', '!']) || body.contains(". ") {
+        return model_only("more than one sentence");
+    }
+    let all: Vec<String> = q.to_lowercase().split(|c: char| !c.is_alphanumeric() && c != '\'').filter(|w| !w.is_empty())
+        .map(|w| w.replace('\'', "")).collect();
+    if all.len() > 10 {
+        return model_only("too long for a quick command");
+    }
+    if all.iter().any(|w| JOINS.contains(&w.as_str())) {
+        return model_only("more than one request");
+    }
+    if all.iter().any(|w| DOES_MORE.contains(&w.as_str())) {
+        return model_only("asks for more than opening or setting something");
+    }
+    let p = nexa_intent::builtin().predict(q);
+    match p.intent.as_str() {
+        "unknown" => return model_only("not a command the quick model knows"),
+        "destroy" => return model_only("deleting goes through the assistant, which asks"),
+        _ => {}
+    }
+    if !p.unfamiliar.is_empty() {
+        return model_only("asks for more than the command does");
+    }
+    if p.arg.as_deref().is_some_and(|a| a.split_whitespace().count() > 4) {
+        return model_only("more than a name");
+    }
+    let mut mine = Vec::new();
+    model_hits(&p, all_apps, list, home, &mut mine);
+    let r = ask(q, all_apps, list, home);
+    // A close runner-up from the word rules counts only when the model
+    // isn't sure itself ("show me the trash" also matches "crash" answers).
+    if r.ambiguous && p.p < 0.9 {
+        return model_only("could mean more than one thing");
+    }
+    let Some(top) = r.hits.into_iter().next() else { return model_only("nothing matches") };
+    if top.score < 0.85 {
+        return model_only("not sure enough");
+    }
+    if !mine.iter().any(|h| h.action == top.action) {
+        return model_only("the quick model and the word rules disagree");
+    }
+    let kind = top.action["type"].as_str().unwrap_or("");
+    if all.first().is_some_and(|w| QUESTION.contains(&w.as_str())) && CHANGES.contains(&kind) {
+        return model_only("a question about a setting, not a request to change it");
+    }
+    Route { hit: Some(top), why: "a plain command" }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -689,4 +773,66 @@ mod tests {
         assert!(ask("open volume", &a, &w, Path::new("/home/u")).hits.iter().all(|h| h.action != json!({"type": "launch", "app": "nexa-volume"}) || h.title == "Open the volume control"),
                 "a hidden app isn't offered by name");
     }
+
+    fn routed(q: &str) -> Option<Hit> {
+        let (a, w) = setup();
+        route(q, &a, &w, Path::new("/home/u")).hit
+    }
+
+    fn rows(text: &str) -> Vec<(String, String)> {
+        text.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+            .filter_map(|l| { let mut c = l.split('\t'); Some((c.next()?.to_string(), c.next()?.to_string())) })
+            .collect()
+    }
+
+    #[test]
+    fn the_quick_path_takes_plain_commands_only() {
+        let mut wrong = Vec::new();
+        for (want, q) in rows(include_str!("../tests/route.tsv")) {
+            let (a, w) = setup();
+            let r = route(&q, &a, &w, Path::new("/home/u"));
+            if (want == "act") != r.hit.is_some() {
+                wrong.push(format!("{want}: {q} -> {:?} ({})", r.hit.map(|h| h.title), r.why));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn requests_outside_the_computer_never_become_actions() {
+        for (_, q) in rows(include_str!("../../nexa-intent/tests/outside.tsv")) {
+            assert!(routed(&q).is_none(), "{q}");
+        }
+    }
+
+    #[test]
+    fn power_still_asks_and_the_action_is_the_search_one() {
+        let h = routed("shut down the computer").unwrap();
+        assert!(h.confirm);
+        assert_eq!(h.action, json!({"type": "power", "what": "poweroff"}));
+        assert_eq!(routed("turn down the volume").unwrap().action, json!({"type": "volume", "delta": -10}));
+        assert_eq!(routed("open downloads").unwrap().action, json!({"type": "open_path", "path": "/home/u/Downloads"}));
+    }
+
+    /// How much of the hand-written command sets the quick path takes, and
+    /// whether any of it is the wrong command (printed: `--ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn route_rates() {
+        for (name, text) in [("heldout", include_str!("../../nexa-intent/tests/heldout.tsv")),
+                             ("fresh", include_str!("../../nexa-intent/tests/fresh.tsv"))] {
+            let (mut n, mut taken, mut bad) = (0, 0, Vec::new());
+            for (want, q) in rows(text) {
+                n += 1;
+                if routed(&q).is_some() {
+                    taken += 1;
+                    let got = nexa_intent::builtin().predict(&q).intent;
+                    if got != want { bad.push(format!("{q}: {got} (wanted {want})")); }
+                }
+            }
+            println!("{name}: {taken} of {n} taken at once, {} wrong", bad.len());
+            for b in bad { println!("  wrong: {b}"); }
+        }
+    }
+
 }

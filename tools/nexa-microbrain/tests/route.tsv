@@ -1,0 +1,57 @@
+# What the assistant's quick path must do with each request: "act" (carry
+# out one command at once, no language model) or "model" (hand it to the
+# language model). Written for the router on 2026-12-13, as people talk to
+# an assistant rather than type in a search box.
+act	open downloads
+act	open my documents folder
+act	turn down the volume
+act	volume up
+act	mute
+act	set the volume to 40
+act	make the screen brighter
+act	reduce brightness
+act	lock the screen
+act	open settings
+act	open bluetooth settings
+act	open files
+act	launch calculator
+act	show me the trash
+act	battery health
+act	why is my computer slow
+act	turn on do not disturb
+act	battery saver mode
+act	go to layer 2
+act	show all my windows
+act	open the calculator please
+act	shut down the computer
+model	summarise my downloads folder
+model	tidy up my downloads
+model	how many files are in my documents
+model	what's the volume
+model	how bright is my screen
+model	open files and then show me my pictures
+model	turn the brightness down and mute the sound
+model	write an email to kofi saying i will be late tomorrow
+model	find the pdf i downloaded yesterday about taxes
+model	delete my downloads
+model	move my photos to the desktop
+model	what's the weather in accra
+model	tell me a joke
+model	explain what a kernel is
+model	can you turn off glass windows in settings
+model	in settings turn on dark mode
+model	lock the front door
+model	set an alarm for 6am
+model	play some jazz
+model	translate hello into french
+model	how do i lower the brightness
+model	remind me to call mum at 5
+model	shut down in ten minutes
+model	clean up my desktop
+model	organise my pictures by date
+model	open downloads. then sort them by size
+model	make the volume louder, then open music
+model	empty the trash
+model	is the volume muted?
+model	who made this computer
+act	change the brightness to 50

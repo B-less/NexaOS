@@ -34,7 +34,40 @@ nexa-microbrain status                # levels, budget, forecasts, jobs, its own
 nexa-microbrain mode low-resource     # auto | balanced | low-resource | battery-saver | performance
 nexa-microbrain agents | decisions | jobs
 nexa-microbrain config freeze on      # a feature on or off
+nexa-microbrain ask open downloads    # ZeroSearch: what Nexus would offer
+nexa-microbrain route turn it down    # the assistant's quick path: one action, or why it asks its model
 ```
+
+**The assistant's quick path** (`route`, search.rs). Nexa AI asks
+MicroBrain first. A single plain command that the tiny command model is
+sure of is carried out at once (the same actions as Nexus, done by
+`brain.run`), with no language model. Everything else goes to the language
+model:
+- more than one sentence or request ("and", "then", a comma)
+- a word the command never uses, or one asking for more than opening or
+  setting something (summarise, empty, move, install, remind, ...)
+- a question about a setting ("what's the volume")
+- a name longer than four words
+- a runner-up result that's too close while the model is under 90 % sure
+- anything about deleting
+
+Power still asks first, and needs "Allow control actions"; with "Ask
+before the assistant changes anything" on, every quick action asks.
+Switching ZeroSearch off switches the quick path off too.
+
+Tested with `common/tests/test_ai_router.py` and `tests/route.tsv`. On the
+hand-written command sets, the quick path takes 72 % (heldout) and 57 %
+(fresh) of commands, with no wrong command. Measured on the 4-core build
+machine (2026-12-13):
+
+| "turn down the volume" | Quick path | On-device 1.5B model |
+|---|---|---|
+| First time | 64 ms | 38.8 s (with loading the model) |
+| Model already loaded | — | 6.5 s |
+| What it did | volume down 10 % | volume set to 50 % |
+
+"Open downloads": 19.6 s through the model, which tried to launch an app
+called "download-manager"; the quick path opened the folder.
 
 ## Resource profiles
 

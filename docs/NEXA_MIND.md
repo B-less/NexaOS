@@ -60,6 +60,8 @@ GPU drivers to ship: one C++ server, ~14 MB.
 
 ### Models
 
+Each model does one job; plain commands need none (MicroBrain's quick path). Which model does what, and the plan for more: docs/SMALL_MODELS_PLAN.md.
+
 Never on the ISO (size, licences): downloaded in Settings > Nexa Mind, over
 HTTPS, each pinned by **SHA-256** in a manifest shipped with NexaOS and
 checked before first use. Only permissively licensed models.

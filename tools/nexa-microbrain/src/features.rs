@@ -2,6 +2,7 @@
 //! PocketWorkspace, HabitCore) and the Learning agent.
 //!
 //!   {"cmd": "ask", "query": "open downloads"}            ZeroSearch results
+//!   {"cmd": "route", "query": "turn down the volume"}    the assistant's quick path: one action, or why not
 //!   {"cmd": "answer", "topic": "slow" | "battery" | ...}   a plain-language answer
 //!   {"cmd": "why", "topic": "slow" | "crash" | ...}        Why: proven / possible findings (why.rs)
 //!   {"cmd": "rewind"} / {"cmd": "rewind-to", "id"}          Rewind: settings timeline (rewind.rs)
@@ -113,7 +114,12 @@ pub fn handle(req: &Value, c: &mut Coordinator, cfg: &mut Config, store: &Store,
             let r = crate::search::ask(&q, cache.get(&home), &ws.0, &home);
             json!({"ok": true, "results": r})
         }
-        "ask" => json!({"ok": false, "error": "ZeroSearch is switched off in Settings > Intelligence."}),
+        "route" if cfg.features.search => {
+            let q: String = req["query"].as_str().unwrap_or("").chars().take(200).collect();
+            let ws: Workspaces = store.load();
+            json!({"ok": true, "route": crate::search::route(&q, cache.get(&home), &ws.0, &home)})
+        }
+        "ask" | "route" => json!({"ok": false, "error": "ZeroSearch is switched off in Settings > Intelligence."}),
         "answer" => match req["topic"].as_str().unwrap_or("") {
             "slow" => json!({"ok": true, "text": slow_answer(c)}),
             "battery" => json!({"ok": true, "text": battery_answer(&crate::resources::Paths::real().sys_root)}),
