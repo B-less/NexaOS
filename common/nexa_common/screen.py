@@ -49,3 +49,14 @@ def new_task():
             call("resume", timeout=10)
         except ScreenError:
             pass
+
+
+def finish():
+    """The request is answered: the border and Nexa's pointer go (when
+    they were shown; nothing runs otherwise)."""
+    run = os.environ.get("XDG_RUNTIME_DIR")
+    if run and os.path.exists(os.path.join(run, "nexa-screen", "presence.sock")):
+        try:
+            call("done", timeout=10)
+        except ScreenError:
+            pass

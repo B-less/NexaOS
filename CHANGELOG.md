@@ -40,6 +40,12 @@
   first before anything that deletes, buys or sends, never reads or types
   passwords, does nothing while the screen is locked, and Super+Escape
   stops it. Sway only for now.
+- You can watch Nexa AI use an app: a border in the accent colour runs
+  round the screen with "Nexa AI is using <app> · Super+Escape to stop",
+  and Nexa's own pointer glides to each button before it is pressed and
+  outlines it. Your own mouse and keyboard keep working underneath, the
+  overlay never appears in the screenshots the vision model sees, and it
+  goes when the answer is finished or at Super+Escape.
 - Nexa AI does plain commands at once ("turn down the volume", "open
   Downloads", "lock the screen") with MicroBrain's tiny command model,
   without the language model: about 60 ms instead of 6-39 s with the

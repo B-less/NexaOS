@@ -115,6 +115,16 @@ impl Bus {
         self.proxy(o).set("org.a11y.atspi.Value", "CurrentValue", v).map_err(err)
     }
 
+    /// Where it is inside its window (x, y, width, height). On Wayland apps
+    /// don't know where their window is on the screen, so window
+    /// coordinates are the only ones that mean anything.
+    pub fn extents(&self, o: &Obj) -> Option<(i32, i32, i32, i32)> {
+        const WINDOW: u32 = 1;
+        self.proxy(o).method_call("org.a11y.atspi.Component", "GetExtents", (WINDOW,)).ok()
+            .map(|(r,): ((i32, i32, i32, i32),)| r)
+            .filter(|r| r.2 > 0 && r.3 > 0)
+    }
+
     pub fn grab_focus(&self, o: &Obj) -> Result<bool, String> {
         self.proxy(o).method_call("org.a11y.atspi.Component", "GrabFocus", ()).map(|(ok,): (bool,)| ok).map_err(err)
     }

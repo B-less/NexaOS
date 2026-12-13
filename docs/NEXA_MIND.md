@@ -366,6 +366,24 @@ buttons, fill its fields, and, where an app doesn't say what it has
     (`nexa-screen stop`) stops Nexa AI until you ask again. The first
     action on an app in a task shows a notification saying Nexa AI is
     using it and how to stop it.
+  - **What you see while it works** (`nexa-presence`, C, GTK and
+    gtk-layer-shell, `tools-c/nexa-presence`). A thin border in the accent
+    colour runs round the screen, with a label at the top ("Nexa AI is
+    using Settings · Super+Escape to stop"). Before each press, choose,
+    fill or slider move, Nexa's own pointer (an accent-coloured arrow with
+    a small hexagon) glides to the element and outlines it; a ripple shows
+    the press. This is drawn on top and takes no input, so your own mouse
+    and keyboard still work, and it is not your real pointer: pressing by
+    name never moves that. Clicking by sight moves the real pointer too.
+    The overlay hides itself for the screenshot so the model never sees
+    it, and goes when the task ends (`nexa-screen done`, which Nexa AI
+    sends after every answer) or at Super+Escape. With animations turned
+    off in Settings the pointer jumps instead of gliding and the border
+    doesn't pulse. It takes its colours from the lock screen's theme
+    (`~/.config/nexa/lock.conf`), hides after 2 minutes without a command
+    and exits after 10. nexa-screen talks to it over
+    `$XDG_RUNTIME_DIR/nexa-screen/presence.sock` (the user's only);
+    `NEXA_PRESENCE=off` turns it off.
   - Sway only: window picking and clicks use Sway's IPC.
 - **nexa-mindd**: `POST /v1/vision/ground` takes `{"target", "image"
   (base64 JPEG or PNG), "mime"}` and returns `{"x", "y"}` in 0-999 of the
@@ -401,7 +419,9 @@ Measured in a headless Sway on the 4-core build machine (Xeon, 2026-12-12):
 So clicking by sight is the slow fallback and pressing by name is the
 normal path. Descriptions work best when they say what is printed on the
 thing ("the × button" worked where "the multiply button" picked ÷). Tests:
-`sh scripts/test-nexa-screen.sh` (22 checks with Settings and Calculator;
+`sh scripts/test-nexa-screen.sh` (28 checks with Settings and Calculator,
+including the border, the pointer on the pressed button, your own click
+getting through, and the overlay going at the end and at Super+Escape;
 the clicks by sight run when the model files are in `MODELS`, default
 `/var/tmp/nexa-models`).
 

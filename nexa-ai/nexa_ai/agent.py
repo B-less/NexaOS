@@ -127,6 +127,16 @@ def run(api_key, model, user_query, allow_control, require_confirmation, confirm
     caller shows the deltas and keeps the done texts (for speaking them).
 
     backend: "claude" (online) or "local" (Nexa Mind, on this machine)."""
+    try:
+        return _run(api_key, model, user_query, allow_control, require_confirmation, confirm_fn, log_fn,
+                    on_event, history, backend, stream)
+    finally:
+        # Whatever happened, Nexa AI is no longer using the screen.
+        tools.screen.finish()
+
+
+def _run(api_key, model, user_query, allow_control, require_confirmation, confirm_fn, log_fn,
+         on_event, history, backend, stream):
     done = quick(user_query, allow_control, require_confirmation, confirm_fn, log_fn, on_event, history)
     if done is not None:
         return done

@@ -1,7 +1,9 @@
 """nexa-screen end to end in a headless Sway: real NexaOS apps (Settings,
 Calculator) read and used through the accessibility bus, typing with
 wtype, the refusals (password fields, a lock screen, Super+Escape, Super
-shortcuts, no pointer), and, when the UGround model is there, clicks by
+shortcuts, no pointer), what you see while it works (the border, Nexa's
+pointer on the pressed button, your click getting through, gone when done),
+and, when the UGround model is there, clicks by
 sight through the real Nexa Mind. Run by scripts/test-nexa-screen.sh;
 screenshots go to $OUT."""
 import json
@@ -50,6 +52,28 @@ def start(app_dir, module, title):
 
 def shot(name):
     subprocess.run(["grim", os.path.join(OUT, name)])
+
+
+def frame():
+    """The screen as (width, height, RGB bytes)."""
+    raw = subprocess.run(["grim", "-t", "ppm", "-"], capture_output=True).stdout
+    head = raw.split(b"\n", 3)
+    w, h = map(int, head[1].split())
+    return w, h, head[3]
+
+
+def px(f, x, y):
+    i = (y * f[0] + x) * 3
+    return tuple(f[2][i:i + 3])
+
+
+def bluish(c):
+    """Nexa's accent (#4da3ff), solid or see-through over anything here."""
+    return c[2] - c[0] > 90
+
+
+def accent(c):
+    return all(abs(a - b) <= 30 for a, b in zip(c, (0x4d, 0xa3, 0xff)))
 
 
 # ---- Settings, by name and by number
@@ -142,6 +166,45 @@ check(r["ok"] and r2["ok"] and "42" in display, "typing 12+30 and Enter into the
 r = q("press", name="C", app="calculator")
 check(r["ok"], "press by name: C clears", str(r))
 
+# ---- what you see while Nexa AI works: the border, label and Nexa's
+# pointer on what it presses; clicks still reach the app; gone when done
+EDGES = ((1, 400), (1278, 400), (640, 1), (640, 798))
+q("done")
+off = frame()
+seven = q("find", name="7", app="calculator").get("result", {}).get("at")
+r = q("press", name="7", app="calculator")
+on = frame()
+shot("screen-2-overlay.png")
+check(r["ok"] and all(bluish(px(on, x, y)) for x, y in EDGES) and not any(bluish(px(off, x, y)) for x, y in EDGES),
+      "while it works, a border in the accent colour runs round the screen",
+      f"{[px(on, x, y) for x, y in EDGES]} before {[px(off, x, y) for x, y in EDGES]}")
+if seven:
+    x, y, w, h = seven
+    tip = (x + w // 2 + 3, y + h // 2 + 10)
+    ring = (x - 4, y + h // 2)
+    check(accent(px(on, *tip)) and px(on, *tip) != px(off, *tip),
+          "Nexa's pointer has glided onto the button it pressed", f"{seven} {px(on, *tip)} before {px(off, *tip)}")
+    check(bluish(px(on, *ring)) and not bluish(px(off, *ring)),
+          "the pressed button is outlined", f"{px(on, *ring)} before {px(off, *ring)}")
+else:
+    check(False, "find gives where the 7 button is", str(seven))
+eight = q("find", name="8", app="calculator").get("result", {}).get("at")
+if eight:
+    x, y, w, h = eight
+    subprocess.run([VP, "1280", "800", "move", str(x + w // 2), str(y + h // 2), "click", "wait", "300"], timeout=20)
+display = q("elements", app="calculator").get("result", {}).get("text", [])
+check(any("78" in t for t in display), "with the border up, your own click still reaches the app (7 then a click on 8)",
+      f"{eight} {display}")
+r = q("done")
+gone = frame()
+check(r["ok"] and not any(bluish(px(gone, x, y)) for x, y in EDGES), "when the task is done the border and pointer go",
+      str([px(gone, x, y) for x, y in EDGES]))
+q("press", name="C", app="calculator")
+q("stop")
+stopped = frame()
+check(not any(bluish(px(stopped, x, y)) for x, y in EDGES), "Super+Escape takes the border away at once")
+q("resume")
+
 # ---- by sight (needs the UGround model and a pointer)
 if os.path.exists("/var/lib/nexa-mind/models/UGround-V1-2B.Q4_K_M.gguf"):
     vp = subprocess.Popen([VP, "1280", "800", "wait", "900000"])
@@ -155,7 +218,7 @@ if os.path.exists("/var/lib/nexa-mind/models/UGround-V1-2B.Q4_K_M.gguf"):
             check(False, f"click by sight: {target}", str(r))
     display = q("elements", app="calculator").get("result", {}).get("text", [])
     check("36" in display, f"by sight: 9 × 4 = clicked, the display shows 36 (seconds per look: {times})", str(display))
-    shot("screen-2-calculator.png")
+    shot("screen-3-calculator.png")
     vp.kill()
 else:
     print("SKIP clicks by sight (no UGround model in /var/lib/nexa-mind/models)")

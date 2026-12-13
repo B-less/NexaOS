@@ -60,6 +60,10 @@ pub struct Window {
     pub app_id: String,
     pub title: String,
     pub rect: Rect,
+    /// The app's own area inside the border and title bar.
+    pub content: Rect,
+    /// The monitor (output) it is on.
+    pub output: Rect,
     pub visible: bool,
     pub focused: bool,
 }
@@ -73,16 +77,28 @@ fn rect(v: &Value) -> Rect {
 /// container's children in focus order ("focus": [ids]), so walking the
 /// tree in that order gives recency without watching events.
 pub fn windows_in(tree: &Value) -> Vec<Window> {
-    fn walk(node: &Value, out: &mut Vec<Window>) {
+    fn walk(node: &Value, output: &Rect, out: &mut Vec<Window>) {
+        let here = if node["type"] == "output" { rect(&node["rect"]) } else { output.clone() };
         let app_id = node["app_id"].as_str().map(String::from)
             .or_else(|| node["window_properties"]["class"].as_str().map(String::from));
         if let (Some(app_id), Some(pid)) = (app_id, node["pid"].as_u64()) {
+            let r = rect(&node["rect"]);
+            // window_rect is relative to rect; missing (old Sway): the whole rect.
+            let content = match node.get("window_rect") {
+                Some(wr) if wr["width"].as_i64().unwrap_or(0) > 0 => {
+                    let wr = rect(wr);
+                    Rect { x: r.x + wr.x, y: r.y + wr.y, w: wr.w, h: wr.h }
+                }
+                _ => r.clone(),
+            };
             out.push(Window {
                 id: node["id"].as_i64().unwrap_or(0),
                 pid: pid as u32,
                 app_id,
                 title: node["name"].as_str().unwrap_or("").to_string(),
-                rect: rect(&node["rect"]),
+                rect: r,
+                content,
+                output: here,
                 visible: node["visible"].as_bool().unwrap_or(false),
                 focused: node["focused"].as_bool().unwrap_or(false),
             });
@@ -100,11 +116,11 @@ pub fn windows_in(tree: &Value) -> Vec<Window> {
             order.iter().position(|&o| o == id).unwrap_or(usize::MAX)
         });
         for k in kids {
-            walk(k, out);
+            walk(k, &here, out);
         }
     }
     let mut out = Vec::new();
-    walk(tree, &mut out);
+    walk(tree, &Rect { x: 0, y: 0, w: 0, h: 0 }, &mut out);
     out
 }
 
@@ -188,7 +204,8 @@ mod tests {
     fn tree() -> Value {
         // Workspace 1 holds Files (5) and Nexa AI (6, focused last); Settings
         // (7) floats; workspace 2 holds the Browser (8), focused before them.
-        json!({"id": 1, "focus": [2], "nodes": [{"id": 2, "focus": [3, 4], "nodes": [
+        json!({"id": 1, "focus": [2], "nodes": [{"id": 2, "type": "output", "rect": {"x": 1920, "y": 0, "width": 1280, "height": 800},
+                 "focus": [3, 4], "nodes": [
             {"id": 4, "name": "2", "focus": [8], "nodes": [view(8, "nexa-browser", "News")], "floating_nodes": []},
             {"id": 3, "name": "1", "focus": [6, 7, 5], "nodes": [view(5, "nexa-files", "Home"), view(6, "nexa-ai", "Nexa AI")],
              "floating_nodes": [view(7, "nexa-settings", "Settings")]},
@@ -201,6 +218,16 @@ mod tests {
         assert_eq!(ids, [6, 7, 5, 8], "focus order within each container; scratchpad left out");
         let w = &windows_in(&tree())[1];
         assert_eq!((w.pid, w.app_id.as_str(), &w.rect), (107, "nexa-settings", &Rect { x: 10, y: 20, w: 300, h: 200 }));
+        assert_eq!(w.content, w.rect, "no window_rect: the whole rect");
+        assert_eq!(w.output, Rect { x: 1920, y: 0, w: 1280, h: 800 }, "the monitor it is on");
+    }
+
+    #[test]
+    fn the_app_area_is_inside_border_and_title() {
+        let mut v = view(5, "nexa-files", "Home");
+        v["window_rect"] = json!({"x": 2, "y": 24, "width": 296, "height": 174});
+        let w = &windows_in(&json!({"nodes": [v]}))[0];
+        assert_eq!(w.content, Rect { x: 12, y: 44, w: 296, h: 174 });
     }
 
     #[test]

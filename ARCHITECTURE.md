@@ -113,7 +113,11 @@ bus (AT-SPI) and presses or fills them by name; where a window doesn't list
 them, it screenshots that window and Nexa Mind's vision model (UGround) says
 where to click. Password fields are never read or typed into, nothing
 happens while the screen is locked, Super+Escape stops it, and the assistant
-asks first before anything that deletes, buys or sends. Sway only. Details:
+asks first before anything that deletes, buys or sends. While it works,
+`nexa-presence` (C, tools-c/nexa-presence, a click-through layer-shell
+overlay started by nexa-screen) draws a border round the screen, a label
+saying which app it is using, and its own pointer gliding to each element
+before it is pressed. Sway only. Details:
 docs/NEXA_MIND.md, "Using apps as built".
 
 ## Privileges

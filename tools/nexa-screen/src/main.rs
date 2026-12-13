@@ -20,6 +20,9 @@
 //!   type {text, window?, app?}    keys {keys: "ctrl+s"}
 //! Control:
 //!   stop | resume | status        Super+Escape runs `nexa-screen stop`
+//!   done                          the request is over: the border and pointer go
+//! While it acts, nexa-presence (tools-c) shows a border, a label and Nexa's
+//! own pointer gliding to each thing before it is pressed (presence.rs).
 //!
 //! It never acts while the screen is locked or after Super+Escape, never
 //! reads or types into password fields, never touches Nexa AI's own
@@ -31,6 +34,7 @@ mod atspi;
 mod elements;
 mod guard;
 mod keys;
+mod presence;
 mod sway;
 mod vision;
 
@@ -140,7 +144,32 @@ fn find_tool(args: &Value) -> Result<Value, String> {
     guard::check()?;
     let bus = atspi::Bus::connect()?;
     let (e, w) = element(&bus, args)?;
-    Ok(json!({"element": e.line(), "n": e.n, "window": window_json(&w)}))
+    let at = place(&bus, &e, &w).map(|r| [r.x, r.y, r.w, r.h]);
+    Ok(json!({"element": e.line(), "n": e.n, "at": at, "window": window_json(&w)}))
+}
+
+/// Where an element is on the screen. Apps give its place counted from the
+/// corner of their window frame, and GTK's frame includes an invisible
+/// shadow around the window (20 px on each side in Nexa's apps, none when
+/// tiled by some compositors). Where the frame's own children start is
+/// where the window really starts, whatever the shadow.
+fn place(bus: &atspi::Bus, e: &Element, w: &sway::Window) -> Option<sway::Rect> {
+    let (x, y, ew, eh) = bus.extents(&e.obj)?;
+    let frame = elements::app_for_pid(bus, w.pid).and_then(|app| elements::frame_for(bus, &app, &w.title));
+    let corners: Vec<(i32, i32)> = frame.map(|f| bus.children(&f)).unwrap_or_default().iter()
+        .filter_map(|c| bus.extents(c)).map(|(cx, cy, _, _)| (cx, cy)).collect();
+    let fx = corners.iter().map(|c| c.0).min().unwrap_or(0).clamp(0, 100);
+    let fy = corners.iter().map(|c| c.1).min().unwrap_or(0).clamp(0, 100);
+    presence::element_rect(Some((x - fx, y - fy, ew, eh)), w)
+}
+
+/// The border and label, then Nexa's pointer gliding to the element (when
+/// its window is on screen), so you see what is about to be pressed.
+fn show_and_point(bus: &atspi::Bus, e: &Element, w: &sway::Window) {
+    presence::show(w);
+    if let Some(r) = place(bus, e, w) {
+        presence::point(&r);
+    }
 }
 
 fn press_tool(args: &Value) -> Result<Value, String> {
@@ -148,6 +177,7 @@ fn press_tool(args: &Value) -> Result<Value, String> {
     let bus = atspi::Bus::connect()?;
     let (e, w) = element(&bus, args)?;
     guard::announce(&w.title);
+    show_and_point(&bus, &e, &w);
     let actions = bus.actions(&e.obj);
     match elements::press_action(&actions) {
         Some(i) => {
@@ -160,6 +190,7 @@ fn press_tool(args: &Value) -> Result<Value, String> {
             bus.grab_focus(&e.obj)?;
         }
     }
+    presence::tap();
     Ok(json!({"pressed": e.line(), "now": state_now(&bus, &e), "window": window_json(&w)}))
 }
 
@@ -174,8 +205,10 @@ fn choose_tool(args: &Value) -> Result<Value, String> {
     let opts = elements::options(&bus, &e.obj);
     let item = elements::pick_option(&opts, want)?;
     guard::announce(&w.title);
+    show_and_point(&bus, &e, &w);
     let i = elements::press_action(&bus.actions(item)).ok_or("that option can't be chosen")?;
     bus.do_action(item, i as i32)?;
+    presence::tap();
     std::thread::sleep(Duration::from_millis(300));
     Ok(json!({"dropdown": e.name, "now": elements::clean(&bus.name(&e.obj), 60), "window": window_json(&w)}))
 }
@@ -195,6 +228,7 @@ fn set_text_tool(args: &Value) -> Result<Value, String> {
         return Err(format!("element {} is a {}, not a text field", e.n, e.kind));
     }
     guard::announce(&w.title);
+    show_and_point(&bus, &e, &w);
     if !bus.set_text(&e.obj, text)? {
         return Err(format!("\"{}\" didn't accept the text (it may be read-only)", e.name));
     }
@@ -211,7 +245,9 @@ fn set_value_tool(args: &Value) -> Result<Value, String> {
         return Err(format!("element {} is a {}, not a slider", e.n, e.kind));
     }
     guard::announce(&w.title);
+    show_and_point(&bus, &e, &w);
     bus.set_value(&e.obj, v)?;
+    presence::tap();
     Ok(json!({"slider": e.name, "now": bus.value(&e.obj), "window": window_json(&w)}))
 }
 
@@ -236,8 +272,11 @@ fn click_tool(args: &Value) -> Result<Value, String> {
     }
     guard::announce(&w.title);
     sway::can_click()?;
-    let shot = vision::screenshot(&w.rect)?;
-    let p = vision::ground(&shot, what)?;
+    // The border and pointer must not be in the picture the model looks at.
+    presence::hide();
+    let shot = vision::screenshot(&w.rect);
+    presence::show(&w);
+    let p = vision::ground(&shot?, what)?;
     // The model took a while: the user may have pressed stop or locked up.
     guard::check()?;
     let now = sway::windows()?.into_iter().find(|x| x.id == w.id).ok_or("the window closed")?;
@@ -245,7 +284,9 @@ fn click_tool(args: &Value) -> Result<Value, String> {
         return Err("the window moved while looking at it; try again".into());
     }
     let (x, y) = vision::to_screen(&w.rect, p.x, p.y);
+    presence::point(&sway::Rect { x, y, w: 0, h: 0 });
     sway::click(x, y, args["right"].as_bool().unwrap_or(false), args["double"].as_bool().unwrap_or(false))?;
+    presence::tap();
     Ok(json!({"clicked": what, "at": [x, y], "seconds": (p.ms as f64 / 100.0).round() / 10.0, "window": window_json(&w)}))
 }
 
@@ -278,6 +319,7 @@ fn type_tool(args: &Value) -> Result<Value, String> {
     let w = bring_forward(&target(args)?)?;
     refuse_password_focus(&w)?;
     guard::announce(&w.title);
+    presence::show(&w);
     wtype(&["--".to_string(), text.to_string()])?;
     Ok(json!({"typed": text.chars().count(), "window": window_json(&w)}))
 }
@@ -288,6 +330,7 @@ fn keys_tool(args: &Value) -> Result<Value, String> {
     let argv = keys::wtype_args(combo)?;
     let w = bring_forward(&target(args)?)?;
     guard::announce(&w.title);
+    presence::show(&w);
     wtype(&argv)?;
     Ok(json!({"pressed": combo, "window": window_json(&w)}))
 }
@@ -306,7 +349,15 @@ fn handle(input: &[u8]) -> Result<Value, String> {
         "click" => click_tool(&args),
         "type" => type_tool(&args),
         "keys" => keys_tool(&args),
-        "stop" => guard::stop().map(|_| json!({"stopped": true})),
+        "stop" => guard::stop().map(|_| {
+            presence::end();
+            json!({"stopped": true})
+        }),
+        // The task is over: the border and pointer go.
+        "done" => {
+            presence::end();
+            Ok(json!({"done": true}))
+        }
         "resume" => guard::resume().map(|_| json!({"stopped": false})),
         "status" => Ok(json!({"stopped": guard::stopped(), "locked": guard::locked_in(std::path::Path::new("/proc"))})),
         _ => Err(format!("unknown tool '{tool}'")),
@@ -317,9 +368,9 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     // Shortcuts for keybindings: `nexa-screen stop`.
     let input = match args.first().map(String::as_str) {
-        Some(t @ ("stop" | "resume" | "status")) => json!({"tool": t}).to_string().into_bytes(),
+        Some(t @ ("stop" | "resume" | "status" | "done")) => json!({"tool": t}).to_string().into_bytes(),
         Some(_) => {
-            eprintln!("usage: echo '{{\"tool\": ..., \"args\": {{...}}}}' | nexa-screen   |   nexa-screen stop|resume|status");
+            eprintln!("usage: echo '{{\"tool\": ..., \"args\": {{...}}}}' | nexa-screen   |   nexa-screen stop|resume|status|done");
             std::process::exit(2);
         }
         None => {

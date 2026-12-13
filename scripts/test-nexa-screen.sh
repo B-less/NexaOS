@@ -31,6 +31,15 @@ wayland-scanner private-code /usr/share/wlr-protocols/unstable/wlr-virtual-point
 cc -O2 -Wall -Wextra -Wno-unused-parameter -I/tmp/vp -o /src/build/test/nexa-vpointer /src/common/tests/c/vpointer.c /tmp/vp/virtual-pointer.c $(pkg-config --cflags --libs wayland-client)
 chown "$OWNER" /src/build/test/nexa-vpointer'
 fi
+# nexa-presence (the border, label and Nexa's pointer): its unit tests, then built.
+docker run --rm -v "$repo:/src" -e OWNER="$(id -u):$(id -g)" "nexa-rust-apps:${version%.*}" sh -c '
+set -e
+cd /src/tools-c/nexa-presence
+make -s test | tail -1
+make -s nexa-presence
+install -m 0755 nexa-presence /src/build/test/nexa-presence
+rm -f nexa-presence presence-test
+chown "$OWNER" /src/build/test/nexa-presence'
 # The app test image, plus what nexa-screen and Nexa Mind use at run time.
 image=nexa-screentest:${version%.*}
 if ! docker image inspect "$image" >/dev/null 2>&1; then
@@ -63,6 +72,8 @@ until swaymsg -t get_outputs 2>/dev/null | grep -q "\"active\": true"; do sleep 
 # A keyboard for the seat, as every laptop has (wtype brings its own only
 # while it types, and apps only take keyboard focus from a seat with one).
 wtype -s 1800000 >/dev/null 2>&1 &
+# nexa-screen starts nexa-presence from the PATH, as on NexaOS.
+export PATH=/src/build/test:$PATH
 export NEXA_MIND_STATE=/var/lib/nexa-mind NEXA_MIND_RUN=/run/nexa-mind NEXA_MIND_SOCKET=/run/nexa-mind/mind.sock
 /src/build/test/nexa-mindd serve >/tmp/mindd.log 2>&1 &
 for i in $(seq 50); do [ -S $NEXA_MIND_SOCKET ] && break; sleep 0.2; done
