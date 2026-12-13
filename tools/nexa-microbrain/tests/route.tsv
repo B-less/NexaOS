@@ -55,3 +55,7 @@ model	empty the trash
 model	is the volume muted?
 model	who made this computer
 act	change the brightness to 50
+act	open recent files
+act	show my starred files
+act	open the photos folder
+model	delete my recent files

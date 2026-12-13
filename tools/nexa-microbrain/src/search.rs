@@ -120,6 +120,12 @@ fn folders(t: &[String], home: &Path, out: &mut Vec<Hit>) {
     if any(t, &["trash", "bin", "recycle", "deleted"]) {
         out.push(hit("Open the Trash", "Files that were deleted, ready to restore", json!({"type": "open_trash"}), 0.8));
     }
+    if any(t, &["recent", "recently"]) && any(t, &["files", "documents", "opened"]) {
+        out.push(hit("Open Recent files", "Files you opened lately", json!({"type": "open_view", "view": "recent"}), 0.8));
+    }
+    if any(t, &["starred", "favourite", "favorite", "favourites", "favorites"]) {
+        out.push(hit("Open Starred files", "Files you starred in Files", json!({"type": "open_view", "view": "starred"}), 0.8));
+    }
 }
 
 fn apps(t: &[String], apps: &BTreeMap<String, App>, out: &mut Vec<Hit>) {
@@ -368,6 +374,8 @@ fn model_hits(p: &nexa_intent::Prediction, all_apps: &BTreeMap<String, App>, lis
         "open_desktop" => open("Desktop", "Desktop", out),
         "open_home" => open("", "Home folder", out),
         "open_trash" => push("Open the Trash", "Files that were deleted, ready to restore", json!({"type": "open_trash"})),
+        "open_recent" => push("Open Recent files", "Files you opened lately", json!({"type": "open_view", "view": "recent"})),
+        "open_starred" => push("Open Starred files", "Files you starred in Files", json!({"type": "open_view", "view": "starred"})),
         "launch" | "find_file" | "workspace_go" => {
             // The name the model found, looked up the usual way (typos and all).
             let Some(name) = p.arg.as_deref() else { return None };
@@ -812,6 +820,9 @@ mod tests {
         assert_eq!(h.action, json!({"type": "power", "what": "poweroff"}));
         assert_eq!(routed("turn down the volume").unwrap().action, json!({"type": "volume", "delta": -10}));
         assert_eq!(routed("open downloads").unwrap().action, json!({"type": "open_path", "path": "/home/u/Downloads"}));
+        assert_eq!(routed("open recent files").unwrap().action, json!({"type": "open_view", "view": "recent"}));
+        assert_eq!(routed("show my starred files").unwrap().action, json!({"type": "open_view", "view": "starred"}));
+        assert_eq!(routed("open the photos folder").unwrap().action, json!({"type": "open_path", "path": "/home/u/Pictures"}));
     }
 
     /// How much of the hand-written command sets the quick path takes, and

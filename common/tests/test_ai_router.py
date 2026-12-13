@@ -58,7 +58,7 @@ if not os.access(binary, os.X_OK):
     print("SKIP the real MicroBrain (build it: make native)")
 else:
     home = tempfile.mkdtemp()
-    for d in ("Downloads", "Documents"):
+    for d in ("Downloads", "Documents", "Desktop", "Music", "Pictures", "Videos"):
         os.makedirs(os.path.join(home, d))
     env = dict(os.environ, HOME=home, XDG_RUNTIME_DIR=run_dir)
     proc = subprocess.Popen([binary, "serve"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -83,6 +83,14 @@ else:
 
         ask("open downloads")
         check(spawned == [["nexa-files", os.path.join(home, "Downloads")]] and not model_calls, "open Downloads: Files opens it")
+        for q, where in (("open my home folder", home), ("open desktop", os.path.join(home, "Desktop")),
+                         ("open documents", os.path.join(home, "Documents")), ("open my music folder", os.path.join(home, "Music")),
+                         ("show my pictures", os.path.join(home, "Pictures")), ("open the photos folder", os.path.join(home, "Pictures")),
+                         ("open videos", os.path.join(home, "Videos")), ("open trash", "trash:///"),
+                         ("open recent files", "recent:///"), ("show my starred files", "starred:///")):
+            ask(q)
+            check(spawned == [["nexa-files", where]] and not model_calls, f"{q!r}: Files opens {where.replace(home, '~')}",
+                  f"ran={spawned} model={model_calls}")
 
         for q in ("summarise my downloads folder", "turn the brightness down and mute the sound",
                   "what's the volume", "empty the trash", "write an email to kofi saying i will be late tomorrow",

@@ -46,6 +46,10 @@
   outlines it. Your own mouse and keyboard keep working underneath, the
   overlay never appears in the screenshots the vision model sees, and it
   goes when the answer is finished or at Super+Escape.
+- "Open the Trash" from Nexa AI, the search or Settings opens the Trash in
+  Files again, instead of an error about a folder called "/trash:".
+  "Open recent files", "show my starred files" and "open the photos
+  folder" are now quick commands too.
 - Nexa AI does plain commands at once ("turn down the volume", "open
   Downloads", "lock the screen") with MicroBrain's tiny command model,
   without the language model: about 60 ms instead of 6-39 s with the

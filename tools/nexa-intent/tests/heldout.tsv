@@ -197,3 +197,8 @@ mail_find	where's that mail about the flight	the flight
 mail_write	email my landlord	my landlord
 mail_write	i want to write a new email
 mail_write	send abena a mail	abena
+open_recent	show recent files
+open_recent	open my recent documents
+open_starred	show starred files
+open_starred	open my favourite files
+open_pictures	open the photos folder

@@ -69,6 +69,13 @@ machine (2026-12-13):
 "Open downloads": 19.6 s through the model, which tried to launch an app
 called "download-manager"; the quick path opened the folder.
 
+Folders the quick path opens in Files: Home, Desktop, Documents, Downloads,
+Music ("open my music folder": "open music" could also mean the Music app,
+so it goes to the model), Pictures ("photos folder" too), Videos, the Trash,
+Recent and Starred (`nexa-files trash:///`, `recent:///`, `starred:///`;
+the action for the last two is `{"type": "open_view", "view": ...}`).
+`test_ai_router.py` opens each through the real MicroBrain.
+
 ## Resource profiles
 
 Picked from MemTotal unless chosen in Settings: under 3 GB is the 2 GB
