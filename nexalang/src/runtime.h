@@ -579,6 +579,93 @@ NX_RT nx_str nx_b_char_from_code(int64_t c, int line) {
     }
     return nx_str_heap(b, n);
 }
+/* The number of Unicode letters in s (not bytes: len gives bytes). */
+NX_RT int64_t nx_b_char_count(nx_str s, int line) {
+    (void)line;
+    int64_t count = 0;
+    for (int64_t i = 0; i < s.len;) {
+        int k = nx_utf8_letter((const unsigned char *)s.p + i, s.len - i);
+        i += k > 0 ? k : 1;
+        count++;
+    }
+    return count;
+}
+/* s with its Unicode letters in the opposite order (bytes of each letter stay put). */
+NX_RT nx_str nx_b_reverse(nx_str s, int line) {
+    (void)line;
+    char *w;
+    nx_str r = nx_str_new((size_t)s.len, &w);
+    int64_t out = s.len;
+    for (int64_t i = 0; i < s.len;) {
+        int k = nx_utf8_letter((const unsigned char *)s.p + i, s.len - i);
+        if (k <= 0) k = 1;
+        out -= k;
+        memcpy(w + out, s.p + i, (size_t)k);
+        i += k;
+    }
+    return r;
+}
+/* How many bytes of `pad` (repeating) hold the first `letters` letters. */
+NX_RT int64_t nx_pad_bytes(nx_str pad, int64_t letters) {
+    int64_t bytes = 0, done = 0, i = 0;
+    while (done < letters) {
+        if (i >= pad.len) i = 0;
+        int k = nx_utf8_letter((const unsigned char *)pad.p + i, pad.len - i);
+        if (k <= 0) k = 1;
+        i += k; bytes += k; done++;
+    }
+    return bytes;
+}
+/* Write `letters` letters of `pad` (repeating) into w; returns bytes written. */
+NX_RT int64_t nx_pad_fill(char *w, nx_str pad, int64_t letters) {
+    int64_t done = 0, i = 0; char *start = w;
+    while (done < letters) {
+        if (i >= pad.len) i = 0;
+        int k = nx_utf8_letter((const unsigned char *)pad.p + i, pad.len - i);
+        if (k <= 0) k = 1;
+        memcpy(w, pad.p + i, (size_t)k);
+        w += k; i += k; done++;
+    }
+    return w - start;
+}
+/* s with `pad` added on the left (pad_start) or right (pad_end) until it is
+   at least `width` letters wide; `pad` repeats and is cut to fit exactly. */
+NX_RT nx_str nx_pad(nx_str s, int64_t width, nx_str pad, bool start, int line) {
+    int64_t have = nx_b_char_count(s, line);
+    if (width <= have || pad.len == 0) return nx_str_retain(s);
+    int64_t need = width - have;
+    int64_t add_bytes = nx_pad_bytes(pad, need);
+    char *w;
+    nx_str r = nx_str_new((size_t)(s.len + add_bytes), &w);
+    if (start) {
+        nx_pad_fill(w, pad, need);
+        memcpy(w + add_bytes, s.p, (size_t)s.len);
+    } else {
+        memcpy(w, s.p, (size_t)s.len);
+        nx_pad_fill(w + s.len, pad, need);
+    }
+    return r;
+}
+NX_RT nx_str nx_b_pad_start(nx_str s, int64_t width, nx_str pad, int line) { return nx_pad(s, width, pad, true, line); }
+NX_RT nx_str nx_b_pad_end(nx_str s, int64_t width, nx_str pad, int line) { return nx_pad(s, width, pad, false, line); }
+/* numbers */
+NX_RT int64_t nx_b_abs(int64_t x, int line) {
+    if (x == INT64_MIN) nx_trap(line, "abs: the smallest whole number has no positive form");
+    return x < 0 ? -x : x;
+}
+NX_RT int64_t nx_b_min(int64_t a, int64_t b, int line) { (void)line; return a < b ? a : b; }
+NX_RT int64_t nx_b_max(int64_t a, int64_t b, int line) { (void)line; return a > b ? a : b; }
+NX_RT double nx_b_sqrt(double x, int line) {
+    if (x < 0) nx_trap(line, "sqrt: no real square root of a negative number (%g)", x);
+    return sqrt(x);
+}
+NX_RT double nx_b_pow(double a, double b, int line) { (void)line; return pow(a, b); }
+NX_RT double nx_b_floor(double x, int line) { (void)line; return floor(x); }
+NX_RT double nx_b_ceil(double x, int line) { (void)line; return ceil(x); }
+NX_RT double nx_b_round(double x, int line) { (void)line; return round(x); }
+NX_RT double nx_b_absf(double x, int line) { (void)line; return fabs(x); }
+NX_RT double nx_b_minf(double a, double b, int line) { (void)line; return a < b ? a : b; }
+NX_RT double nx_b_maxf(double a, double b, int line) { (void)line; return a > b ? a : b; }
 NX_RT void nx_b_exit(int64_t code, int line) {
     (void)line;
     fflush(stdout);

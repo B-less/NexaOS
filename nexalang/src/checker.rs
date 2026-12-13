@@ -32,6 +32,14 @@ pub fn fixed_builtin(name: &str) -> Option<(Vec<Type>, Type)> {
         "args" => (vec![], list(s())),
         "byte_at" => (vec![s(), Int], Int),
         "char_from_code" => (vec![Int], s()),
+        "char_count" => (vec![s()], Int),
+        "reverse" => (vec![s()], s()),
+        "pad_start" | "pad_end" => (vec![s(), Int, s()], s()),
+        // numbers (0.11): whole numbers and real numbers
+        "abs" => (vec![Int], Int),
+        "min" | "max" => (vec![Int, Int], Int),
+        "sqrt" | "floor" | "ceil" | "round" | "absf" => (vec![Float], Float),
+        "pow" | "minf" | "maxf" => (vec![Float, Float], Float),
         "exit" => (vec![Int], Void),
         _ => return std_primitive(name),
     })

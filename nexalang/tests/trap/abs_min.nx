@@ -1,0 +1,5 @@
+// trap: abs: the smallest whole number has no positive form
+fn main() {
+    let lowest = -9223372036854775807 - 1
+    print(abs(lowest))
+}

@@ -357,6 +357,8 @@ Integer `/` rounds toward zero; `%` takes the sign of the left side.
 | Lists | `push(list, x)`, `pop(list)` |
 | Maybe | `some(x)`, `unwrap_or(maybe, default)` |
 | Text | `slice(s, start, end)`, `find(s, part) -> ?int`, `contains`, `starts_with`, `ends_with`, `split(s, sep) -> [str]`, `join(list, sep)`, `trim`, `to_upper`, `to_lower`, `replace(s, from, to)`, `repeat(s, n)` |
+| Text (more, 0.11) | `char_count(s) -> int` (letters, not bytes), `reverse(s)`, `pad_start(s, width, pad)`, `pad_end(s, width, pad)` (pad to `width` letters) |
+| Numbers (0.11) | whole: `abs(int)`, `min(int, int)`, `max(int, int)`; real: `sqrt`, `pow(a, b)`, `floor`, `ceil`, `round`, `absf`, `minf(a, b)`, `maxf(a, b)` (all `float -> float`) |
 | Reading | `parse_int(s) -> ?int`, `parse_float(s) -> ?float` (strict: no spaces, hex, `nan` or `inf`) |
 | Input | `read_line() -> ?str` (`none` at end of input), `args() -> [str]` |
 | Results | `ok(x)`, `ok()`, `err(message)`; `unwrap_or` works on `!T` too |

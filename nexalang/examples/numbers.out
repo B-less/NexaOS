@@ -1,0 +1,8 @@
+abs 7  min 3  max 9
+sqrt 12  pow 1024
+floor 3  ceil 4  round 3
+absf 5  minf 1  maxf 2
+letters in 'héllo': 5
+reverse: écba
+pad_start: '007'
+pad_end:   'hi...'

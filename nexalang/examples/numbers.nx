@@ -1,0 +1,16 @@
+// New number and text builtins (0.11): whole-number and real-number maths,
+// counting and reversing letters, and padding text to a width.
+fn main() {
+    print("abs {abs(-7)}  min {min(3, 9)}  max {max(3, 9)}")
+    print("sqrt {to_int(sqrt(144.0))}  pow {to_int(pow(2.0, 10.0))}")
+    print("floor {to_int(floor(3.7))}  ceil {to_int(ceil(3.2))}  round {to_int(round(2.5))}")
+    print("absf {to_int(absf(-4.5) + 0.5)}  minf {to_int(minf(1.5, 2.5))}  maxf {to_int(maxf(1.5, 2.5))}")
+    let word = "héllo"
+    print("letters in '{word}': {char_count(word)}")
+    let s = "abcé"
+    print("reverse: {reverse(s)}")
+    let padded = pad_start("7", 3, "0")
+    let dotted = pad_end("hi", 5, ".")
+    print("pad_start: '{padded}'")
+    print("pad_end:   '{dotted}'")
+}
