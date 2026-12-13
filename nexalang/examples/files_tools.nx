@@ -1,0 +1,55 @@
+// Copying, moving, recursive delete, file times and the home folders.
+// The one argument is a fresh working folder.
+use files
+
+fn main() -> !void {
+    let dir = args()[0]
+    files.make_dir(dir)?
+    let a = files.join_path(dir, "a.txt")
+    let b = files.join_path(dir, "b.txt")
+    files.write(a, "hello\n")?
+
+    // copy a file
+    files.copy(a, b)?
+    let copied = files.read(b)?
+    print("copied: {copied}")
+
+    // the time it was last changed is a real, recent time
+    let t = files.modified_time(a)?
+    let recent = t > 1577836800
+    print("has a recent time: {recent}")
+
+    // move (rename)
+    let c = files.join_path(dir, "c.txt")
+    files.move(b, c)?
+    let b_gone = not files.exists(b)
+    let c_here = files.exists(c)
+    print("moved: b gone {b_gone}, c here {c_here}")
+
+    // a folder tree, removed all at once
+    let sub = files.join_path(dir, "tree")
+    let deep = files.join_path(sub, "deep")
+    files.make_dir(deep)?
+    files.write(files.join_path(sub, "one.txt"), "1")?
+    files.write(files.join_path(deep, "two.txt"), "2")?
+    files.remove_all(sub)?
+    let tree_gone = not files.exists(sub)
+    print("tree gone: {tree_gone}")
+
+    // a folder can't be copied
+    let folder = files.join_path(dir, "folder")
+    files.make_dir(folder)?
+    match files.copy(folder, files.join_path(dir, "x")) {
+        ok => { print("copy folder: unexpectedly worked") }
+        err(e) => { print("copy folder: refused") }
+    }
+
+    // the home folders fall back to the usual English names
+    let home = files.home()
+    let dl_ok = files.downloads() == files.join_path(home, "Downloads")
+    let pics_ok = files.pictures() == files.join_path(home, "Pictures")
+    let docs_ok = files.documents() == files.join_path(home, "Documents")
+    print("home folders: downloads {dl_ok}, pictures {pics_ok}, documents {docs_ok}")
+
+    return ok()
+}

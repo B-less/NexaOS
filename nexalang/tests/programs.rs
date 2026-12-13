@@ -1123,3 +1123,37 @@ fn run_shows_output_as_it_happens_and_leaves_nothing_behind() {
     assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 0, "left behind after a failed build");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ---- the trash (`files.trash` / `files.restore`, 0.12) ---------------------
+//
+// Runs in a private HOME so the real desktop trash is never touched: the
+// trash lands in $HOME/.local/share/Trash.
+#[test]
+fn trash_sends_to_the_trash_and_restores() {
+    let home = tmpdir("trash-home");
+    let work = home.join("work");
+    let out = nexac()
+        .arg("run")
+        .arg("--check-memory")
+        .arg(root().join("tests/trash_fs/roundtrip.nx"))
+        .arg(&work)
+        .env("HOME", &home)
+        .env_remove("XDG_DATA_HOME")
+        .output()
+        .unwrap();
+    let got = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(out.status.success(), "{}\n{}", got, String::from_utf8_lossy(&out.stderr));
+    assert!(got.contains("trashed: entry note.txt, original gone true"), "{}", got);
+    assert!(got.contains("second entry differs: true"), "{}", got);
+    assert!(got.contains("restored: keep me"), "{}", got);
+    // the restored file is back on disk, and its trash record is gone
+    assert!(work.join("note.txt").exists(), "the restored file is missing");
+    let trash = home.join(".local/share/Trash");
+    assert!(!trash.join("info/note.txt.trashinfo").exists(), "the restored entry's record stayed");
+    // the second file (same name) is still in the trash under a different name
+    assert!(trash.join("files/note.txt.2").exists(), "the second trashed file is missing");
+    let info = std::fs::read_to_string(trash.join("info/note.txt.2.trashinfo")).unwrap();
+    assert!(info.starts_with("[Trash Info]\nPath=/"), "{}", info);
+    assert!(info.contains("DeletionDate="), "{}", info);
+    let _ = std::fs::remove_dir_all(&home);
+}

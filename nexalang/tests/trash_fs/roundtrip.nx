@@ -1,0 +1,29 @@
+// Fixture for the trash round-trip test. arg 0 is a working folder.
+use files
+
+fn main() -> !void {
+    let dir = args()[0]
+    files.make_dir(dir)?
+    let f = files.join_path(dir, "note.txt")
+    files.write(f, "keep me")?
+
+    // send it to the trash
+    let entry = files.trash(f)?
+    let gone = not files.exists(f)
+    print("trashed: entry {entry}, original gone {gone}")
+
+    // a second file with the same name gets its own entry
+    let dir2 = files.join_path(dir, "sub")
+    files.make_dir(dir2)?
+    let g = files.join_path(dir2, "note.txt")
+    files.write(g, "another")?
+    let entry2 = files.trash(g)?
+    let differ = entry != entry2
+    print("second entry differs: {differ}")
+
+    // put the first one back
+    files.restore(entry)?
+    let back = files.read(f)?
+    print("restored: {back}")
+    return ok()
+}
