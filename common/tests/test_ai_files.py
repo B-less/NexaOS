@@ -44,6 +44,8 @@ tools.run_tool("move_file", {"src": "a", "dest": "b"}, False)
 check("move: src/dest become from/to", last() == {"tool": "move", "args": {"from": "a", "to": "b"}})
 tools.run_tool("search_files", {"query": "tax"}, False)
 check("search: query becomes pattern, home by default", last() == {"tool": "search", "args": {"pattern": "tax", "path": "~"}})
+tools.run_tool("search_files", {"query": "tax", "root": "/"}, False)
+check("search: root / (\"everywhere\") means the home folder", last()["args"]["path"] == "~", str(last()))
 tools.run_tool("organize_folder", {}, False)
 check("tidy plans ~/Downloads by type unless told", last() == {"tool": "organize_plan", "args": {"path": "~/Downloads", "by": "type"}})
 try:

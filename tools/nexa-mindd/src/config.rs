@@ -54,4 +54,9 @@ impl Config {
     pub fn llm_socket(&self) -> PathBuf {
         self.private_dir().join("llm.sock")
     }
+    /// The vision model's own server (it runs beside the chat model: a
+    /// task asks both in turn).
+    pub fn vision_socket(&self) -> PathBuf {
+        self.private_dir().join("vision.sock")
+    }
 }

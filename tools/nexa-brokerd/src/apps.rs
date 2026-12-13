@@ -298,7 +298,10 @@ fn desktop_entry(report: &Value, bin: &Path, id: &str) -> String {
         .take(32).collect();
     let links = opens.iter().any(|t| t.starts_with("x-scheme-handler/"));
     let mut d = format!(
-        "[Desktop Entry]\nType=Application\nName={}\nComment={}\nExec={} {}\nIcon=nexa-{id}\nTerminal={}\nCategories={}\n",
+        // StartupWMClass: the app's windows say app_id `<id>` (ui.start /
+        // g_set_prgname), but this entry is nexa-<id>.desktop; without it the
+        // dock can't match a running window to its icon.
+        "[Desktop Entry]\nType=Application\nName={}\nComment={}\nExec={} {}\nIcon=nexa-{id}\nStartupWMClass={id}\nTerminal={}\nCategories={}\n",
         one_line(&report["name"]), one_line(&report["description"]), bin.display(), if links { "%U" } else { "%F" },
         if report["terminal"] == true { "true" } else { "false" },
         Some(one_line(&report["categories"])).filter(|c| !c.is_empty()).unwrap_or_else(|| "Utility;".into()));
@@ -322,6 +325,14 @@ pub fn uninstall(p: &Places, id: &str) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn running_windows_match_their_menu_entry() {
+        // The app's windows say app_id "<id>"; the entry is nexa-<id>.desktop.
+        let d = desktop_entry(&json!({"name": "Mail", "description": "x"}), Path::new("/usr/local/bin/mail"), "mail");
+        assert!(d.contains("\nIcon=nexa-mail\n"), "{d}");
+        assert!(d.contains("\nStartupWMClass=mail\n"), "{d}");
+    }
 
     #[test]
     fn desktop_values_stay_on_one_line() {

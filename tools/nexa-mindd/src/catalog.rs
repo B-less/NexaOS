@@ -10,6 +10,9 @@ pub enum Role {
     Listen,
     /// Speaks: text to speech (nexa-speak).
     Voice,
+    /// Finds things on screen: a picture and "the Save button" in, a point
+    /// out (llama-server with the model's vision projector, its own server).
+    Ground,
 }
 
 /// A small file that comes with a model (Kokoro's voices), checked the
@@ -56,6 +59,15 @@ pub const VOICES: &[Extra] = &[
             sha256: "669fe0647f9dd04fcab92f1439a40eeb4c8b4ab1f82e4996fe3d918ce4a63b73" },
 ];
 
+/// UGround-V1-2B's vision projector (the image encoder), at the same
+/// revision as the model.
+pub const UGROUND_PROJECTOR: &[Extra] = &[Extra {
+    file: "UGround-V1-2B.mmproj-fp16.gguf",
+    url: "https://huggingface.co/mradermacher/UGround-V1-2B-GGUF/resolve/0e94e35f1ad218b0c89f42a5e2efed64232c2e3c/UGround-V1-2B.mmproj-fp16.gguf",
+    size: 1_331_656_192,
+    sha256: "cfdd5c931514aaa19c155dd9c5c1f8355a313266dd57092e99a05670557b20e3",
+}];
+
 pub const MODELS: &[Model] = &[
     Model {
         name: "qwen2.5-1.5b",
@@ -93,16 +105,45 @@ pub const MODELS: &[Model] = &[
         ram_mb: 450,
         extras: VOICES,
     },
+    // osunlp/UGround-V1-2B (Qwen2-VL-2B), GGUF by mradermacher. Answers
+    // "where is <description>" with a point; ~0.85 of ScreenSpot's targets
+    // (the authors' table). Measured on NexaOS screenshots: docs/NEXA_MIND.md.
+    Model {
+        name: "uground-2b",
+        title: "UGround V1 2B: finds buttons on screen, so Nexa AI can click them",
+        file: "UGround-V1-2B.Q4_K_M.gguf",
+        url: "https://huggingface.co/mradermacher/UGround-V1-2B-GGUF/resolve/0e94e35f1ad218b0c89f42a5e2efed64232c2e3c/UGround-V1-2B.Q4_K_M.gguf",
+        size: 986_047_328,
+        sha256: "7494030b5cc8456eb084b3568291a5b9f26c0aab352b95af162c1af0f840548f",
+        licence: "Apache-2.0",
+        role: Role::Ground,
+        ram_mb: 3000,
+        extras: UGROUND_PROJECTOR,
+    },
 ];
 
 pub const DEFAULT_CHAT: &str = "qwen2.5-1.5b";
 pub const DEFAULT_LISTEN: &str = "whisper-base.en";
 pub const DEFAULT_VOICE: &str = "kokoro-82m";
+pub const DEFAULT_GROUND: &str = "uground-2b";
 /// The voice used unless you pick another (Settings > Nexa Mind).
 pub const DEFAULT_VOICE_NAME: &str = "af_heart";
 
 pub fn find(name: &str) -> Option<&'static Model> {
     MODELS.iter().find(|m| m.name == name)
+}
+
+/// A model of this role by name (a chat request can't load the vision model).
+pub fn find_role(name: &str, role: Role) -> Option<&'static Model> {
+    find(name).filter(|m| m.role == role)
+}
+
+/// The image encoder a vision model needs (its "mmproj" file).
+pub fn projector(m: &Model) -> Option<&'static Extra> {
+    if m.role != Role::Ground {
+        return None;
+    }
+    m.extras.iter().find(|e| e.file.contains("mmproj"))
 }
 
 /// A voice by its name (af_heart), if the catalogue has it.
@@ -125,7 +166,7 @@ mod tests {
     #[test]
     fn catalogue_is_well_formed() {
         assert!(voice(DEFAULT_VOICE_NAME).is_some());
-        for name in [DEFAULT_CHAT, DEFAULT_LISTEN, DEFAULT_VOICE] {
+        for name in [DEFAULT_CHAT, DEFAULT_LISTEN, DEFAULT_VOICE, DEFAULT_GROUND] {
             assert!(find(name).is_some(), "{name}");
         }
         for m in MODELS {
@@ -134,13 +175,15 @@ mod tests {
                 pinned(e.file, e.url, e.sha256);
             }
             let ext = match m.role {
-                Role::Chat => ".gguf",
+                Role::Chat | Role::Ground => ".gguf",
                 Role::Listen => ".bin",
                 Role::Voice => ".onnx",
             };
             assert!(m.file.ends_with(ext), "{}", m.name);
             assert!(["Apache-2.0", "MIT"].contains(&m.licence), "{}: permissive licences only", m.name);
+            assert_eq!(projector(m).is_some(), m.role == Role::Ground, "{}: vision models come with their projector", m.name);
         }
+        assert!(find_role(DEFAULT_GROUND, Role::Chat).is_none() && find_role(DEFAULT_CHAT, Role::Chat).is_some());
         let mut files: Vec<&str> = MODELS.iter().map(|m| m.file).chain(VOICES.iter().map(|v| v.file)).collect();
         files.sort();
         files.dedup();

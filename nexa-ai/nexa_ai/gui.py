@@ -60,6 +60,7 @@ class NexaAssistantWindow(Gtk.Window):
         self._listening = False
         self._spoken_turn = False
         self._turn_text = []
+        self._stream_label = None
 
         self._build_ui()
         self._add_bubble("NexaOS Assistant ready. Toggle Control to let it act on the machine.", "sys")
@@ -278,6 +279,7 @@ class NexaAssistantWindow(Gtk.Window):
         if _widget is not None:        # typed: answer in text unless Voice is on
             self._spoken_turn = False
         self._turn_text = []
+        self._stream_label = None
         if self._speak_answers():
             self.voice.think()
         else:
@@ -294,7 +296,18 @@ class NexaAssistantWindow(Gtk.Window):
 
     def _on_agent_event(self, kind, payload):
         self._clear_thinking()
-        if kind == "text":
+        if kind == "text_delta":
+            # The answer as it is written: one bubble that grows.
+            if self._stream_label is None:
+                self._stream_label = self._add_bubble("", "ai")
+                self._stream_text = ""
+            self._stream_text += payload
+            self._stream_label.set_text(self._stream_text)
+            return False
+        self._stream_label = None   # anything else ends the growing bubble
+        if kind == "text_done":
+            self._turn_text.append(payload)   # already on screen, kept for speaking
+        elif kind == "text":
             self._add_bubble(payload, "ai")
             self._turn_text.append(payload)
         elif kind == "tool_call":
@@ -316,7 +329,8 @@ class NexaAssistantWindow(Gtk.Window):
         elif kind == "guard":
             cards = [w for w in self._pending_tools if isinstance(w, actionui.ActionCard)]
             if cards:
-                cards[-1].note("Asking because a web page was read in this chat: pages can't trigger actions on their own.")
+                cards[-1].note("Asking because a web page or another app's window was read in this chat: "
+                               "what they say can't trigger actions on its own.")
         elif kind == "tool_result":
             if self._pending_tools:
                 widget = self._pending_tools.pop(0)
@@ -340,12 +354,18 @@ class NexaAssistantWindow(Gtk.Window):
         try:
             backend = pick_backend(self.cfg)
             if backend is None:
-                self._emit("text", local_fallback.answer(query))
+                # No model at all: plain commands still work (the quick path).
+                done = agent.quick(query, allow_control, self.cfg["require_confirmation"], self._confirm_blocking,
+                                   self.log, self._emit, history=self.history)
+                if done is None:
+                    self._emit("text", local_fallback.answer(query))
+                else:
+                    self.history = done
             else:
                 self.history = agent.run(
                     self.cfg["api_key"], None if backend == "local" else self.cfg["model"], query, allow_control,
                     self.cfg["require_confirmation"], self._confirm_blocking, self.log,
-                    self._emit, history=self.history, backend=backend,
+                    self._emit, history=self.history, backend=backend, stream=True,
                 )
         except (client.NetworkError, client.ApiError) as e:
             self._emit("text", f"(assistant unavailable: {e})")

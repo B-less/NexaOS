@@ -73,7 +73,11 @@ def confirm(name, args):
 
 
 def print_event(kind, payload):
-    if kind == "text":
+    if kind == "text_delta":
+        print(payload, end="", flush=True)
+    elif kind == "text_done":
+        print()
+    elif kind == "text":
         print(payload)
     elif kind == "tool_call":
         arg_str = ", ".join(f"{k}={v}" for k, v in (payload["args"] or {}).items())
@@ -88,12 +92,14 @@ def ask(cfg, query, allow_control_override=None):
     allow_control = cfg["allow_control"] if allow_control_override is None else allow_control_override
     backend = pick_backend(cfg)
     if backend is None:
-        print(local_fallback.answer(query))
+        # No model at all: plain commands still work (the quick path).
+        if agent.quick(query, allow_control, cfg["require_confirmation"], confirm, make_logger(), print_event) is None:
+            print(local_fallback.answer(query))
         return
     try:
         agent.run(
             cfg["api_key"], None if backend == "local" else cfg["model"], query, allow_control,
-            cfg["require_confirmation"], confirm, make_logger(), print_event, backend=backend,
+            cfg["require_confirmation"], confirm, make_logger(), print_event, backend=backend, stream=True,
         )
     except (client.NetworkError, client.ApiError) as e:
         print(f"({backend_label(backend)} unavailable: {e})")

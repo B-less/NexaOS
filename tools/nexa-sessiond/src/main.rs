@@ -184,7 +184,26 @@ impl Manager {
         let p = s.person.clone();
         let run = PathBuf::from(format!("/run/user/{}", p.uid));
         let Some(display) = wayland_socket(&run) else { return };
-        let child = Command::new(&self.lock_cmd)
+        // The person's supplementary groups too, as a login gets them:
+        // Command::uid alone drops them all, and the lock screen's Restart /
+        // Shut down need `wheel` to read the system broker's token.
+        let groups: Vec<libc::gid_t> = people::groups_of(&self.etc, &p);
+        let (uid, gid) = (p.uid, p.gid);
+        let mut cmd = Command::new(&self.lock_cmd);
+        // SAFETY: setgroups/setgid/setuid are async-signal-safe, and the
+        // group list was built before fork. Groups go first, while still root.
+        unsafe {
+            cmd.pre_exec(move || {
+                if libc::setgroups(groups.len(), groups.as_ptr()) != 0
+                    || libc::setgid(gid) != 0
+                    || libc::setuid(uid) != 0
+                {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let child = cmd
             .env_clear()
             .env("PATH", env_or("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"))
             .env("HOME", &p.home)
@@ -192,8 +211,6 @@ impl Manager {
             .env("XDG_RUNTIME_DIR", &run)
             .env("WAYLAND_DISPLAY", display)
             .current_dir(if Path::new(&p.home).is_dir() { &p.home } else { "/" })
-            .uid(p.uid)
-            .gid(p.gid)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

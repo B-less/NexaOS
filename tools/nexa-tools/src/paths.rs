@@ -44,8 +44,12 @@ pub fn resolve(home: &Path, raw: &str) -> Result<PathBuf, PathError> {
         home.to_path_buf()
     } else if let Some(rest) = raw.strip_prefix("~/") {
         home.join(rest)
+    } else if let Some(rest) = raw.strip_prefix('~') {
+        // "~Downloads": the small model drops the slash. There are no other
+        // users' homes to mean here, so it is ~/Downloads.
+        home.join(rest)
     } else if raw.starts_with('/') {
-        PathBuf::from(raw)
+        home_folder_meant(home, raw).unwrap_or_else(|| PathBuf::from(raw))
     } else {
         home.join(raw)
     };
@@ -89,6 +93,20 @@ pub fn resolve(home: &Path, raw: &str) -> Result<PathBuf, PathError> {
         real.push(name);
     }
     Ok(real)
+}
+
+/// "/Downloads/x.pdf" when the system has no /Downloads but home has a
+/// Downloads folder: the model meant ~/Downloads/x.pdf. A path whose first
+/// folder exists on the system is left as it is (and refused if it is
+/// outside home), so this never changes where a real path points.
+fn home_folder_meant(home: &Path, raw: &str) -> Option<PathBuf> {
+    let rest = raw.trim_start_matches('/');
+    let first = rest.split('/').next().filter(|f| !f.is_empty() && *f != "." && *f != "..")?;
+    if Path::new("/").join(first).exists() {
+        return None;
+    }
+    let in_home = home.join(first).is_dir() || folder_ignoring_case(home, std::ffi::OsStr::new(first)).is_some();
+    in_home.then(|| home.join(rest))
 }
 
 fn folder_ignoring_case(parent: &Path, name: &std::ffi::OsStr) -> Option<std::ffi::OsString> {
@@ -172,6 +190,22 @@ mod tests {
         fs::create_dir_all(h.join("Photos")).unwrap();
         assert_eq!(allowed(&h, "PHOTOS").unwrap(), h.join("PHOTOS"), "two candidates: no guessing");
         assert!(matches!(allowed(&h, ".SSH/id_ed25519"), Err(PathError::Sensitive(_))), "case folding leads to .ssh, which is refused");
+    }
+
+    #[test]
+    fn slips_of_the_small_model_mean_home_folders() {
+        let h = home();
+        fs::create_dir_all(h.join("Downloads")).unwrap();
+        assert_eq!(allowed(&h, "~Downloads").unwrap(), h.join("Downloads"), "slash left out after ~");
+        assert_eq!(allowed(&h, "~downloads/a.pdf").unwrap(), h.join("Downloads/a.pdf"));
+        assert_eq!(allowed(&h, "/Downloads").unwrap(), h.join("Downloads"), "no /Downloads on the system");
+        assert_eq!(allowed(&h, "/documents/new.txt").unwrap(), h.join("Documents/new.txt"));
+        // Real system folders keep their meaning, and stay refused.
+        for raw in ["/etc/passwd", "/tmp", "/home", "/Nowhere/x", "/..", "/./etc", "~..", "~../other-user"] {
+            assert!(matches!(allowed(&h, raw), Err(PathError::OutsideHome(_))), "{raw}");
+        }
+        assert!(matches!(allowed(&h, "/.ssh/id_ed25519"), Err(PathError::Sensitive(_))), "still the key folder: refused");
+        assert!(matches!(allowed(&h, "~.ssh"), Err(PathError::Sensitive(_))));
     }
 
     #[test]

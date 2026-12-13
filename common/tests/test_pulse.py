@@ -56,4 +56,28 @@ check("usernames: by uid", stats.usernames(os.path.join(root, "passwd")) == {0: 
 check("human_bytes", (stats.human_bytes(512), stats.human_bytes(1536), stats.human_bytes(5 * 1024 ** 3))
       == ("512 B", "1.5 KB", "5.0 GB"))
 
+# ---- Startup: nexa-boottime's report
+fake = os.path.join(root, "boottime")
+write("boottime", '#!/bin/sh\necho \'{"boot":{"total_seconds":12.3,"steps":[]},"history":[],"apps":[]}\'\n')
+os.chmod(fake, 0o755)
+check("startup: the report is read", (stats.startup((fake,)) or {}).get("boot", {}).get("total_seconds") == 12.3)
+write("broken", "#!/bin/sh\necho not json\n")
+os.chmod(os.path.join(root, "broken"), 0o755)
+check("startup: a broken report is None", stats.startup((os.path.join(root, "broken"),)) is None)
+check("startup: no nexa-boottime is None", stats.startup((os.path.join(root, "missing"),)) is None)
+check("seconds", (stats.seconds(0.04), stats.seconds(5.234), stats.seconds(None)) == ("0.04 s", "5.2 s", "-"))
+check("ms_text", (stats.ms_text(640), stats.ms_text(2400), stats.ms_text(None)) == ("640 ms", "2.4 s", "-"))
+check("boot_trend: one boot says nothing", stats.boot_trend([12]) == "")
+check("boot_trend: slower", stats.boot_trend([12, 13, 11, 20]).startswith("8.0 s slower than usual"),
+      stats.boot_trend([12, 13, 11, 20]))
+check("boot_trend: faster", stats.boot_trend([12, 14, 10]).startswith("3.0 s faster"), stats.boot_trend([12, 14, 10]))
+check("boot_trend: the same", stats.boot_trend([12, 12.4, 12.2]).startswith("About the same"))
+report = {"boot": {"total_seconds": 13.6},
+          "history": [{"boot_id": "b2", "total_seconds": 14}, {"boot_id": "b1", "total_seconds": 15}, {"boot_id": "b0"}]}
+check("boot_totals: oldest first, this boot last", stats.boot_totals(report, "b3") == [15, 14, 13.6])
+report["history"].insert(0, {"boot_id": "b3", "total_seconds": 13.6})
+check("boot_totals: this boot once, saved or not", stats.boot_totals(report, "b3") == [15, 14, 13.6])
+check("boot_totals: an untimed boot adds nothing", stats.boot_totals({"boot": {}, "history": []}) == [])
+check("boot_id: live", len(stats.boot_id()) == 36)
+
 print(f"\n{len(failures)} failure(s)"); sys.exit(1 if failures else 0)

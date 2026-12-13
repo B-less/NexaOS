@@ -10,11 +10,16 @@ signed HTTPS repositories.
 1. **Firmware → bootloader.** The ISO is hybrid: isolinux for BIOS, a
    standalone GRUB for UEFI. GRUB waits silently for 2 s (Esc shows the
    menu). Installed disks get GRUB for both BIOS and UEFI.
-2. **Kernel.** Monolithic (`CONFIG_MODULES` off): storage, USB, graphics
-   (Intel i915, AMD amdgpu; simpledrm as the fallback), WiFi, Bluetooth, WireGuard and the
-   netfilter/policy-routing pieces are built in. GPU firmware (i915, amdgpu)
-   and `regulatory.db` are inside the initramfs, because built-in graphics
-   drivers ask for firmware before the root filesystem exists.
+2. **Kernel.** Almost everything is built in: storage, USB, the firmware
+   framebuffer (simpledrm) and virtual-machine graphics, WiFi, Bluetooth,
+   WireGuard and the netfilter/policy-routing pieces. The real GPU drivers
+   (Intel i915 and xe, AMD amdgpu, NVIDIA nouveau) are loadable modules in
+   `/lib/modules`, so a machine loads only its own and their firmware comes
+   from the system disk. Modules must be signed with the key made at kernel
+   build time (`MODULE_SIG_FORCE`); the kernel refuses any other.
+   `regulatory.db` and the firmware of the built-in Wi-Fi and audio drivers
+   are inside the initramfs, because built-in drivers ask for firmware before
+   the root filesystem exists.
 3. **initramfs `/init`** (busybox). On the live medium (`nexa.live` on the
    kernel command line) it loop-mounts `nexa.img` from the USB stick
    read-only and puts a 1 GB RAM overlay on top, so the live session writes
@@ -24,15 +29,38 @@ signed HTTPS repositories.
    and writes NEXA) runs on the framebuffer while services start, and stays
    up until the desktop's first startup command ends it
    (`nexa-boot-finish --handover`); it clears the old boot text behind it.
+   `nexa-gpu` loads each display adapter's driver (udev would too, but in
+   the background) before the desktop may start, so the desktop never opens
+   the firmware framebuffer just as the real driver takes the screen over.
    `wifi-probe` and `bt-probe` re-offer WiFi and USB Bluetooth adapters to
    their drivers now that `/lib/firmware` is mounted. Then the firewall
    (nftables: inbound dropped except replies), iwd, bluetoothd, PipeWire.
 5. **Session.** `nexa-session` logs the desktop user (uid 1000, whatever the
    installer named it) in on tty1 and runs `nexa-desktop`, which starts
    Hyprland on a real GPU (its driver is i915, xe, amdgpu, radeon or nouveau;
-   this kernel has i915 and amdgpu) and Sway otherwise,
+   all four are modules here) and Sway otherwise,
    or if Hyprland exits within 20 s. `~/.config/nexa/session` overrides it.
+   Sway draws with the GPU (`WLR_RENDERER=gles2`) on those same drivers and
+   with the CPU (pixman) on virtual or basic display adapters; if it can't
+   start on the GPU it starts again on the CPU and remembers that for this
+   machine (`~/.cache/nexa/sway-gpu-failed`) until the driver or kernel
+   changes. Video is decoded on the GPU through VA-API (intel-media-driver,
+   libva-intel-driver, mesa-va-gallium) where the GPU can.
    On installed systems `nexa-login-lock` asks for the password first.
+6. **Timing.** `nexa-boottime` (Rust) measures each step of the boot:
+   the firmware and boot loader from ACPI FPDT, then marks written to the
+   kernel log (`/dev/kmsg`, kernel timestamps) by the initramfs
+   (`initramfs`, `root-found`, `switch-root`), OpenRC's inittab
+   (`services-done`, then `nexa-boottime collect` saves them to
+   `/run/nexa-boot.json`, readable by users since `dmesg_restrict` hides the
+   kernel log), `nexa-session` (`desktop-starting`), `nexa-boot-finish`
+   (`desktop-drawn`) and `nexa-login-lock` (`lock-screen`). The user's own
+   marks go to `$XDG_RUNTIME_DIR/nexa-boot.marks`. A few minutes after login
+   `nexa-boottime save` keeps the boot in
+   `~/.local/state/nexa/boot-history.jsonl` (the last 30). The Dock
+   (`nexa-orbit`) times each app start from the click to its first window
+   (`~/.local/state/nexa/app-starts.tsv`). Pulse's Startup tab and
+   `nexa-boottime report` show all of it.
 
 ## Desktop
 
@@ -78,6 +106,19 @@ history and sign-in cookies are saved per user, third-party cookies are
 refused; downloads go to `~/Downloads` with live speed; private windows keep
 nothing; Tor windows (`nexadark`) are private and send everything, DNS
 included, through a per-user Tor on 127.0.0.1:9150 started on demand.
+
+**Using apps for you** (`nexa-screen`, Rust, runs as the user): the
+assistant reads other windows' buttons and fields through the accessibility
+bus (AT-SPI) and presses or fills them by name; where a window doesn't list
+them, it screenshots that window and Nexa Mind's vision model (UGround) says
+where to click. Password fields are never read or typed into, nothing
+happens while the screen is locked, Super+Escape stops it, and the assistant
+asks first before anything that deletes, buys or sends. While it works,
+`nexa-presence` (C, tools-c/nexa-presence, a click-through layer-shell
+overlay started by nexa-screen) draws a border round the screen, a label
+saying which app it is using, and its own pointer gliding to each element
+before it is pressed. Sway only. Details:
+docs/NEXA_MIND.md, "Using apps as built".
 
 ## Privileges
 

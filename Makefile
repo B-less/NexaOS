@@ -32,7 +32,7 @@ ROOTFS_RELDIR := $(patsubst $(BASE_DIR)/%,%,$(ROOTFS_DIR))
 DIST_RELDIR := $(patsubst $(BASE_DIR)/%,%,$(DIST_DIR))
 
 .PHONY: help all clean distclean setup build boot iso package docker ci test docs
-.PHONY: kernel rootfs disk initramfs apps nexa-apps gui-apps stage-gui-rootfs install-deps check-env refresh native test-native test-files-app test-desktop-card test-titlebar test-store-app publish-store iconset test-theme-live test-desktop-drives preload-map test-nexa-later test-settings-devices test-editor-app test-viewer-app test-pdf-app test-music-app test-browser-features test-photos-app test-intent test-backup-app test-mail-app test-constellation test-voice
+.PHONY: test-kernel-modules kernel rootfs disk initramfs apps nexa-apps gui-apps stage-gui-rootfs install-deps check-env refresh native test-native test-files-app test-desktop-card test-titlebar test-store-app publish-store iconset test-theme-live test-desktop-drives preload-map test-nexa-later test-settings-devices test-editor-app test-viewer-app test-pdf-app test-music-app test-browser-features test-photos-app test-intent test-backup-app test-mail-app test-constellation test-voice
 .SECONDARY:
 
 # ============================================================================
@@ -102,11 +102,19 @@ kernel: setup
 	@# has no pipefail, so the build's own exit status goes through a file
 	@# (it used to say "Kernel built" and copy the old bzImage).
 	@cd $(KERNEL_DIR)/linux-$(KERNEL_VERSION) && \
-		{ $(MAKE) -j$(PARALLEL_JOBS) bzImage 2>&1; echo $$? > $(BUILD_DIR)/.kernel-status; } | tee -a $(BUILD_LOG); \
+		{ $(MAKE) -j$(PARALLEL_JOBS) bzImage modules 2>&1; echo $$? > $(BUILD_DIR)/.kernel-status; } | tee -a $(BUILD_LOG); \
 		status=$$(cat $(BUILD_DIR)/.kernel-status); rm -f $(BUILD_DIR)/.kernel-status; \
 		if [ "$$status" != 0 ]; then echo "$(COLOR_RED)✗ Kernel build failed (see above)$(COLOR_RESET)"; exit 1; fi
 	@cp $(KERNEL_DIR)/linux-$(KERNEL_VERSION)/arch/x86/boot/bzImage $(DIST_DIR)/bzImage
-	@echo "$(COLOR_GREEN)✓ Kernel built: $(DIST_DIR)/bzImage$(COLOR_RESET)"
+	@# Loadable drivers (the GPU ones), signed at build time with a key made
+	@# in the kernel tree (certs/signing_key.pem, never copied out): the
+	@# kernel refuses any module not signed with it (MODULE_SIG_FORCE).
+	@# build-disk-image.sh copies them into the system and indexes them.
+	@rm -rf $(DIST_DIR)/modules
+	@cd $(KERNEL_DIR)/linux-$(KERNEL_VERSION) && \
+		$(MAKE) -s modules_install INSTALL_MOD_PATH=$(DIST_DIR)/modules INSTALL_MOD_STRIP=1 DEPMOD=true
+	@rm -f $(DIST_DIR)/modules/lib/modules/*/build $(DIST_DIR)/modules/lib/modules/*/source
+	@echo "$(COLOR_GREEN)✓ Kernel built: $(DIST_DIR)/bzImage, modules in $(DIST_DIR)/modules$(COLOR_RESET)"
 
 # ============================================================================
 # CORE BINARIES
@@ -395,6 +403,12 @@ test-theme-live: nexa-apps
 # The Nexa Store window against the real engine and signed catalogues.
 test-store-app: native nexa-apps
 	@sh scripts/test-store-app.sh
+
+# The GPU drivers as signed modules, in QEMU with Alpine's kmod: signatures
+# enforced (an unsigned module refused), depmod aliases, modprobe of each,
+# blacklists honoured, and the real nexa-gpu service. Needs `make kernel`.
+test-kernel-modules:
+	@sh scripts/test-kernel-modules.sh
 
 # The window buttons (minimize / maximize / close) of NexaOS apps and of the
 # Video Player clicked with a virtual mouse in a headless Sway.

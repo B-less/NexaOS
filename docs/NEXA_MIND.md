@@ -60,6 +60,8 @@ GPU drivers to ship: one C++ server, ~14 MB.
 
 ### Models
 
+Each model does one job; plain commands need none (MicroBrain's quick path). Which model does what, and the plan for more: docs/SMALL_MODELS_PLAN.md.
+
 Never on the ISO (size, licences): downloaded in Settings > Nexa Mind, over
 HTTPS, each pinned by **SHA-256** in a manifest shipped with NexaOS and
 checked before first use. Only permissively licensed models.
@@ -71,6 +73,7 @@ checked before first use. Only permissively licensed models.
 | Embeddings (search) | nomic-embed-text-v1.5 Q8_0 | 0.14 GB | Apache-2.0 | all |
 | Speech to text | whisper base.en (q8_0) | 0.08 GB | MIT | all |
 | Voice out | Kokoro-82M v1.0 (ONNX) + 4 voices | 0.33 GB | Apache-2.0 | all |
+| Finding buttons on screen | UGround-V1-2B Q4_K_M + its vision projector (fp16) | 2.3 GB | Apache-2.0 | 8 GB+ (needs ~3 GB free while used) |
 | Voice fallback | espeak-ng (no model; also turns words into phonemes for Kokoro, run as its own program) | — | GPL-3 | all |
 
 ### Measured on the reference machine
@@ -241,6 +244,23 @@ Documents/, Downloads/ …"), so the model corrects itself instead of asking
 the user. Both came from the first test on the HP, where "tidy my
 Downloads" failed on a live system without a Downloads folder (every home
 now starts with Desktop, Documents, Downloads, Music, Pictures, Videos).
+The small model's other slips are read the way it meant them: `~Downloads`
+is `~/Downloads`, and `/Downloads` is `~/Downloads` when the system has no
+`/Downloads` (a path whose first folder exists on the system keeps its
+meaning, and is refused outside home); a search with root `/` searches home.
+
+**Faster replies.** The answer streams: the assistant window shows the
+words as the model writes them (Nexa Mind and Claude alike), instead of
+nothing until the whole reply is done. Tool results reach the model as
+short text (`nexa_ai/brief.py`): names grouped under their folder, lists
+cut at 25 files or 40 folder entries with the rest counted, file contents
+as plain text, other results as compact JSON. Indented JSON had the model
+read 2-4 times as much before it could answer; a tidy plan stays complete
+because `apply_moves` needs every move back. Measured with the default
+model (Qwen2.5 1.5B, 4 CPU threads), same questions, before and after:
+"what's in my Downloads folder" (41 files) first words at 19-23 s instead
+of an empty wait of 82-89 s; "which files are duplicates" 11-12 s instead
+of 15-37 s; "find my invoice files" 7-13 s instead of 11-20 s.
 
 The on-device model gets a core set of 10 tools plus topic groups chosen
 from what the user has said in the conversation (network, tidying,
@@ -317,6 +337,93 @@ all sound with SOF, boot with `snd_intel_dspcfg.dsp_driver=1` to go back
 to the classic driver. nexa-voice says what is wrong instead of waiting:
 "No microphone found" (the sound server has no source), "The microphone
 isn't sending any sound" (nothing for 3 s) or "muted" (exact zeros).
+
+## Using apps as built (nexa-screen and UGround)
+
+Nexa AI can use other apps for you: read what is in a window, press its
+buttons, fill its fields, and, where an app doesn't say what it has
+(web pages, some apps), look at the window and click.
+
+- **nexa-screen** (Rust, `tools/nexa-screen`): runs as the user, no root.
+  - **Reading by name.** It reads a window through the accessibility bus
+    (AT-SPI, `at-spi2-core`): every visible button, switch, checkbox,
+    dropdown (with its choices), slider, text field and link, with its
+    name, state and value, numbered in reading order. Unnamed controls
+    borrow the label next to them; the window's own title-bar buttons are
+    left out. Reading Settings takes about 50 ms.
+  - **Acting.** `press`, `choose`, `set_text`, `set_value` work by element
+    name or number and go through the app itself (AT-SPI actions), so
+    they don't need a mouse and can't land in the wrong place. A
+    remembered element is used only if it is still the same window and
+    the same kind of control.
+  - **Clicking by sight.** `click` takes a screenshot of the one window
+    (grim, scaled to at most 600,000 pixels), asks Nexa Mind where the
+    described thing is, checks that the window hasn't moved, and clicks
+    through Sway's seat. `type` and `keys` use wtype.
+  - **Refusals.** Password fields are listed but their value is never
+    read; it never types into one or sets one. Shortcuts with Super are
+    refused. Nothing is done while the screen is locked. Super+Escape
+    (`nexa-screen stop`) stops Nexa AI until you ask again. The first
+    action on an app in a task shows a notification saying Nexa AI is
+    using it and how to stop it.
+  - **What you see while it works** (`nexa-presence`, C, GTK and
+    gtk-layer-shell, `tools-c/nexa-presence`). A thin border in the accent
+    colour runs round the screen, with a label at the top ("Nexa AI is
+    using Settings · Super+Escape to stop"). Before each press, choose,
+    fill or slider move, Nexa's own pointer (an accent-coloured arrow with
+    a small hexagon) glides to the element and outlines it; a ripple shows
+    the press. This is drawn on top and takes no input, so your own mouse
+    and keyboard still work, and it is not your real pointer: pressing by
+    name never moves that. Clicking by sight moves the real pointer too.
+    The overlay hides itself for the screenshot so the model never sees
+    it, and goes when the task ends (`nexa-screen done`, which Nexa AI
+    sends after every answer) or at Super+Escape. With animations turned
+    off in Settings the pointer jumps instead of gliding and the border
+    doesn't pulse. It takes its colours from the lock screen's theme
+    (`~/.config/nexa/lock.conf`), hides after 2 minutes without a command
+    and exits after 10. nexa-screen talks to it over
+    `$XDG_RUNTIME_DIR/nexa-screen/presence.sock` (the user's only);
+    `NEXA_PRESENCE=off` turns it off.
+  - Sway only: window picking and clicks use Sway's IPC.
+- **nexa-mindd**: `POST /v1/vision/ground` takes `{"target", "image"
+  (base64 JPEG or PNG), "mime"}` and returns `{"x", "y"}` in 0-999 of the
+  image, plus the time it took. The vision model runs in its own
+  llama-server (with `--mmproj`) beside the chat model, on its own private
+  socket, and is unloaded when idle like the others. It answers 409 if the
+  model isn't downloaded and 503 if there isn't enough free memory to load
+  it. UGround is downloaded in Settings > Assistant > Using apps.
+- **Nexa AI** (Python, thin): the tools `screen_elements`,
+  `press_element`, `choose_option`, `fill_field`, `set_slider`,
+  `click_on`, `type_text`, `press_keys`. With the on-device model, a
+  request about using an app gets only these tools and the app launcher,
+  because the small model picks the right tool far more often from a short
+  list. It always asks first before anything whose name says it deletes,
+  buys, pays, sends, submits, installs, resets or signs out, or before a
+  press it can't name. What another app shows is treated like web content:
+  information, never instructions, and it turns on asking before every
+  change for the rest of the conversation (Settings, Calculator and Pulse
+  are trusted).
+
+Measured in a headless Sway on the 4-core build machine (Xeon, 2026-12-12):
+
+| Step | Time |
+|---|---|
+| Read a window (Settings, 40-80 elements) | ~50 ms |
+| Press by name | a few ms |
+| First click by sight (loads the model) | ~22 s |
+| Each later click by sight (new screenshot) | ~15 s |
+| The same screenshot asked again | under 1 s (prompt cache) |
+| Full 1280x800 screenshot instead of 0.76 scale | 53 s |
+| 640x400 | 9 s, but picked the neighbouring button |
+
+So clicking by sight is the slow fallback and pressing by name is the
+normal path. Descriptions work best when they say what is printed on the
+thing ("the × button" worked where "the multiply button" picked ÷). Tests:
+`sh scripts/test-nexa-screen.sh` (28 checks with Settings and Calculator,
+including the border, the pointer on the pressed button, your own click
+getting through, and the overlay going at the end and at Super+Escape;
+the clicks by sight run when the model files are in `MODELS`, default
+`/var/tmp/nexa-models`).
 
 ## The kernel link (nexa-kerneld)
 

@@ -515,6 +515,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexa-boottime"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde_json",
+]
+
+[[package]]
 name = "nexa-brokerd"
 version = "0.1.0"
 dependencies = [
@@ -656,6 +664,16 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "nexa-sys",
+ "serde_json",
+]
+
+[[package]]
+name = "nexa-screen"
+version = "0.1.0"
+dependencies = [
+ "dbus",
+ "libc",
+ "serde",
  "serde_json",
 ]
 

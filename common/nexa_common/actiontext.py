@@ -100,6 +100,10 @@ def describe(name, args):
                 "lines": ["Unsaved work in it may be lost. This can't be undone."], "preview": "", "tone": "danger"}
     if name == "undo_action":
         return {"kind": "undo", "title": "Undo an earlier action", "lines": [], "preview": "", "tone": "change"}
+    if name == "quick_action":   # a plain command, done by the tiny command model (no language model)
+        return {"kind": "system", "title": a.get("title") or "A quick command",
+                "lines": [a["subtitle"]] if a.get("subtitle") else [], "preview": "",
+                "tone": "danger" if a.get("power") else "system"}
     if name == "launch_app":
         return {"kind": "app", "title": f"Open {a.get('id') or 'an app'}", "lines": [], "preview": "", "tone": "change"}
     arg_str = ", ".join(f"{k}={v}" for k, v in a.items())

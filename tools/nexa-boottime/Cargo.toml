@@ -1,0 +1,9 @@
+[package]
+name = "nexa-boottime"
+version = "0.1.0"
+edition = "2021"
+description = "How long each step of a boot took (firmware, GRUB, kernel, finding the system, services, desktop, lock screen) and how long apps take to open"
+
+[dependencies]
+libc = "0.2"
+serde_json = "1"

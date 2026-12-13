@@ -41,6 +41,24 @@ fn group(etc: &Path, name: &str) -> Option<(u32, Vec<String>)> {
     })
 }
 
+/// Every group `p` is in: their primary group, then each group that lists
+/// them as a member (what initgroups(3) gives a login).
+pub fn groups_of(etc: &Path, p: &Person) -> Vec<u32> {
+    let mut out = vec![p.gid];
+    for l in fs::read_to_string(etc.join("group")).unwrap_or_default().lines() {
+        let f: Vec<&str> = l.split(':').collect();
+        if f.len() < 4 || !f[3].split(',').any(|m| m == p.name) {
+            continue;
+        }
+        if let Ok(g) = f[2].parse::<u32>() {
+            if !out.contains(&g) {
+                out.push(g);
+            }
+        }
+    }
+    out
+}
+
 /// Why `p` can't have a desktop, or None if they can. Without a readable
 /// shadow file (tests, or not root) the password isn't checked.
 pub fn refusal(etc: &Path, p: &Person) -> Option<String> {
@@ -109,6 +127,15 @@ mod tests {
         fs::write(d.join("group"), "root:x:0:\nseat:x:86:user,ama,locked,daemon2\nwheel:x:10:user\n").unwrap();
         fs::write(d.join("shadow"), "user::19000:0:::::\nama:$6$abc:19000:0:::::\nkofi:$6$x:1::::::\nlocked:!:19000::::::\n").unwrap();
         d
+    }
+
+    #[test]
+    fn groups_include_wheel_for_an_administrator() {
+        let etc = fake_etc("groups");
+        let user = passwd(&etc).into_iter().find(|p| p.name == "user").unwrap();
+        assert_eq!(groups_of(&etc, &user), vec![1000, 86, 10]);
+        let ama = passwd(&etc).into_iter().find(|p| p.name == "ama").unwrap();
+        assert_eq!(groups_of(&etc, &ama), vec![1001, 86]); // not an administrator
     }
 
     #[test]
