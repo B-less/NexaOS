@@ -5,11 +5,12 @@ don't download them.
 
 | File | Built from | Date |
 |---|---|---|
-| `NexaOS-3.2.0.iso.xz` (873 MB; 2.2 GB unpacked) | `claude/gpu-drivers-9a1hjs` at 9aba89a | 2026-12-13 |
+| `NexaOS-3.2.0.iso.xz` (873 MB; 2.2 GB unpacked) | `claude/gpu-drivers-9a1hjs` at b78801e (merged in PR #21) | 2026-12-13 |
 
 This build has the quick commands and Nexa AI using apps (pressing buttons
 by name; clicking by sight after downloading UGround in Settings >
-Assistant), the boot timer, and Sway on the GPU.
+Assistant) with a border, a label and Nexa's own pointer gliding to each
+button it presses, the boot timer, and Sway on the GPU.
 
 ## Get it in a Codespace
 
