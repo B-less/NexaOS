@@ -515,6 +515,11 @@ fn have_gtk() -> bool {
     Command::new("pkg-config").args(["--exists", "gtk+-3.0", "gtksourceview-4"]).status().is_ok_and(|s| s.success())
 }
 
+/// webkit2gtk-4.1, for programs that `use web` (0.11).
+fn have_webkit() -> bool {
+    Command::new("pkg-config").args(["--exists", "webkit2gtk-4.1"]).status().is_ok_and(|s| s.success())
+}
+
 fn have_display_tools() -> bool {
     ["Xvfb", "xdotool"].iter().all(|t| Command::new("which").arg(t).output().is_ok_and(|o| o.status.success()))
 }
@@ -539,6 +544,8 @@ fn ui_programs() -> Vec<PathBuf> {
     v.extend(nexa_apps().into_iter().map(|a| a.join("src/main.nx")));
     // without libcurl, programs that use `network` can't be built (0.10)
     v.retain(|p| have_curl() || !std::fs::read_to_string(p).unwrap_or_default().lines().any(|l| l.trim() == "use network"));
+    // without webkit2gtk a program that uses `web` can't be built (0.11)
+    v.retain(|p| have_webkit() || !std::fs::read_to_string(p).unwrap_or_default().lines().any(|l| l.trim() == "use web"));
     v
 }
 
@@ -895,6 +902,29 @@ fn windows_are_clean_under_valgrind() {
         assert!(mine.is_empty(), "{}: leaks from the program's own code:\n{}", s.file.display(), mine.join("\n"));
         assert_eq!(String::from_utf8_lossy(&out.stdout), std::fs::read_to_string(s.file.with_extension("out")).unwrap(), "{}", s.file.display());
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A web view (0.11) shows a local page. WebKit is heavy and spawns its own
+/// processes, so it is run once here, plainly — not under the sanitizers or
+/// Valgrind (tests/ui/webview.nx has no .steps, so it stays out of ui_steps).
+#[test]
+fn a_web_view_shows_a_local_page() {
+    if !have_gtk() || !have_webkit() || !have_display_tools() || !have("python3") {
+        eprintln!("GTK 3, webkit2gtk-4.1, Xvfb, xdotool or python3 missing; skipped");
+        return;
+    }
+    let _gui = gui_turn();
+    let dir = tmpdir("ui-web");
+    let steps = dir.join("web.steps");
+    std::fs::write(&steps, "# program: web\nwindow Reader\nwait 1\nkey Escape\n").unwrap();
+    let prog = root().join("tests/ui/webview.nx");
+    let s = Steps { file: steps.clone(), program: prog.clone(), broker: false, net: false };
+    let cmd: Vec<&std::ffi::OsStr> = vec![env!("CARGO_BIN_EXE_nexac").as_ref(), "run".as_ref(), "--check-memory".as_ref(), prog.as_os_str()];
+    let out = drive(&s, &dir, &cmd, 30, None);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "webview.nx failed ({:?}):\n{}", out.status.code(), stderr);
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "page 1\nview 2\nclosed\n");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

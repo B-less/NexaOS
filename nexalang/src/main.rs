@@ -75,6 +75,7 @@ const STD: &[(&str, &str)] = &[
     ("ui", include_str!("std/ui.nx")),
     ("editor", include_str!("std/editor.nx")),
     ("network", include_str!("std/network.nx")),
+    ("web", include_str!("std/web.nx")),
 ];
 
 const MAX_LINES: usize = 999_999;
@@ -108,6 +109,8 @@ pub struct Compiled {
     pub source: bool,
     /// it uses `network`: libcurl (0.10)
     pub net: bool,
+    /// it uses `web`: webkit2gtk-4.1 too (0.11)
+    pub web: bool,
 }
 
 /// Load the main file and everything it uses, then check and generate C.
@@ -188,7 +191,7 @@ pub fn compile_source(main_path: &Path, main_src: Option<String>, lines: bool) -
     }
     check_cycles(&mods)?;
     let checked = checker::check(&mut mods).map_err(|ds| render_all(&ds, &mods))?;
-    Ok(Compiled { c: codegen::generate(&mods, &checked, lines), gtk: codegen::uses_ui(&mods), source: codegen::uses_editor(&mods), net: codegen::uses_network(&mods) })
+    Ok(Compiled { c: codegen::generate(&mods, &checked, lines), gtk: codegen::uses_ui(&mods), source: codegen::uses_editor(&mods), net: codegen::uses_network(&mods), web: codegen::uses_web(&mods) })
 }
 
 /// When `path` exists only because the file system ignores capitals (on
@@ -278,14 +281,21 @@ fn to_c_or_exit(path: &str) -> Compiled {
 /// that `use editor`), from pkg-config (run with an argument list, never
 /// a shell). Each flag is one argument. None (with a message) when they
 /// aren't installed.
-fn gtk_flags(which: &str, source: bool) -> Option<Vec<String>> {
+fn gtk_flags(which: &str, source: bool, web: bool) -> Option<Vec<String>> {
     let mut cmd = Command::new("pkg-config");
     cmd.arg(which).arg("gtk+-3.0");
     if source {
         cmd.arg("gtksourceview-4");
     }
+    if web {
+        cmd.arg("webkit2gtk-4.1");
+    }
     match cmd.output() {
         Ok(o) if o.status.success() => Some(String::from_utf8_lossy(&o.stdout).split_whitespace().map(String::from).collect()),
+        _ if web => {
+            eprintln!("error: this program uses `web`, which needs GTK 3, webkit2gtk-4.1 and pkg-config (on NexaOS: apk add gtk+3.0-dev webkit2gtk-4.1-dev pkgconf)");
+            None
+        }
         _ if source => {
             eprintln!("error: this program uses `editor`, which needs GTK 3, GtkSourceView 4 and pkg-config (on NexaOS: apk add gtk+3.0-dev gtksourceview4-dev pkgconf)");
             None
@@ -331,8 +341,8 @@ fn build_c(prog: &Compiled, out: &Path, check_memory: bool, ship: bool) -> bool 
         }
     }
     let (mut cflags, mut libs) = if prog.gtk {
-        let Some(c) = gtk_flags("--cflags", prog.source) else { return false };
-        let Some(l) = gtk_flags("--libs", prog.source) else { return false };
+        let Some(c) = gtk_flags("--cflags", prog.source, prog.web) else { return false };
+        let Some(l) = gtk_flags("--libs", prog.source, prog.web) else { return false };
         (c, l)
     } else {
         (Vec::new(), Vec::new())

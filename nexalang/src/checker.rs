@@ -104,6 +104,8 @@ fn std_primitive(name: &str) -> Option<(Vec<Type>, Type)> {
         "__ui_start_program" => (vec![s(), list(s()), s()], Int),
         "__ui_program_error" => (vec![], s()),
         "__ui_stop_program" => (vec![Int], Void),
+        "__web_view" => (vec![Int], Int),
+        "__web_html" | "__web_file" => (vec![Int, s()], Void),
         "__editor_add" => (vec![Int], Int),
         "__editor_replace" => (vec![Int, s()], Void),
         "__editor_mark" => (vec![Int, Int, Int, Int], Void),

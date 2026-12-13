@@ -1,0 +1,44 @@
+// Standard module `web` (0.11): show HTML and CSS in a window.
+//
+//   use ui
+//   use web
+//
+//   let page = ui.start("my-reader", "Reader")?
+//   let view = web.view(page)
+//   web.show_html(view, "<h1>Hello</h1><p style='color:teal'>from NexaOS</p>")
+//   match ui.wait() {
+//       Closed => { return ok() }
+//       ...
+//   }
+//
+// It is WebKit, shown as a widget like the others: it takes the free
+// space, and `ui.set_enabled`, `ui.set_visible`, `ui.focus` and
+// `ui.remove` work on it.
+//
+// LOCAL CONTENT ONLY. The view never reaches the network: it can't load a
+// web address, and a link or an image that points at the internet does
+// nothing. Give it HTML you built, or a local file the app may read. For
+// data from the web, fetch it with `network` (its own permission and
+// rules), then show the HTML you made from it.
+//
+// Programs that use `web` need webkit2gtk (NexaOS pulls it in when an app
+// that uses it is installed: nexa.toml's depends = ["gtk+3.0",
+// "webkit2gtk-4.1"]); other programs don't.
+use ui
+
+// A web view in `parent` (a column or row). It takes the free height,
+// like a list.
+pub fn view(parent: int) -> int {
+    return __web_view(parent)
+}
+
+// Show an HTML string (with any CSS in it). Replaces whatever it showed.
+pub fn show_html(id: int, html: str) {
+    __web_html(id, html)
+}
+
+// Show a local HTML file (a path, absolute or relative to the working
+// folder). Reading it is limited to what the app is allowed to read.
+pub fn show_file(id: int, path: str) {
+    __web_file(id, path)
+}

@@ -43,6 +43,12 @@ pub fn uses_editor(mods: &[Module]) -> bool {
     mods.iter().any(|m| m.is_std && m.name == "editor")
 }
 
+/// Programs that `use web` (0.11) also get webkit2gtk-4.1; others don't
+/// need it installed.
+pub fn uses_web(mods: &[Module]) -> bool {
+    mods.iter().any(|m| m.is_std && m.name == "web")
+}
+
 /// NexaLang's colours for GtkSourceView and the Horizon fallback scheme,
 /// built into programs that use `editor` (written to the app's cache
 /// folder when it starts), so the editor always matches its compiler.
@@ -184,6 +190,9 @@ pub fn generate(mods: &[Module], checked: &Checked, lines: bool) -> String {
             out += "#define NX_UI_SOURCE 1\n";
             out += &format!("static const char NX_UI_LANG[] = {};\n", c_string_literal(EDITOR_LANG.as_bytes()));
             out += &format!("static const char NX_UI_SCHEME[] = {};\n", c_string_literal(EDITOR_SCHEME.as_bytes()));
+        }
+        if uses_web(mods) {
+            out += "#define NX_UI_WEB 1\n";
         }
         out += RUNTIME_UI;
     }

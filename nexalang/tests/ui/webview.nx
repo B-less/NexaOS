@@ -1,0 +1,24 @@
+// A web view (`use web`, 0.11): show a local HTML page. Driven by the
+// dedicated test (no .steps here, so webkit stays out of the sanitizer and
+// Valgrind runs). Local content only — the view can't reach the network.
+use ui
+use web
+
+fn main() -> !void {
+    let page = ui.start("web-test", "Reader")?
+    print("page {page}")
+    let v = web.view(page)
+    print("view {v}")
+    web.show_html(v, "<!doctype html><html><head><title>Report</title></head><body style='font-family:sans-serif'><h1 style='color:teal'>Hello from NexaOS</h1><p>A local page, no network.</p></body></html>")
+    ui.status("Showing a local page.")
+    while true {
+        match ui.wait() {
+            Closed => {
+                print("closed")
+                return ok()
+            }
+            _ => { }
+        }
+    }
+    return ok()
+}

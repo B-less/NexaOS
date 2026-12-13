@@ -20,6 +20,9 @@
  * twice: after ui.remove or ui.clear (0.7), a removed widget's number stops
  * the program if it's used again, instead of meaning some newer widget. */
 #include <gtk/gtk.h>
+#ifdef NX_UI_WEB
+#include <webkit2/webkit2.h>  /* only in programs that `use web` (0.11) */
+#endif
 
 #include <signal.h>
 #include <sys/socket.h>
@@ -27,7 +30,7 @@
 #include <glib-unix.h>
 
 enum { NX_UI_COLUMN = 1, NX_UI_ROW, NX_UI_LABEL, NX_UI_BUTTON, NX_UI_ENTRY, NX_UI_CHECK, NX_UI_LIST, NX_UI_CODE, NX_UI_EDITOR,
-       NX_UI_SLIDER, NX_UI_DROPDOWN, NX_UI_PROGRESS, NX_UI_IMAGE, NX_UI_SEP, NX_UI_SPINNER, NX_UI_TEXTAREA };
+       NX_UI_SLIDER, NX_UI_DROPDOWN, NX_UI_PROGRESS, NX_UI_IMAGE, NX_UI_SEP, NX_UI_SPINNER, NX_UI_TEXTAREA, NX_UI_WEBVIEW };
 enum { NX_EV_CLICKED = 1, NX_EV_CHANGED, NX_EV_SUBMITTED, NX_EV_TOGGLED, NX_EV_SELECTED, NX_EV_ACTIVATED, NX_EV_CLOSED, NX_EV_TICK,
        NX_EV_EDITED, NX_EV_OUTPUT, NX_EV_FINISHED, NX_EV_MOVED };
 #define NX_UI_MAX_WIDGETS 100000
@@ -232,6 +235,7 @@ static const char *nx_ui_kind_name(int k) {
     case NX_UI_SEP: return "a separator";
     case NX_UI_SPINNER: return "a number box";
     case NX_UI_TEXTAREA: return "a text area";
+    case NX_UI_WEBVIEW: return "a web view";
     default: return "a widget";
     }
 }
@@ -502,7 +506,7 @@ static int64_t nx_ui_add(int64_t parent, GtkWidget *w, GtkWidget *outer, int kin
     if (nx_ui.n >= G_MAXINT) nx_trap(line, "this window has made too many widgets");
     int64_t id = nx_ui_new_item(w, outer, kind, style)->id;
     /* lists, code, text fields in a row and columns in a row take the free space */
-    bool grow = kind == NX_UI_LIST || kind == NX_UI_CODE || kind == NX_UI_EDITOR || kind == NX_UI_TEXTAREA || (in_row && (kind == NX_UI_ENTRY || kind == NX_UI_COLUMN));
+    bool grow = kind == NX_UI_LIST || kind == NX_UI_CODE || kind == NX_UI_EDITOR || kind == NX_UI_TEXTAREA || kind == NX_UI_WEBVIEW || (in_row && (kind == NX_UI_ENTRY || kind == NX_UI_COLUMN));
     /* a code editor takes the free height of its column; lists and code
        views next to it keep their own height (0.8) */
     if (!in_row && (kind == NX_UI_EDITOR || kind == NX_UI_LIST || kind == NX_UI_CODE)) {
@@ -1804,6 +1808,74 @@ __attribute__((unused)) static void nx_ui_editor_restyle(void) { }
 __attribute__((unused)) static int nx_ui_editor_marks(GtkTextBuffer *b) { (void)b; return 0; }
 #endif
 
+#ifdef NX_UI_WEB
+/* ---- a web view (0.11): WebKitWebView, only in programs that `use web`
+   (so other programs don't need webkit2gtk). Local content only: the
+   network is turned off at the engine (a proxy that goes nowhere), and
+   the view is told to ignore any navigation except to the page it was
+   given, so an app can show its own HTML and CSS but can never reach the
+   internet or follow a link out to the web. ---- */
+
+static gboolean nx_ui_web_policy(WebKitWebView *v, WebKitPolicyDecision *dec, WebKitPolicyDecisionType type, gpointer d) {
+    (void)v; (void)d;
+    if (type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION || type == WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION) {
+        WebKitNavigationAction *act = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(dec));
+        const char *uri = webkit_uri_request_get_uri(webkit_navigation_action_get_request(act));
+        /* the ways content is handed to the view; never http(s) */
+        if (uri && (g_str_has_prefix(uri, "about:") || g_str_has_prefix(uri, "data:") || g_str_has_prefix(uri, "file:")))
+            webkit_policy_decision_use(dec);
+        else
+            webkit_policy_decision_ignore(dec);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+/* A web view in `parent`. It takes the free space, like a list. */
+NX_RT int64_t nx_b___web_view(int64_t parent, int line) {
+    nx_ui_need_start(line);
+    /* software rendering: a VM or a machine without DRI3 has no GPU for it
+       (the person's program can't set this, so we do, without overriding a
+       choice already made) */
+    g_setenv("WEBKIT_DISABLE_COMPOSITING_MODE", "1", FALSE);
+    GtkWidget *v = webkit_web_view_new();
+    WebKitWebView *wv = WEBKIT_WEB_VIEW(v);
+    WebKitWebsiteDataManager *dm = webkit_web_context_get_website_data_manager(webkit_web_view_get_context(wv));
+    WebKitNetworkProxySettings *px = webkit_network_proxy_settings_new("http://127.0.0.1:9/", NULL);
+    webkit_website_data_manager_set_network_proxy_settings(dm, WEBKIT_NETWORK_PROXY_MODE_CUSTOM, px);
+    webkit_network_proxy_settings_free(px);
+    WebKitSettings *s = webkit_web_view_get_settings(wv);
+    webkit_settings_set_enable_hyperlink_auditing(s, FALSE);
+    webkit_settings_set_enable_html5_database(s, FALSE);
+    webkit_settings_set_enable_html5_local_storage(s, FALSE);
+    g_signal_connect(wv, "decide-policy", G_CALLBACK(nx_ui_web_policy), NULL);
+    gtk_widget_set_hexpand(v, TRUE);
+    gtk_widget_set_vexpand(v, TRUE);
+    return nx_ui_add(parent, v, v, NX_UI_WEBVIEW, 0, line);
+}
+
+/* Show an HTML string (with its CSS). Links out to the web do nothing. */
+NX_RT void nx_b___web_html(int64_t id, nx_str html, int line) {
+    nx_ui_item *it = nx_ui_want(id, 1u << NX_UI_WEBVIEW, "show a page", line);
+    char *c = nx_ui_cstr(html);
+    webkit_web_view_load_html(WEBKIT_WEB_VIEW(it->w), c, NULL);
+    g_free(c);
+}
+
+/* Show a local HTML file. Reading it is limited to what the app may read
+   (nexa-run's Landlock); there's no network, so remote resources it names
+   never load. */
+NX_RT void nx_b___web_file(int64_t id, nx_str path, int line) {
+    nx_ui_item *it = nx_ui_want(id, 1u << NX_UI_WEBVIEW, "show a page", line);
+    char *c = nx_ui_cstr(path);
+    char *abs = g_canonicalize_filename(c, NULL);   /* relative to the working folder */
+    char *uri = g_filename_to_uri(abs, NULL, NULL);
+    if (!uri) nx_trap(line, "%s isn't a path a web view can show", c);
+    webkit_web_view_load_uri(WEBKIT_WEB_VIEW(it->w), uri);
+    g_free(c); g_free(abs); g_free(uri);
+}
+#endif
+
 /* ---- for tests: the widgets as text (NEXALANG_UI_TREE, Ctrl+Shift+F12) ---- */
 static void nx_ui_tree_text(const char *t) {
     putchar('"');
@@ -1856,9 +1928,21 @@ static void nx_ui_tree(GtkWidget *outer, int depth) {
                gtk_text_iter_get_line(&c) + 1, gtk_text_iter_get_line_offset(&c) + 1, nx_ui_editor_scheme_id(b));
         break;
     }
+    case NX_UI_SLIDER: printf("slider %" PRId64, (int64_t)llround(gtk_range_get_value(GTK_RANGE(it->w)))); break;
+    case NX_UI_SPINNER: printf("number box %d", gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(it->w))); break;
+    case NX_UI_DROPDOWN: {
+        int n = gtk_tree_model_iter_n_children(gtk_combo_box_get_model(GTK_COMBO_BOX(it->w)), NULL);
+        printf("dropdown (%d items, choice %d)", n, gtk_combo_box_get_active(GTK_COMBO_BOX(it->w)));
+        break;
+    }
+    case NX_UI_PROGRESS: printf("progress %d%%", (int)(gtk_progress_bar_get_fraction(GTK_PROGRESS_BAR(it->w)) * 100 + 0.5)); break;
+    case NX_UI_IMAGE: fputs("image", stdout); break;
+    case NX_UI_SEP: fputs("separator", stdout); break;
+    case NX_UI_WEBVIEW: fputs("web view", stdout); break;
+    case NX_UI_TEXTAREA: printf("text area (%d lines)", gtk_text_buffer_get_line_count(gtk_text_view_get_buffer(GTK_TEXT_VIEW(it->w)))); break;
     default: printf("code (%d lines)", gtk_text_buffer_get_line_count(gtk_text_view_get_buffer(GTK_TEXT_VIEW(it->w)))); break;
     }
-    if (nx_ui.tree_full && (it->kind == NX_UI_CODE || it->kind == NX_UI_EDITOR)) {
+    if (nx_ui.tree_full && (it->kind == NX_UI_CODE || it->kind == NX_UI_EDITOR || it->kind == NX_UI_TEXTAREA)) {
         /* NEXALANG_UI_TREE=full (0.8): their text, line by line */
         GtkTextBuffer *b = gtk_text_view_get_buffer(GTK_TEXT_VIEW(it->w));
         GtkTextIter s, e;

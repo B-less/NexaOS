@@ -11,7 +11,7 @@ set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd)
 version=$(sed -n 's/^ALPINE_VERSION=//p' "$repo/build.conf")
 image=nexa-langtest:${version%.*}
-need='gtk+3.0-dev gtksourceview4-dev curl-dev pkgconf xvfb xdotool valgrind imagemagick openssl python3 font-inter font-jetbrains-mono font-dejavu hicolor-icon-theme adwaita-icon-theme'
+need='gtk+3.0-dev gtksourceview4-dev webkit2gtk-4.1-dev curl-dev pkgconf xvfb xdotool valgrind imagemagick openssl python3 font-inter font-jetbrains-mono font-dejavu hicolor-icon-theme adwaita-icon-theme'
 if ! docker run --rm "$image" sh -c "apk info -e $need" >/dev/null 2>&1; then
     echo "making $image (once)"
     printf 'FROM nexa-rust:%s\nRUN apk add --no-cache %s\n' "${version%.*}" "$need" \
