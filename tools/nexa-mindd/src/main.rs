@@ -21,6 +21,9 @@
 //!                                      Kokoro speaks: sentence frames, streamed
 //!   POST /v1/audio/transcriptions      body: WAV 16 kHz mono; {"text"} back
 //!   POST /v1/audio/warm                load the voice now (you are talking)
+//!   POST /v1/vision/ground {"image", "mime", "target"}
+//!                                      where on the picture "target" is:
+//!                                      {"x", "y"} (0-1000), for nexa-screen
 
 mod catalog;
 mod config;
@@ -30,6 +33,7 @@ mod llm;
 mod models;
 mod peer;
 mod speech;
+mod vision;
 
 use nexa_sys::sandbox;
 
@@ -44,6 +48,8 @@ use std::time::Duration;
 struct Service {
     cfg: Config,
     sup: llm::Supervisor,
+    /// The vision model (UGround), on its own server beside the chat model.
+    eyes: llm::Supervisor,
     speech: speech::Speech,
     downloads: models::Downloads,
     landlock: i64,
@@ -52,8 +58,10 @@ struct Service {
 
 fn status(svc: &Service) -> Value {
     let (state, model) = svc.sup.status();
+    let (vision_state, _) = svc.eyes.status();
     json!({
         "state": state, "model": model,
+        "vision": vision_state, "default_vision": catalog::DEFAULT_GROUND,
         "default_model": catalog::DEFAULT_CHAT,
         "threads": svc.sup.threads, "threads_batch": svc.sup.threads_batch,
         "available_mb": cpu::available_mb(&svc.cfg.sys_root),
@@ -68,7 +76,8 @@ fn status(svc: &Service) -> Value {
 
 fn models_list(svc: &Service) -> Value {
     Value::Array(catalog::MODELS.iter().map(|m| json!({
-        "name": m.name, "title": m.title, "size": m.size, "licence": m.licence,
+        // Everything the download fetches (a model's extras too).
+        "name": m.name, "title": m.title, "size": models::items(m).iter().map(|it| it.size).sum::<u64>(), "licence": m.licence,
         "ram_mb": m.ram_mb, "role": format!("{:?}", m.role).to_lowercase(),
         "installed": models::is_installed(&svc.cfg, m),
     })).collect())
@@ -99,6 +108,7 @@ fn handle(svc: &Service, mut stream: UnixStream) {
         ("GET", "/v1/models") => http::respond_json(&mut stream, 200, &models_list(svc)),
         ("POST", "/v1/unload") => {
             svc.sup.unload();
+            svc.eyes.unload();
             http::respond_json(&mut stream, 200, &json!({"ok": true}))
         }
         ("POST", "/v1/models/download") => {
@@ -113,6 +123,7 @@ fn handle(svc: &Service, mut stream: UnixStream) {
             }
         }
         ("POST", "/v1/chat/completions") => chat(svc, req, &mut stream),
+        ("POST", "/v1/vision/ground") => ground(svc, &req, &mut stream),
         ("POST", "/v1/audio/speech") => speak(svc, &req, &mut stream),
         ("POST", "/v1/audio/warm") => {
             let r = http::respond_json(&mut stream, 202, &json!({"ok": true}));
@@ -173,7 +184,7 @@ fn chat(svc: &Service, mut req: http::Request, stream: &mut UnixStream) -> std::
         _ => return http::respond_json(stream, 400, &json!({"error": "body must be a JSON object"})),
     };
     let name = body["model"].as_str().unwrap_or(catalog::DEFAULT_CHAT).to_string();
-    let Some(m) = catalog::find(&name).or_else(|| catalog::find(catalog::DEFAULT_CHAT)) else {
+    let Some(m) = catalog::find_role(&name, catalog::Role::Chat).or_else(|| catalog::find(catalog::DEFAULT_CHAT)) else {
         return http::respond_json(stream, 404, &json!({"error": "no chat model"}));
     };
     // Keep the shared prefix (system prompt + tools) cached between turns:
@@ -189,6 +200,52 @@ fn chat(svc: &Service, mut req: http::Request, stream: &mut UnixStream) -> std::
         Err(e) => return http::respond_json(stream, 503, &json!({"error": e})),
     };
     http::proxy(&svc.cfg.llm_socket(), &req, stream).map(|_| ())
+}
+
+/// Where on a screenshot the described thing is (vision.rs).
+fn ground(svc: &Service, req: &http::Request, stream: &mut UnixStream) -> std::io::Result<()> {
+    let body: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+    let upstream = match vision::request(&body) {
+        Ok(v) => v,
+        Err(e) => return http::respond_json(stream, 400, &json!({"error": e})),
+    };
+    let Some(m) = catalog::find(catalog::DEFAULT_GROUND) else {
+        return http::respond_json(stream, 404, &json!({"error": "no vision model"}));
+    };
+    if !models::is_installed(&svc.cfg, m) {
+        return http::respond_json(stream, 409, &json!({"error": "the vision model isn't downloaded",
+                                                       "model": m.name, "hint": "POST /v1/models/download"}));
+    }
+    // Loading it next to the chat model must not push the desktop into swap.
+    if svc.eyes.status().0 == llm::State::Idle {
+        let free = cpu::available_mb(&svc.cfg.sys_root);
+        if free > 0 && free < m.ram_mb {
+            return http::respond_json(stream, 503, &json!({"error": format!(
+                "not enough free memory to look at the screen (needs about {} MB, {free} MB free); close some apps", m.ram_mb)}));
+        }
+    }
+    let started = std::time::Instant::now();
+    let _in_use = match svc.eyes.acquire(m) {
+        Ok(g) => g,
+        Err(e) => return http::respond_json(stream, 503, &json!({"error": e})),
+    };
+    let answer = http::send(svc.eyes.socket(), "POST", "/v1/chat/completions", upstream.to_string().as_bytes())
+        .and_then(http::read_response);
+    let (code, bytes) = match answer {
+        Ok(r) => r,
+        Err(e) => return http::respond_json(stream, 503, &json!({"error": format!("the vision model: {e}")})),
+    };
+    let v: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    if code != 200 {
+        let e = v["error"]["message"].as_str().or(v["error"].as_str()).unwrap_or("the vision model failed");
+        return http::respond_json(stream, 502, &json!({"error": e}));
+    }
+    let raw = v["choices"][0]["message"]["content"].as_str().unwrap_or("").trim().to_string();
+    let ms = started.elapsed().as_millis() as u64;
+    match vision::parse_point(&raw) {
+        Some((x, y)) => http::respond_json(stream, 200, &json!({"x": x, "y": y, "raw": raw, "ms": ms})),
+        None => http::respond_json(stream, 422, &json!({"error": format!("the vision model didn't find it (it said: {raw})"), "ms": ms})),
+    }
 }
 
 fn serve() -> ! {
@@ -210,14 +267,18 @@ fn serve() -> ! {
     // SAFETY: getuid can't fail.
     let own_uid = unsafe { libc::getuid() };
     let sup = llm::Supervisor::new(cfg.clone());
+    let eyes = llm::Supervisor::vision(cfg.clone());
     let speech = speech::Speech::new(cfg.clone(), sup.threads);
-    let svc = Arc::new(Service { sup, speech, cfg, downloads: Default::default(), landlock, own_uid });
+    let svc = Arc::new(Service { sup, eyes, speech, cfg, downloads: Default::default(), landlock, own_uid });
     eprintln!("nexa-mindd: listening on {} ({} threads, Landlock ABI {landlock})", sock.display(), svc.sup.threads);
     let reaper = svc.clone();
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(15));
         if reaper.sup.reap_if_idle() {
             eprintln!("nexa-mindd: model unloaded after {} s idle", reaper.cfg.idle.as_secs());
+        }
+        if reaper.eyes.reap_if_idle() {
+            eprintln!("nexa-mindd: vision model unloaded after {} s idle", reaper.cfg.idle.as_secs());
         }
         if reaper.speech.reap_if_idle() {
             eprintln!("nexa-mindd: voice unloaded after {} s idle", reaper.cfg.idle.as_secs());

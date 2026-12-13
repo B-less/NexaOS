@@ -124,7 +124,29 @@ def _folder_sizes(r):
     return "\n".join(out)
 
 
+def _window(r):
+    w = r.get("window") or {}
+    return f"{w.get('title', '?')} ({w.get('app_id', '?')}, window {w.get('id', '?')})"
+
+
+def _screen_elements(r):
+    out = [_window(r) + ":"]
+    out += r["elements"] or ["(nothing to press)"]
+    if r.get("text"):
+        out.append("Text on it: " + " · ".join(r["text"]))
+    if r.get("cut"):
+        out.append("(the window has more than this; act on what is listed)")
+    return "\n".join(out)
+
+
+def _pressed(r):
+    now = r.get("now")
+    return f"Pressed {r['pressed']}" + (f"; it is now {', '.join(now)}" if now else "") + f". Window: {_window(r)}"
+
+
 FORMATS = {
+    "screen_elements": _screen_elements,
+    "press_element": _pressed,
     "search_files": _search,
     "list_dir": _list_dir,
     "read_text_file": _read_text,

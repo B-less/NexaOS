@@ -6,7 +6,7 @@ import shlex
 import subprocess
 import time
 
-from nexa_common import apkops, audioctl, hands, kernel
+from nexa_common import apkops, audioctl, hands, kernel, screen
 
 READ = "read"
 CONTROL = "control"
@@ -363,8 +363,16 @@ def launch_app(args):
     if not _NAME_RE.match(app_id):
         raise ToolError("invalid app id")
     fields = _parse_desktop_file(os.path.join(APPS_DIR, app_id + ".desktop"))
+    if not fields:
+        # "settings" for nexa-settings: models often use the app's plain name.
+        want = app_id.lower()
+        apps = list_installed_apps({})
+        match = ([a for a in apps if a["id"].lower() == want or a["name"].lower() == want]
+                 or [a for a in apps if a["id"].lower().endswith("-" + want) or a["id"].lower().endswith("." + want)])
+        if len(match) == 1:
+            fields = _parse_desktop_file(os.path.join(APPS_DIR, match[0]["id"] + ".desktop"))
     if not fields or "Exec" not in fields:
-        raise ToolError(f"no such app: {app_id}")
+        raise ToolError(f"no such app: {app_id} (list_installed_apps shows the ids)")
     exec_line = _FIELD_CODE_RE.sub("", fields["Exec"]).strip()
     try:
         argv = shlex.split(exec_line)
@@ -467,6 +475,152 @@ def close_window(args):
         raise ToolError("id must be an integer window id from list_open_windows")
     _swaymsg_command(f"[con_id={win_id}] kill")
     return {"closed": win_id}
+
+
+# Working inside apps (nexa-screen, Rust): read a window's buttons and fields
+# from the accessibility bus and press them by number; for windows that don't
+# describe themselves, find a described thing with the on-device vision
+# model (UGround) and click it. All as the user, never through doas.
+
+# Apps whose words are NexaOS's own (no web pages, mail, files or other
+# people's text): what they show can't carry instructions for the model.
+TRUSTED_SCREEN_APPS = {"nexa-settings", "nexa-calc", "nexa-pulse"}
+# Words on a button that mean money, messages, deletion or security: Nexa AI
+# asks before pressing one, whatever the confirmation setting says.
+_RISKY = re.compile(
+    r"\b(delete|remove|erase|wipe|format|trash|empty|discard|buy|purchase|pay|order|checkout|check out|"
+    r"subscribe|unsubscribe|send|submit|post|publish|share|transfer|donate|install|uninstall|reset|"
+    r"sign out|log ?out|shut ?down|restart|reboot|confirm|accept|agree|allow|grant|password|forget|"
+    r"card|cvv|iban|bank)\b", re.I)
+# What the last screen_elements showed, by number (to judge a press).
+_last_elements = {}
+
+
+def _screen(tool, args):
+    try:
+        return screen.call(tool, args)
+    except screen.ScreenError as e:
+        raise ToolError(str(e))
+
+
+def _where(args):
+    out = {}
+    if isinstance(args.get("app"), str) and args["app"].strip():
+        out["app"] = args["app"].strip()
+    # Small models fill optional numbers with 0: no real window has id <= 0.
+    if isinstance(args.get("window"), int) and not isinstance(args.get("window"), bool) and args["window"] > 0:
+        out["window"] = args["window"]
+    return out
+
+
+def _which(args):
+    """The element: by name (what small models do best), or number n."""
+    name = args.get("name")
+    if isinstance(name, str) and name.strip():
+        return {"name": name.strip(), **_where(args)}
+    n = args.get("n")
+    if not isinstance(n, int) or isinstance(n, bool) or n < 1:
+        raise ToolError("say which element: name (its label) or n (its number from screen_elements)")
+    return {"n": n}
+
+
+# Which element a screen action is about (its label, or its number).
+_ELEMENT = {
+    "name": {"type": "string", "description": "the element's label as screen_elements shows it"},
+    "n": {"type": "integer"},
+    "app": {"type": "string"},
+}
+
+
+def screen_elements(args):
+    r = _screen("elements", _where(args))
+    _last_elements.clear()
+    for line in r.get("elements", []):
+        num = re.match(r"\[(\d+)\]", line)
+        if num:
+            _last_elements[int(num.group(1))] = line
+    if r.get("window", {}).get("app_id") not in TRUSTED_SCREEN_APPS:
+        r["untrusted"] = True
+    return r
+
+
+def press_element(args):
+    return _screen("press", _which(args))
+
+
+def choose_option(args):
+    option = args.get("option")
+    if not isinstance(option, str) or not option.strip():
+        raise ToolError("option is required")
+    return _screen("choose", {**_which(args), "option": option})
+
+
+def fill_field(args):
+    text = args.get("text")
+    if not isinstance(text, str):
+        raise ToolError("text is required")
+    return _screen("set_text", {**_which(args), "text": text})
+
+
+def set_slider(args):
+    value = args.get("value")
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        raise ToolError("value must be a number")
+    return _screen("set_value", {**_which(args), "value": value})
+
+
+def click_on(args):
+    target = args.get("target")
+    if not isinstance(target, str) or not target.strip():
+        raise ToolError("target is required: describe what to click")
+    return _screen("click", {"target": target, "right": bool(args.get("right")),
+                             "double": bool(args.get("double")), **_where(args)})
+
+
+def type_text(args):
+    text = args.get("text")
+    if not isinstance(text, str) or not text:
+        raise ToolError("text is required")
+    return _screen("type", {"text": text, **_where(args)})
+
+
+def press_keys(args):
+    keys = args.get("keys")
+    if not isinstance(keys, str) or not keys.strip():
+        raise ToolError("keys is required, e.g. \"ctrl+s\" or \"enter\"")
+    return _screen("keys", {"keys": keys, **_where(args)})
+
+
+def risky(name, args):
+    """Whether this screen action needs the user's OK whatever the settings:
+    it would press something about money, messages, deletion or security
+    (judged by the element's words), or a press of something not read in
+    this conversation."""
+    args = args or {}
+    if name in ("press_element", "choose_option", "fill_field", "set_slider"):
+        try:
+            which = _which(args)
+        except ToolError:
+            return False   # refused before anything happens
+        if "name" in which:
+            # The element the name finds, judged by its whole label.
+            try:
+                line = screen.call("find", which, timeout=30).get("element")
+            except screen.ScreenError:
+                return False   # nothing found: the action fails on its own
+        else:
+            line = _last_elements.get(which["n"])
+        words = f"{line} {args.get('option', '')}" if line else None
+        return words is None or bool(_RISKY.search(words))
+    if name == "click_on":
+        return bool(_RISKY.search(str(args.get("target", ""))))
+    if name == "press_keys":
+        return bool(re.search(r"\b(delete|del)\b", str(args.get("keys", "")), re.I))
+    return False
+
+
+def stopped_by_user(error):
+    return str(error).startswith("stopped:")
 
 
 def get_volume(_args):
@@ -871,6 +1025,66 @@ TOOLS = {
             "id": {"type": "integer"},
         }, "required": ["id"]},
     },
+    "screen_elements": {
+        "category": READ, "func": screen_elements,
+        "description": "Read an app window's buttons, switches, dropdowns and text fields, numbered, plus the text on it. "
+                       "Reads the most recently used app unless app (part of its name) is given. "
+                       "Call it before pressing anything and again after the window changes.",
+        "input_schema": {"type": "object", "properties": {
+            "app": {"type": "string", "description": "e.g. settings, calculator, browser"},
+        }},
+    },
+    "press_element": {
+        "category": ACTION, "func": press_element,
+        "description": "Press a button, tab, menu item, link, switch or checkbox (toggles it) in an app window, by its "
+                       "name as screen_elements shows it (or its number n).",
+        "input_schema": {"type": "object", "properties": _ELEMENT},
+    },
+    "choose_option": {
+        "category": ACTION, "func": choose_option,
+        "description": "Pick an option of a dropdown (by its name or number n from screen_elements), by the option's name.",
+        "input_schema": {"type": "object", "properties": {
+            **_ELEMENT, "option": {"type": "string"},
+        }, "required": ["option"]},
+    },
+    "fill_field": {
+        "category": ACTION, "func": fill_field,
+        "description": "Replace the text in a text field (by its name or number n from screen_elements). Never for passwords.",
+        "input_schema": {"type": "object", "properties": {
+            **_ELEMENT, "text": {"type": "string"},
+        }, "required": ["text"]},
+    },
+    "set_slider": {
+        "category": ACTION, "func": set_slider,
+        "description": "Move a slider (by its name or number n from screen_elements) to a value.",
+        "input_schema": {"type": "object", "properties": {
+            **_ELEMENT, "value": {"type": "number"},
+        }, "required": ["value"]},
+    },
+    "click_on": {
+        "category": ACTION, "func": click_on,
+        "description": "Click something in an app window by how it looks, with the on-device vision model: only when "
+                       "screen_elements can't list it (web pages, some apps). Describe it by its text or symbol, e.g. "
+                       "'the blue Sign in button' or 'the x button'. Slow: up to a minute for a new screen.",
+        "input_schema": {"type": "object", "properties": {
+            "target": {"type": "string"}, "app": {"type": "string"},
+            "right": {"type": "boolean"}, "double": {"type": "boolean"},
+        }, "required": ["target"]},
+    },
+    "type_text": {
+        "category": ACTION, "func": type_text,
+        "description": "Type text into the app window where its cursor is (after clicking a field). Never passwords.",
+        "input_schema": {"type": "object", "properties": {
+            "text": {"type": "string"}, "app": {"type": "string"},
+        }, "required": ["text"]},
+    },
+    "press_keys": {
+        "category": ACTION, "func": press_keys,
+        "description": "Press a key or shortcut in an app window, e.g. 'enter', 'tab', 'ctrl+s', 'alt+left'.",
+        "input_schema": {"type": "object", "properties": {
+            "keys": {"type": "string"}, "app": {"type": "string"},
+        }, "required": ["keys"]},
+    },
     "search_packages": {
         "category": READ, "func": search_packages,
         "description": "Search the Alpine package index for packages matching a query (name/description).",
@@ -1206,8 +1420,20 @@ LOCAL_TOPICS = (
      ("recent_files",)),
 )
 LOCAL_MAX = 20
+# Working inside an app is a task of its own: the small model chooses far
+# better among these few than among twenty (measured: with the file tools
+# and window tools beside them it called focus_window instead), so such a
+# request gets only these.
+LOCAL_SCREEN_WORDS = (
+    "click", "press", "tap", "button", "turn on", "turn off", "switch on", "switch off", "toggle", "enable",
+    "disable", "select", "choose", "pick", "fill in", "fill out", "type in", "in settings", "in the settings",
+    "in the app", "on the screen", "on screen", "dark mode", "theme", "dropdown", "checkbox", "slider", "form",
+    "sign in", "log in",
+)
+LOCAL_SCREEN = ("list_installed_apps", "launch_app", "screen_elements", "press_element", "choose_option",
+                "fill_field", "set_slider", "click_on", "type_text", "press_keys")
 # Every tool the on-device model can ever get (tests check they all exist).
-LOCAL_TOOLS = LOCAL_CORE + tuple(t for _, names in LOCAL_TOPICS for t in names)
+LOCAL_TOOLS = LOCAL_CORE + tuple(t for _, names in LOCAL_TOPICS for t in names) + LOCAL_SCREEN
 
 
 def local_tools_for(texts):
@@ -1215,6 +1441,8 @@ def local_tools_for(texts):
     conversation. Union over the whole conversation, so the set (and the
     model's cached prompt) stays stable from one turn to the next."""
     said = " ".join(texts).lower()
+    if any(w in said + " " for w in LOCAL_SCREEN_WORDS):
+        return LOCAL_SCREEN
     chosen = list(LOCAL_CORE)
     for words, names in LOCAL_TOPICS:
         # At the start of a word: "load" must not match "downloads".

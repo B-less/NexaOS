@@ -92,6 +92,7 @@ BUILD_CHECKLIST.md. Last checked against the code: 2026-10-15.
 - [x] Settings > Users (people, administrators, change my password, add / remove a person with their files kept), Updates (check, see what changes, update now) and Startup (switch services on/off at startup; the system's own services aren't listed): all through the broker, password where it needs one
 - [ ] Move the OS installer and persistence partition helpers last
 - [~] M6 voice (2026-11-08): nexa-speak (Kokoro, C/onnxruntime), nexa-mindd speech + whisper endpoints, nexa-voice (the helix overlay, C), mic button / Voice switch / Super+Shift+A in the assistant, Settings > Assistant > Voice; `make test-voice`. Microphone arrays (HP 840 G6): SOF driver + firmware added 2026-11-15, needs a test on the HP. To do: speak answers as they stream
+- [~] Using apps (2026-12-13): nexa-screen (Rust, AT-SPI read/press/choose/fill by name; screenshot + click by sight through Sway and wtype; lock screen, password and Super refusals; Super+Escape stop), UGround-V1-2B in nexa-mindd (/v1/vision/ground), Nexa AI tools with ask-first for risky presses, Settings > Assistant > Using apps; `sh scripts/test-nexa-screen.sh`. To do: Hyprland window picking and clicks; test on the HP (real pointer, Firefox/WebKit pages, speed with the GPU); the 1.5B model plans multi-step app tasks poorly (see the small-models plan)
 - [ ] M4-M5: private index, screen OCR
 - [ ] Download the model on the HP and time real answers there
 

@@ -31,6 +31,18 @@
   folder starts after ~20 s instead of ~85 s. Slips like `~Downloads`,
   `/Downloads` and searching from `/` now mean the home folders.
 
+- Nexa AI can use other apps for you: it reads a window's buttons,
+  switches, dropdowns, sliders and fields by name and presses, chooses or
+  fills them (about 50 ms to read Settings). For web pages and apps that
+  don't list their buttons, an optional on-device vision model (UGround,
+  2.3 GB, Settings > Assistant > Using apps) finds what to click from a
+  screenshot of that window, about 15 s per click on a 4-core CPU. It asks
+  first before anything that deletes, buys or sends, never reads or types
+  passwords, does nothing while the screen is locked, and Super+Escape
+  stops it. Sway only for now.
+- Settings > Assistant: the Voice rows and their labels are readable on
+  the dark theme (they were nearly invisible).
+
 ## 3.2.0 (2026-10-12)
 
 Everything since the 3.1.0 import. Tested in QEMU (BIOS and UEFI); the

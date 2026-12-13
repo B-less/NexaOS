@@ -110,6 +110,7 @@ cd kernel/linux-6.18.33 && make -j"$(nproc)" bzImage modules && cp arch/x86/boot
 | `python3 scripts/test-install-cycle.py [--uefi]` | Boots the live ISO, installs to a blank virtual disk with a custom username and password, boots the installed disk alone and logs in |
 | `sh scripts/test-orbit.sh` | The Dock in a headless Sway with a real pointer: pinned apps, launching, focus, folding, live config and theme, and app start times (click to window, a second copy not counted) |
 | `sh scripts/test-sway-renderer.sh` | `nexa-desktop`'s Sway renderer: the GPU (gles2) on real GPU drivers, the CPU (pixman) on virtual ones, and the fallback to pixman, remembered per machine, when the GPU can't start Sway (real Sway in a container with no render node) |
+| `sh scripts/test-nexa-screen.sh` | Nexa AI using apps, in a headless Sway: Settings and Calculator read and used by name through the accessibility bus, typing, the refusals (password fields, lock screen, Super+Escape, Super shortcuts, no pointer), and, with the UGround files in `MODELS` (default /var/tmp/nexa-models), clicks by sight through the real Nexa Mind |
 | `sh scripts/test-app-headless.sh APP_DIR MODULE out.png` | Runs one app in a headless Sway container and saves a screenshot (see the script for `SETUP`, `WALLPAPER`, `APP_ARGS`) |
 
 A VM has no real GPU, so QEMU always exercises the Sway session; Hyprland is

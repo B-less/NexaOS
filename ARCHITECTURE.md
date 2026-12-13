@@ -107,6 +107,15 @@ refused; downloads go to `~/Downloads` with live speed; private windows keep
 nothing; Tor windows (`nexadark`) are private and send everything, DNS
 included, through a per-user Tor on 127.0.0.1:9150 started on demand.
 
+**Using apps for you** (`nexa-screen`, Rust, runs as the user): the
+assistant reads other windows' buttons and fields through the accessibility
+bus (AT-SPI) and presses or fills them by name; where a window doesn't list
+them, it screenshots that window and Nexa Mind's vision model (UGround) says
+where to click. Password fields are never read or typed into, nothing
+happens while the screen is locked, Super+Escape stops it, and the assistant
+asks first before anything that deletes, buys or sends. Sway only. Details:
+docs/NEXA_MIND.md, "Using apps as built".
+
 ## Privileges
 
 The desktop user is not root. Root-level actions go through small helper

@@ -1,0 +1,12 @@
+[package]
+name = "nexa-screen"
+version = "0.1.0"
+edition = "2021"
+description = "Nexa AI's eyes and fingers on the desktop: reads an app's buttons (AT-SPI), presses them, and clicks what the vision model finds"
+license = "MIT"
+
+[dependencies]
+dbus = { version = "0.9", features = ["vendored"] }  # libdbus built in: every tool links statically
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

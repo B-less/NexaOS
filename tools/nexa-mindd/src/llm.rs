@@ -7,6 +7,7 @@ use crate::catalog::Model;
 use crate::config::Config;
 use crate::{cpu, http, models};
 use std::os::unix::process::CommandExt;
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -29,6 +30,9 @@ struct Inner {
 
 pub struct Supervisor {
     cfg: Config,
+    socket: PathBuf,
+    log: &'static str,
+    context: u32,
     /// Brief state access only (status must answer while a model loads).
     inner: Mutex<Inner>,
     /// Held while (re)starting the model server, so two requests never
@@ -50,10 +54,26 @@ impl Drop for InUse<'_> {
 }
 
 impl Supervisor {
+    /// The chat model's server.
     pub fn new(cfg: Config) -> Supervisor {
+        let (socket, context) = (cfg.llm_socket(), cfg.context);
+        Supervisor::with(cfg, socket, "llama-server.log", context)
+    }
+
+    /// The vision model's server: one screenshot and a short question fit
+    /// in 4k tokens.
+    pub fn vision(cfg: Config) -> Supervisor {
+        let socket = cfg.vision_socket();
+        Supervisor::with(cfg, socket, "llama-server-vision.log", 4096)
+    }
+
+    fn with(cfg: Config, socket: PathBuf, log: &'static str, context: u32) -> Supervisor {
         let threads = cpu::physical_cores(&cfg.sys_root).max(1);
         let threads_batch = cpu::logical_cpus(&cfg.sys_root).max(threads);
         Supervisor {
+            socket,
+            log,
+            context,
             cfg,
             inner: Mutex::new(Inner { child: None, model: None, state: State::Idle, last_used: Instant::now() }),
             load: Mutex::new(()),
@@ -75,14 +95,18 @@ impl Supervisor {
         (inner.state, inner.model)
     }
 
+    pub fn socket(&self) -> &std::path::Path {
+        &self.socket
+    }
+
     pub fn args(&self, m: &Model) -> Vec<String> {
         let s = |v: &str| v.to_string();
-        vec![
+        let mut args = vec![
             s("--model"), models::path(&self.cfg, m).to_string_lossy().into(),
-            s("--host"), self.cfg.llm_socket().to_string_lossy().into(),
+            s("--host"), self.socket.to_string_lossy().into(),
             s("--threads"), self.threads.to_string(),
             s("--threads-batch"), self.threads_batch.to_string(),
-            s("--ctx-size"), self.cfg.context.to_string(),
+            s("--ctx-size"), self.context.to_string(),
             s("--parallel"), s("1"),
             s("--flash-attn"), s("auto"),
             s("--cache-type-k"), s("q8_0"),
@@ -90,7 +114,11 @@ impl Supervisor {
             s("--cache-reuse"), s("256"),
             s("--jinja"),
             s("--no-webui"),
-        ]
+        ];
+        if let Some(p) = crate::catalog::projector(m) {
+            args.extend([s("--mmproj"), self.cfg.models_dir().join(p.file).to_string_lossy().into()]);
+        }
+        args
     }
 
     /// Make sure `m` is loaded and answering; returns a guard that keeps it
@@ -112,8 +140,8 @@ impl Supervisor {
             old.wait().ok();
         }
         std::fs::create_dir_all(self.cfg.private_dir()).map_err(|e| e.to_string())?;
-        std::fs::remove_file(self.cfg.llm_socket()).ok();
-        let log = std::fs::File::create(self.cfg.state_dir.join("llama-server.log")).map_err(|e| e.to_string())?;
+        std::fs::remove_file(&self.socket).ok();
+        let log = std::fs::File::create(self.cfg.state_dir.join(self.log)).map_err(|e| e.to_string())?;
         let mut cmd = Command::new(&self.cfg.llama_server);
         cmd.args(self.args(m)).stdin(Stdio::null()).stdout(log.try_clone().map_err(|e| e.to_string())?).stderr(log);
         // SAFETY: setpriority is async-signal-safe; runs in the child before exec.
@@ -143,7 +171,7 @@ impl Supervisor {
                     }
                 }
             }
-            if let Ok(s) = http::send(&self.cfg.llm_socket(), "GET", "/health", b"") {
+            if let Ok(s) = http::send(&self.socket, "GET", "/health", b"") {
                 if matches!(http::read_response(s), Ok((200, _))) {
                     break;
                 }
@@ -198,6 +226,21 @@ mod tests {
         assert_eq!(after("--threads"), sup.threads.to_string());
         assert!(sup.threads <= sup.threads_batch);
         assert!(args.contains(&"--jinja".to_string()), "tool calling needs the chat template");
+        assert!(!args.contains(&"--mmproj".to_string()), "the chat model has no eyes");
+    }
+
+    #[test]
+    fn the_vision_model_runs_apart_with_its_projector() {
+        let mut cfg = Config::from_env();
+        cfg.run_dir = "/run/nexa-mind".into();
+        cfg.state_dir = "/var/lib/nexa-mind".into();
+        let sup = Supervisor::vision(cfg);
+        let m = crate::catalog::find(crate::catalog::DEFAULT_GROUND).unwrap();
+        let args = sup.args(m);
+        let after = |flag: &str| args[args.iter().position(|a| a == flag).unwrap() + 1].clone();
+        assert_eq!(after("--host"), "/run/nexa-mind/private/vision.sock");
+        assert_eq!(after("--mmproj"), "/var/lib/nexa-mind/models/UGround-V1-2B.mmproj-fp16.gguf");
+        assert_eq!(after("--ctx-size"), "4096");
     }
 
     #[test]

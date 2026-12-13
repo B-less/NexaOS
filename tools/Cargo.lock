@@ -668,6 +668,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexa-screen"
+version = "0.1.0"
+dependencies = [
+ "dbus",
+ "libc",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "nexa-sessiond"
 version = "0.1.0"
 dependencies = [
