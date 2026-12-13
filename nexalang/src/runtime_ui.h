@@ -1851,6 +1851,9 @@ NX_RT int64_t nx_b___web_view(int64_t parent, int line) {
     g_signal_connect(wv, "decide-policy", G_CALLBACK(nx_ui_web_policy), NULL);
     gtk_widget_set_hexpand(v, TRUE);
     gtk_widget_set_vexpand(v, TRUE);
+    /* a page needs room: ask for a sensible minimum so it's never a thin
+       sliver next to the other widgets (the window grows to fit it) */
+    gtk_widget_set_size_request(v, 360, 260);
     return nx_ui_add(parent, v, v, NX_UI_WEBVIEW, 0, line);
 }
 
