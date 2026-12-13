@@ -22,7 +22,7 @@ which one a request needs. The big language model only writes text.
 | Job | Model | Size | Loaded |
 |---|---|---|---|
 | **Router:** a plain command, or a job for a model? | `nexa-intent` (exists, in MicroBrain) plus the `route` rules | ~2 MB | always |
-| Spot risky actions in any wording | tiny classifier, the same kind as `nexa-intent` | ~1 MB | always |
+| Spot risky actions in any wording | `nexa-guard` (built, same kind as `nexa-intent`) | ~0.5 MB | in MicroBrain |
 | Plan app tasks: given the goal and the window's buttons, choose the next step | Qwen2.5-0.5B trained for this one job | ~0.4 GB | on demand |
 | Find things on screen | UGround-V1-2B (built) | 2.3 GB | on demand |
 | Search files and notes by meaning | nomic-embed-text v1.5 | 0.14 GB | on demand |
@@ -83,8 +83,21 @@ Then:
      that.
 3. **Training data and the planner.** It must finish more tasks than the
    1.5B, faster, on apps it hasn't seen.
-4. **Risk classifier.** It adds to the word rules in `tools.risky` and
-   never replaces them.
+4. **Risk classifier: done 2026-12-13.**
+   - `nexa-guard` (Rust, ~0.5 MB, the same fastText design as
+     `nexa-intent`, no word tagger): a short phrase — a request, or the
+     label of a button Nexa AI would press — becomes safe, or a kind of
+     risk (delete, money, message, security, system).
+   - It is built into MicroBrain (`{"cmd": "guard", "text": ...}`), and
+     Nexa AI asks the user when the model OR the word list in
+     `tools.risky` says risky, so it only ever adds caution; if MicroBrain
+     is off, the word list decides alone.
+   - On hand-written sets it never trains on: 100 % of risky wordings the
+     word list would miss ("get rid of", "move to bin", "place the
+     order") caught, 0 ordinary actions flagged.
+   - Tests: `tools/nexa-guard/tests/{risky,safe}.tsv`, `cargo test -p
+     nexa-guard`, and the model-vs-word-list checks in
+     `common/tests/test_ai_screen.py`.
 5. **Embeddings** for file search and Nexa AI's "find my file".
 6. **Later:** a smaller screen-finding model, if a 1B one is accurate
    enough.

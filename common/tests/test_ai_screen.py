@@ -97,6 +97,37 @@ check("clicking 'Buy now' by sight asks", tools.risky("click_on", {"target": "th
 check("clicking 'the search box' doesn't", not tools.risky("click_on", {"target": "the search box"}))
 check("pressing Delete asks", tools.risky("press_keys", {"keys": "shift+delete"}))
 check("screen_elements (reading) never asks", not tools.risky("screen_elements", {}))
+
+# ---- the safety model adds caution the word list alone would miss
+from nexa_common import brain as _brain
+_guard_calls = []
+def _fake_guard(cmd, timeout=0.5, **f):
+    if cmd != "guard":
+        raise _brain.BrainError("only guard is faked here")
+    _guard_calls.append(f.get("text", ""))
+    text = f.get("text", "").lower()
+    risky = any(w in text for w in ("rid of", "recycle bin", "place the order", "to everyone"))
+    return {"guard": {"risky": risky, "label": "delete" if risky else "safe", "p": 0.97}}
+_real_request = _brain.request
+_brain.request = _fake_guard
+try:
+    check("a button the word list misses, the model catches",
+          tools.risky("click_on", {"target": "move it to the recycle bin"}) and _guard_calls, str(_guard_calls))
+    check("an ordinary target stays un-flagged even after asking the model",
+          not tools.risky("click_on", {"target": "the search box"}))
+    # Word list still fires on its own, whatever the model says:
+    _guard_calls.clear()
+    _brain.request = lambda *a, **k: {"guard": {"risky": False, "label": "safe", "p": 0.9}}
+    check("the word list alone still asks (model says safe)", tools.risky("click_on", {"target": "the Delete button"}))
+    # Model unreachable: fall back to the word list, no crash.
+    def _down(*a, **k):
+        raise _brain.BrainError("MicroBrain isn't running.")
+    _brain.request = _down
+    check("model down: an ordinary target is let through", not tools.risky("click_on", {"target": "the next page arrow"}))
+    check("model down: the word list still catches 'Buy now'", tools.risky("click_on", {"target": "the Buy now button"}))
+finally:
+    _brain.request = _real_request
+
 check("every screen tool is known to the on-device model's topics",
       all(t in tools.LOCAL_TOOLS for t in ("screen_elements", "press_element", "choose_option", "fill_field",
                                            "set_slider", "click_on", "type_text", "press_keys")))

@@ -11,6 +11,7 @@
 //!   nexa-microbrain agents | decisions | jobs
 //!   nexa-microbrain config [FEATURE on|off]
 //!   nexa-microbrain ask WORDS...        ZeroSearch: what those words would do
+//!   nexa-microbrain guard WORDS...      the safety model: is that action risky?
 //!   nexa-microbrain route WORDS...      what the assistant would do at once, or why it asks its model
 //!   nexa-microbrain answer slow|battery
 //!   nexa-microbrain why slow|crash|memory|network|stopped   Why: the evidence
@@ -461,6 +462,7 @@ fn main() {
         ["forget-history"] => request(json!({"cmd": "forget-history"})).and_then(print),
         ["ask", words @ ..] if !words.is_empty() => request(json!({"cmd": "ask", "query": words.join(" ")})).and_then(print),
         ["route", words @ ..] if !words.is_empty() => request(json!({"cmd": "route", "query": words.join(" ")})).and_then(print),
+        ["guard", words @ ..] if !words.is_empty() => request(json!({"cmd": "guard", "text": words.join(" ")})).and_then(print),
         ["answer", topic] => request(json!({"cmd": "answer", "topic": topic})).and_then(print),
         ["why", topic] => request(json!({"cmd": "why", "topic": topic})).and_then(print),
         ["rewind"] => request(json!({"cmd": "rewind"})).and_then(print),

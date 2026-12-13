@@ -46,6 +46,13 @@
   outlines it. Your own mouse and keyboard keep working underneath, the
   overlay never appears in the screenshots the vision model sees, and it
   goes when the answer is finished or at Super+Escape.
+- Nexa AI has a second safety check: `nexa-guard`, a tiny on-device model
+  (~0.5 MB) that recognises when an action would delete data, spend money,
+  send a message to others or change a security setting, from its wording
+  rather than single keywords. It asks before such an action when the model
+  OR the existing word list says risky, so it only ever adds caution (and a
+  phone with MicroBrain off still has the word list). Catches "get rid of my
+  files", "move to bin", "place the order", a button named "Discard all".
 - "Open the Trash" from Nexa AI, the search or Settings opens the Trash in
   Files again, instead of an error about a folder called "/trash:".
   "Open recent files", "show my starred files" and "open the photos
