@@ -451,6 +451,10 @@ mod tests {
 
     #[test]
     fn token_file_is_private_and_rejects_symlinks() {
+        if unsafe { libc::geteuid() } != 0 {
+            eprintln!("not root: skipping token ownership test");
+            return;
+        }
         use std::fs;
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
         use std::path::PathBuf;
