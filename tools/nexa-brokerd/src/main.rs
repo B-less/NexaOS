@@ -361,8 +361,16 @@ fn exec() -> Value {
             fs.push((dir.to_string_lossy().into(), sandbox::READ));
         }
     }
-    if let Err(e) = sandbox::restrict(&sandbox::Rules { fs, connect_ports: acc.net.clone(), any_network: false }) {
-        return json!({"ok": false, "error": format!("couldn't enable the sandbox: {e}")});
+    match sandbox::restrict(&sandbox::Rules { fs, connect_ports: acc.net.clone(), any_network: false }) {
+        Ok(abi) if abi >= 1 => {}
+        Ok(_) => {
+            // A broker worker must never continue without its requested
+            // filesystem/network restrictions. Older kernels fail closed.
+            return json!({"ok": false, "error": "this kernel doesn't support Landlock; the system action was blocked"});
+        }
+        Err(e) => {
+            return json!({"ok": false, "error": format!("couldn't enable the sandbox: {e}")});
+        }
     }
     finish(worker::perform(&a, &root, &caller))
 }
