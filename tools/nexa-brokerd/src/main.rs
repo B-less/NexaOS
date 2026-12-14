@@ -362,11 +362,12 @@ fn exec() -> Value {
         }
     }
     match sandbox::restrict(&sandbox::Rules { fs, connect_ports: acc.net.clone(), any_network: false }) {
-        Ok(abi) if abi >= 1 => {}
-        Ok(_) => {
-            // A broker worker must never continue without its requested
-            // filesystem/network restrictions. Older kernels fail closed.
-            return json!({"ok": false, "error": "this kernel doesn't support Landlock; the system action was blocked"});
+        Ok(abi) if abi >= 4 => {}
+        Ok(abi) => {
+            // ABI 4 is required for Landlock TCP-port controls. Earlier
+            // versions would leave network access unrestricted, so do not
+            // run a broker action with a weaker policy.
+            return json!({"ok": false, "error": format!("Landlock ABI 4 is required for broker isolation (kernel provides ABI {abi}); the system action was blocked")});
         }
         Err(e) => {
             return json!({"ok": false, "error": format!("couldn't enable the sandbox: {e}")});
