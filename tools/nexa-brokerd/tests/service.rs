@@ -7,7 +7,7 @@ use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 const BIN: &str = env!("CARGO_BIN_EXE_nexa-brokerd");
@@ -99,6 +99,28 @@ fn raw(dir: &Path, bytes: &[u8]) -> Vec<u8> {
 /// auth input -- malformed/truncated/oversized frames, wrong types where it
 /// expects a token or password -- without crashing or hanging. After each, the
 /// broker must still answer a normal request (i.e. it's still running).
+#[test]
+fn worker_entrypoint_refuses_unprivileged_direct_invocation() {
+    if unsafe { libc::geteuid() } != 0 {
+        eprintln!("not root: skipping the uid-switch worker test");
+        return;
+    }
+    let mut child = Command::new(BIN)
+        .arg("exec")
+        .uid(1001)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(
+        br#"{"action":"set_hostname","args":{"name":"bypass"},"caller":{"uid":0,"user":"root"}}"#
+    ).unwrap();
+    let out = child.wait_with_output().unwrap();
+    let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(reply["error"], "worker mode is restricted to root", "{reply}");
+}
+
 #[test]
 fn the_service_survives_hostile_raw_requests() {
     let Some(s) = start() else { return };
