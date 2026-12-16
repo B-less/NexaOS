@@ -72,7 +72,13 @@ def create_meter(value=0, maximum=100, name=None):
     if not math.isfinite(maximum) or maximum <= 0:
         raise ValueError("maximum must be a finite number greater than zero")
     meter = Gtk.LevelBar.new_for_interval(0.0, maximum)
-    meter.set_value(max(0.0, min(maximum, float(value))))
+    try:
+        value = float(value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("meter value must be a finite number")
+    if not math.isfinite(value):
+        raise ValueError("meter value must be a finite number")
+    meter.set_value(max(0.0, min(maximum, value)))
     meter.set_halign(Gtk.Align.FILL)
     meter.get_style_context().add_class("nexa-meter")
     if name:
@@ -113,15 +119,21 @@ class Toast:
 
     def show(self, message, timeout_ms=None):
         """Display a message and automatically hide it after the timeout."""
-        self._cancel_timeout()
-        self.label.set_text(str(message))
-        self.widget.set_reveal_child(True)
         duration = self.timeout_ms if timeout_ms is None else timeout_ms
         if not isinstance(duration, int) or isinstance(duration, bool) or duration < 0:
             raise ValueError("timeout_ms must be a non-negative integer")
+        self._cancel_timeout()
+        self.label.set_text(str(message))
+        self.widget.set_reveal_child(True)
         if duration:
-            self._source_id = self._glib.timeout_add(duration, self.hide)
+            self._source_id = self._glib.timeout_add(duration, self._timeout_hide)
         return self
+
+    def _timeout_hide(self):
+        # The callback is already being dispatched; don't source_remove() it.
+        self._source_id = None
+        self.widget.set_reveal_child(False)
+        return False
 
     def hide(self):
         """Hide the toast and clear its pending timeout."""
