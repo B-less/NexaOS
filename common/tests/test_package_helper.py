@@ -43,14 +43,43 @@ LIBEXEC = os.path.join(root, "usr/local/libexec/nexa-apps")
 open(os.path.join(BIN_DIR, "nexa-run"), "w").write("#!/bin/sh\n"); os.chmod(os.path.join(BIN_DIR, "nexa-run"), 0o755)
 
 def broker(action, args):
-    """One request to the real broker worker, as the system broker would send it."""
-    req = {"action": action, "args": args, "caller": {"uid": os.getuid(), "user": "test"}}
-    p = subprocess.run([BROKER, "exec"], input=json.dumps(req), capture_output=True, text=True,
-                       env={"PATH": os.environ["PATH"], "NEXA_BROKER_ROOT": root}, timeout=120)
+    """Run the real root-only worker while preserving the simulated caller identity."""
+    caller_uid = os.getuid()
+    req = {"action": action, "args": args, "caller": {"uid": caller_uid, "user": "test"}}
+    env = {"PATH": os.environ["PATH"], "NEXA_BROKER_ROOT": root}
+    command = [BROKER, "exec"]
+    if os.geteuid() != 0:
+        sudo = shutil.which("sudo")
+        if not sudo:
+            raise RuntimeError("package-helper security tests need root; install sudo or run this test as root")
+        # Elevate only the worker process. The JSON caller uid remains the
+        # unprivileged test user, so package ownership/access checks stay real.
+        command = [sudo, "-n", "--", "env",
+                   f"PATH={env['PATH']}", f"NEXA_BROKER_ROOT={root}",
+                   BROKER, "exec"]
+        env = {"PATH": os.environ["PATH"]}
+    p = subprocess.run(command, input=json.dumps(req), capture_output=True, text=True,
+                       env=env, timeout=120)
+    if p.returncode != 0 and not p.stdout.strip():
+        raise RuntimeError(f"broker worker failed ({p.returncode}): {p.stderr.strip()}")
     r = json.loads(p.stdout)
     if r.get("ok"):
         return r["result"]["done"]
     raise (Unverified if r.get("unverified") else PackageError)(r.get("error", "failed"))
+
+def write_root_fixture(path, content):
+    """Create a root-owned registry fixture without running the test suite as root."""
+    if os.geteuid() == 0:
+        with open(path, "w") as f:
+            f.write(content)
+        return
+    sudo = shutil.which("sudo")
+    if not sudo:
+        raise RuntimeError("writing root-owned package registry fixtures needs sudo")
+    p = subprocess.run([sudo, "-n", "--", "tee", path], input=content,
+                       capture_output=True, text=True, timeout=30)
+    if p.returncode:
+        raise RuntimeError(f"couldn't create root-owned test fixture: {p.stderr.strip()}")
 
 def install(path, allow=True): return broker("install_app", {"path": path, "allow_unverified": allow})
 def uninstall(pkg_id): return broker("uninstall_app", {"id": pkg_id})
@@ -158,7 +187,7 @@ uninstall("hello")
 check("uninstall removes the package and its record",
       not os.path.lexists(os.path.join(BIN_DIR, "hello")) and not os.path.lexists(os.path.join(LIBEXEC, "hello")) and not os.path.exists(os.path.join(APPS_DIR, "nexa-hello.desktop"))
       and not os.path.exists(os.path.join(REGISTRY_DIR, "hello.json")))
-json.dump({"paths": [helper]}, open(os.path.join(REGISTRY_DIR, "odd.json"), "w"))
+write_root_fixture(os.path.join(REGISTRY_DIR, "odd.json"), json.dumps({"paths": [helper]}))
 uninstall("odd")
 check("uninstall only deletes paths the id could own, even if the record lists more", os.path.exists(helper))
 
