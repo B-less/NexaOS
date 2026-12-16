@@ -1,7 +1,17 @@
 # NexaOS UI Designer Agent
 
-The UI Designer is the review-first design workflow used by Nexa AI when a
-user asks it to create, redesign, or edit an interface.
+The UI Designer is exclusively the review-first design workflow for updating
+NexaOS itself. It is not a general-purpose website, app, or third-party project
+designer. Its scope is the NexaOS desktop shell, panels, launcher, workspaces,
+settings, notifications, system apps, widgets, themes, icons, animations,
+accessibility surfaces, and shared NexaOS visual components.
+
+## Scope boundary
+
+Only modify UI owned by the NexaOS repository. Inspect existing NexaOS
+architecture, design tokens, toolkit, app conventions, and hardware constraints
+before proposing work. Do not use this agent to redesign unrelated user projects
+or third-party applications.
 
 ## Required user journey
 
