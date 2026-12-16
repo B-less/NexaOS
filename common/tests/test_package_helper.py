@@ -67,6 +67,20 @@ def broker(action, args):
         return r["result"]["done"]
     raise (Unverified if r.get("unverified") else PackageError)(r.get("error", "failed"))
 
+def write_root_fixture(path, content):
+    """Create a root-owned registry fixture without running the test suite as root."""
+    if os.geteuid() == 0:
+        with open(path, "w") as f:
+            f.write(content)
+        return
+    sudo = shutil.which("sudo")
+    if not sudo:
+        raise RuntimeError("writing root-owned package registry fixtures needs sudo")
+    p = subprocess.run([sudo, "-n", "--", "tee", path], input=content,
+                       capture_output=True, text=True, timeout=30)
+    if p.returncode:
+        raise RuntimeError(f"couldn't create root-owned test fixture: {p.stderr.strip()}")
+
 def install(path, allow=True): return broker("install_app", {"path": path, "allow_unverified": allow})
 def uninstall(pkg_id): return broker("uninstall_app", {"id": pkg_id})
 
@@ -173,7 +187,7 @@ uninstall("hello")
 check("uninstall removes the package and its record",
       not os.path.lexists(os.path.join(BIN_DIR, "hello")) and not os.path.lexists(os.path.join(LIBEXEC, "hello")) and not os.path.exists(os.path.join(APPS_DIR, "nexa-hello.desktop"))
       and not os.path.exists(os.path.join(REGISTRY_DIR, "hello.json")))
-json.dump({"paths": [helper]}, open(os.path.join(REGISTRY_DIR, "odd.json"), "w"))
+write_root_fixture(os.path.join(REGISTRY_DIR, "odd.json"), json.dumps({"paths": [helper]}))
 uninstall("odd")
 check("uninstall only deletes paths the id could own, even if the record lists more", os.path.exists(helper))
 
