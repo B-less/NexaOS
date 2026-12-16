@@ -20,7 +20,7 @@ def check(name, fn):
 
 def png(path):
     with open(path, "wb") as f:
-        f.write(b"\\x89PNG\\r\\n\\x1a\\n" + struct.pack(">I", 13) + b"IHDR"
+        f.write(b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR"
                 + struct.pack(">II", 640, 480) + b"\\x08\\x02\\x00\\x00\\x00")
 
 
