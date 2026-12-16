@@ -1,109 +1,158 @@
-# NexaOS hardening: where we are, and the plan
+# NexaOS hardening: current state and remaining work
 
-Written 2026-10-12. "Done" items are in the current build; the rest is the
-plan, in the order it pays off.
+Last reconciled with the repository: 2026-12-14. This document distinguishes
+features described as implemented in the current source/docs from work that
+is still planned or requires real-hardware verification. A source-level review
+is not a substitute for a full ISO build, boot test, or security audit.
 
-## Done
+## Implemented security controls
 
-- **Firewall** (nftables): inbound dropped unless it answers our own traffic;
-  forwarding dropped. sshd installed but off.
-- **sysctl**: `kptr_restrict=2`, `dmesg_restrict=1`, protected
-  symlinks/hardlinks, rp_filter, no ICMP redirects, SYN cookies.
-- **Kernel**: monolithic (no loadable modules, so nothing can be loaded into
-  the kernel at runtime), KASLR (`RANDOMIZE_BASE`, `RANDOMIZE_MEMORY`),
-  `STACKPROTECTOR_STRONG`, `STRICT_KERNEL_RWX`, `STRICT_DEVMEM`, seccomp,
-  Landlock, no kexec, no debugfs.
-- **Privileges**: no sudo-for-everything. Each root-level task is a small
-  helper behind its own doas rule, taking one checked JSON request. Package
-  installs and the assistant's system actions need the password on installed
-  systems; the disk-installer helper is removed after installing.
-- **Startup lock** on installed systems; idle lock.
-- **Browser**: WebKit content in a bubblewrap sandbox; third-party cookies
-  refused; WebRTC and DNS prefetching off; private and Tor windows.
-- **VPN files** that would run commands as root are refused.
+- **Firewall** (nftables): inbound traffic is dropped unless it belongs to
+  traffic initiated by the machine; forwarding is dropped. SSH is installed
+  but disabled by default.
+- **Kernel and sysctl hardening**: the kernel configuration includes
+  self-protection features such as KASLR, stack protection, strict kernel
+  memory permissions, hardened user-copy and allocator options, seccomp and
+  Landlock support. Runtime sysctl hardening includes restricted kernel
+  pointer and dmesg access, protected symlinks/hardlinks, reverse-path
+  filtering, disabled ICMP redirects and SYN cookies.
+- **Privilege boundary**: system-changing operations go through the Rust
+  `nexa-brokerd` service, not a collection of per-helper `doas` rules.
+  The broker checks the peer credentials, administrator membership,
+  capability token, action name and arguments, and password requirements.
+  It serializes requests, records an audit log and returns undo information
+  for supported settings.
+- **Broker worker confinement**: most privileged actions run in a separate
+  worker process restricted with Landlock to the paths and resources needed
+  for that action. Service-start and drive-mount operations are documented
+  exceptions because of their kernel/API constraints; they rely on explicit
+  validation and narrow allow-lists instead.
+- **Application confinement**: `.nexa` applications are launched through
+  `nexa-run` and receive Landlock restrictions based on declared and
+  user-enabled permissions. The implementation documentation explicitly
+  identifies permissions that Landlock does not yet enforce.
+- **Browser**: WebKit content runs inside a bubblewrap sandbox. Third-party
+  cookies, WebRTC and DNS prefetching are disabled; private and Tor windows
+  are available.
+- **VPN configuration**: imported WireGuard files are restricted to plain
+  tunnel settings. Command-running hooks and invalid values are rejected
+  before the broker invokes privileged networking tools.
+- **Session protection**: installed systems start at the lock screen and
+  support an idle lock. The live USB has separate behavior.
+- **Package integrity**: the `.nexa` package tooling supports Ed25519
+  signatures and file-hash verification. The Store verifies signed catalogue
+  data and downloaded package content before installation.
+- **Kernel modules**: the current project TODO describes GPU drivers as
+  signed loadable kernel modules. The older claim that the kernel has no
+  loadable modules is no longer accurate.
 
-## Step 1: kernel self-protection (done in 3.2.0)
+## Kernel self-protection
 
-The Kernel Self Protection Project's baseline options, now on.
-They cost little (a few % on allocation-heavy work at most) and break
-nothing a desktop uses:
+The project records the following kernel protections as enabled in its
+configuration. Confirm the exact options against the kernel configuration
+used for each release build:
 
-| Option | Why |
+| Option or control | Purpose |
 |---|---|
-| `HARDENED_USERCOPY` | bounds-checks copies between kernel and user memory |
-| `FORTIFY_SOURCE` | compile-time + runtime checks on kernel string/memory functions |
-| `SLAB_FREELIST_RANDOM`, `SLAB_FREELIST_HARDENED`, `SHUFFLE_PAGE_ALLOCATOR` | make heap exploits unreliable |
-| `INIT_ON_ALLOC_DEFAULT_ON` | no stale data leaks from reused memory |
-| `LIST_HARDENED` | catches corrupted kernel lists |
-| `SECURITY_YAMA` (+ `kernel.yama.ptrace_scope=1`) | a process can only debug its own children, so malware running as you can't read the browser's or the keyring's memory |
-| `IO_STRICT_DEVMEM` | `/dev/mem` can't touch device memory a driver owns |
+| `HARDENED_USERCOPY` | Bounds-checks copies between kernel and user memory |
+| `FORTIFY_SOURCE` | Adds checks to kernel string and memory operations |
+| `SLAB_FREELIST_RANDOM`, `SLAB_FREELIST_HARDENED`, `SHUFFLE_PAGE_ALLOCATOR` | Make allocator behavior less predictable |
+| `INIT_ON_ALLOC_DEFAULT_ON` | Reduces exposure to stale data in reused allocations |
+| `LIST_HARDENED` | Detects certain corrupted kernel-list operations |
+| `SECURITY_YAMA` and `kernel.yama.ptrace_scope=1` | Restricts which processes may be traced |
+| `IO_STRICT_DEVMEM` | Restricts userspace access to device memory |
+| KASLR and strict kernel memory permissions | Reduce exploit reliability and prevent unsafe memory mappings |
 
-## Step 2: confine the root helpers with Landlock (next)
+These settings should be checked against the exact kernel config and build
+artifacts for every release; this document alone is not build evidence.
 
-Landlock is already in the kernel and needs no profiles, policy language or
-daemon: a program restricts *itself*. Each `nexa-*-helper` would, right after
-reading its request, allow only the paths it needs (for example the settings
-helper: `/etc/hostname`, `/etc/localtime`, `/etc/wireguard`,
-`/etc/resolv.conf`, `/sys/class/rfkill`) and lose access to everything else.
-A bug in a helper then can't be turned into "write anywhere as root".
-Python has no Landlock module, but it is three syscalls through `ctypes`;
-one shared `nexa_common/landlock.py` covers every helper. Test: a helper
-that tries to open `/etc/shadow` after restricting itself must fail.
+## Remaining hardening work
 
-## Step 3: AppArmor for the apps that face the internet
+### 1. Close remaining permission-enforcement gaps
 
-AppArmor confines programs by path. It suits NexaOS better than SELinux
-(Alpine ships `apparmor`, `apparmor-utils`; profiles are readable text).
-Needs `SECURITY_APPARMOR=y` and `apparmor` added to `CONFIG_LSM`.
+The current TODO identifies microphone, notifications, location, background
+execution and UDP as permissions that are not yet fully enforceable through
+the existing Landlock model. Do not present their UI switches as effective
+security boundaries until enforcement exists.
 
-Catch: every Nexa app is `python3 -m ...`, so a profile on the launcher
-script confines nothing and a profile on `python3` confines everything.
-Plan: give the browser, Tor and the assistant their own small launcher
-binaries (or `aa-exec -p <profile>` in their wrapper scripts) so each runs
-under a named profile: the browser may read/write `~/Downloads` and its own
-data directory, not `~/.ssh` or other apps' data. Start in complain mode,
-collect denials on real use (HP test), then enforce.
+For each permission:
+- identify the process and kernel/API boundary that must enforce it;
+- implement deny-by-default behavior;
+- add positive and negative tests for allowed and denied requests;
+- make the Settings UI accurately show whether enforcement is active.
 
-## Step 4: verified boot
+### 2. AppArmor for internet-facing applications
 
-**Since 2026-10-30 the live USB boots with Secure Boot on** (docs/SECURE_BOOT.md):
-Debian's Microsoft-signed shim, then GRUB and the kernel signed with the
-NexaOS key, which each PC learns once in MokManager. Installed systems still
-need it off until the installer writes the same chain. The options weighed:
+AppArmor remains a proposed additional layer, not a completed control.
+Before enabling enforcement:
+- verify `SECURITY_APPARMOR` and the active LSM configuration in the
+  release kernel;
+- provide dedicated launch paths or profiles for the browser, Tor and
+  assistant services;
+- begin in complain mode and collect denials during normal use;
+- test expected workflows, then move reviewed profiles to enforce mode.
 
-1. **Microsoft-signed shim** (what Ubuntu/Fedora do): needs a shim signed by
-   Microsoft for NexaOS's own key. That is a formal review process for an
-   organisation; not realistic now.
-2. **Own keys** (recommended): build a Unified Kernel Image (kernel +
-   initramfs + command line in one EFI file), sign it and GRUB with a NexaOS
-   key using `sbctl`, and offer an "Enroll NexaOS keys" step in the installer
-   for machines in Secure Boot *setup mode* (HP: BIOS > Security > Secure Boot
-   keys > Clear). With Secure Boot on, nothing unsigned boots.
-   Add `SECURITY_LOCKDOWN_LSM` (integrity mode when booted securely) so root
-   can't patch the running kernel either. Note that integrity lockdown turns
-   off hibernation.
-3. **TPM** (`TCG_TPM`, `TCG_TIS`, `TCG_CRB`): the drivers are in the kernel
-   (2026-10-19). TPM 1.2 and 2.0 use the same drivers: `tpm_tis` for a
-   separate chip (Infineon, Nuvoton, STM...), `tpm_crb` for one built into
-   the processor's firmware (Intel PTT, AMD fTPM). `TCG_TPM2_HMAC` (bus
-   encryption) is off: it slows every boot and nothing uses it yet.
-   `nexa-doctor security` reports the chip and Secure Boot (Settings > About,
-   the assistant). Still to do: sealing a disk-encryption key to the
-   measured boot chain.
+Do not apply one broad Python profile that unintentionally confines every
+Python-based app or gives all of them the same access.
 
-## Step 5: disk encryption
+### 3. Verified boot
 
-The installer currently writes a plain ext4 root. LUKS2 (`dm-crypt`,
-`cryptsetup` in the initramfs, a passphrase prompt in the boot animation)
-protects a lost or stolen laptop, which for most people is the biggest real
-risk. Kernel needs `DM_CRYPT` and the crypto API options; the initramfs needs
-`cryptsetup`; the installer needs a "Encrypt this disk" switch.
+The project documentation records that the **live USB** can boot with Secure
+Boot enabled using a signed boot chain. This must not be confused with
+installed-system Secure Boot: the installer and installed boot chain still
+need completion and validation.
+
+The remaining work includes a reproducible signing process, key enrollment
+and recovery guidance, and tests that reject modified or unsigned boot
+artifacts. Consider kernel lockdown only after checking compatibility with
+required drivers, suspend/hibernation and recovery workflows.
+
+### 4. Disk encryption
+
+The installer currently uses an unencrypted ext4 root according to the
+project TODO. LUKS2 remains planned. It needs:
+- kernel device-mapper and crypto support;
+- cryptsetup in the initramfs;
+- a clear passphrase and recovery-key design;
+- installer confirmation before destructive disk operations;
+- tested boot, recovery and data-preservation paths.
+
+Do not describe TPM-backed unlock or encrypted installation as available
+until those paths are implemented and tested.
+
+### 5. Broker and service assurance
+
+The broker is a critical security boundary. Keep its tests focused on:
+- rejecting non-administrators and missing/invalid capability tokens;
+- checking every action and argument before privileged execution;
+- password-required actions, lockout behavior and secret redaction;
+- worker confinement, including denial of access outside each allow-list;
+- exceptions for service startup and drive mounting;
+- audit-log integrity and failure handling;
+- safe cleanup and rollback after partial failures.
+
+A passing unit test suite does not replace review of the privileged code paths
+or end-to-end tests on a booted system.
+
+## Release verification checklist
+
+Before calling a security change release-ready:
+
+1. Run the native Rust tests and Python/application tests required by
+   `BUILDING.md`.
+2. Build the ISO using the documented release process.
+3. Run the live-boot tests and inspect their logs and screenshots.
+4. Verify Secure Boot behavior separately for live media and installed
+   systems.
+5. Test on physical hardware, including the target laptop's Wi-Fi, graphics,
+   suspend/resume, battery and input devices.
+6. Record the commit, build artifacts, test commands, results and known
+   limitations.
 
 ## Not planned
 
-- **SELinux**: more powerful than AppArmor, but its policy is far more work
-  to write and maintain for a small project.
-- **"More secure than Kali"**: Kali is a toolbox for security testing, not a
-  hardened OS; it runs as a normal Debian with extra tools. The comparison
-  that matters is with hardened desktops (Qubes, Fedora Silverblue,
-  GrapheneOS's ideas); steps 1–5 move NexaOS toward them.
+- **SELinux**: its policy and maintenance cost is not justified for the
+  current project size; AppArmor is the proposed additional MAC layer.
+- Claims that NexaOS is categorically "more secure" than another operating
+  system. Security should be described through specific controls, test
+  evidence and clearly stated limitations.

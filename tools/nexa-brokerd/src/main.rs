@@ -31,7 +31,7 @@ use nexa_sys::{peer, sandbox};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -78,25 +78,54 @@ fn wheel_gid(etc: &Path) -> u32 {
         .unwrap_or(10)
 }
 
-/// Make a fresh capability token for this run and write it where only root
-/// and the `wheel` group can read it (0640 root:wheel). Returns the token.
-fn ensure_token(etc: &Path) -> String {
-    let path = token_path();
+/// Persist a capability token without ever writing it through a symlink or
+/// exposing its contents under permissive file modes.
+fn persist_token(path: &Path, etc: &Path, token: &str) -> Result<(), String> {
+    let dir = path.parent().ok_or("token path has no parent directory")?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("create token directory: {e}"))?;
+
+    // The containing directory must not be replaceable by an unprivileged
+    // user. Reject symlinked, non-directory, or group/world-writable parents.
+    let meta = std::fs::symlink_metadata(dir).map_err(|e| format!("inspect token directory: {e}"))?;
+    if !meta.file_type().is_dir() || meta.uid() != 0 || meta.mode() & 0o022 != 0 {
+        return Err("token directory must be a root-owned, non-writable directory".into());
+    }
+
+    // O_NOFOLLOW prevents an existing token symlink from redirecting writes.
+    // The file is truncated while empty, then ownership and mode are fixed
+    // before any secret bytes are written.
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o640)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(path)
+        .map_err(|e| format!("open token file: {e}"))?;
+
+    let gid = wheel_gid(etc);
+    // SAFETY: fchown operates on the already-open file descriptor, not a
+    // path that could be swapped for a symlink after validation.
+    if unsafe { libc::fchown(std::os::unix::io::AsRawFd::as_raw_fd(&file), 0, gid) } != 0 {
+        return Err(format!("set token ownership: {}", std::io::Error::last_os_error()));
+    }
+    file.set_permissions(std::fs::Permissions::from_mode(0o640))
+        .map_err(|e| format!("set token permissions: {e}"))?;
+    file.write_all(token.as_bytes()).map_err(|e| format!("write token: {e}"))?;
+    file.sync_all().map_err(|e| format!("sync token: {e}"))?;
+    Ok(())
+}
+
+/// Make a fresh capability token for this run and persist it as 0640 root:wheel.
+/// Startup fails closed if the secret cannot be stored safely.
+fn ensure_token(etc: &Path) -> Result<String, String> {
+    let path = PathBuf::from(token_path());
     let mut buf = [0u8; 32];
-    let mut f = std::fs::File::open("/dev/urandom").expect("open /dev/urandom");
-    f.read_exact(&mut buf).expect("read /dev/urandom");
+    let mut random = std::fs::File::open("/dev/urandom").map_err(|e| format!("open /dev/urandom: {e}"))?;
+    random.read_exact(&mut buf).map_err(|e| format!("read /dev/urandom: {e}"))?;
     let token: String = buf.iter().map(|b| format!("{b:02x}")).collect();
-    if let Some(dir) = Path::new(&path).parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    if std::fs::write(&path, &token).is_ok() {
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640));
-        if let Ok(c) = std::ffi::CString::new(path.clone()) {
-            // SAFETY: a plain chown of a path we just wrote.
-            unsafe { libc::chown(c.as_ptr(), 0, wheel_gid(etc)); }
-        }
-    }
-    token
+    persist_token(&path, etc, &token)?;
+    Ok(token)
 }
 
 /// Does the request carry the right token? Compared in constant time.
@@ -253,7 +282,10 @@ fn serve() -> ! {
     // Tests point these elsewhere; OpenRC starts the service without them.
     let etc = std::env::var_os("NEXA_BROKER_ETC").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/etc"));
     let log = std::env::var_os("NEXA_BROKER_LOG").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(LOG));
-    let token = ensure_token(&etc);
+    let token = ensure_token(&etc).unwrap_or_else(|e| {
+        eprintln!("nexa-brokerd: can't securely create capability token: {e}");
+        std::process::exit(1);
+    });
     let mut b = Broker { etc, log, failures: HashMap::new(), token };
     eprintln!("nexa-brokerd: listening on {path}");
     // One request at a time: system changes never race each other.
@@ -278,6 +310,12 @@ fn serve() -> ! {
 // ---- the worker ----------------------------------------------------------
 
 fn exec() -> Value {
+    // This subcommand is an internal worker entry point. Without this guard,
+    // a regular user could invoke it directly and bypass the broker socket,
+    // peer-credential checks, capability token and password gate.
+    if unsafe { libc::geteuid() } != 0 {
+        return json!({"ok": false, "error": "worker mode is restricted to root"});
+    }
     let mut input = String::new();
     if std::io::stdin().take(MAX_REQUEST).read_to_string(&mut input).is_err() {
         return json!({"ok": false, "error": "no request"});
@@ -323,8 +361,17 @@ fn exec() -> Value {
             fs.push((dir.to_string_lossy().into(), sandbox::READ));
         }
     }
-    if let Err(e) = sandbox::restrict(&sandbox::Rules { fs, connect_ports: acc.net.clone(), any_network: false }) {
-        return json!({"ok": false, "error": format!("couldn't enable the sandbox: {e}")});
+    match sandbox::restrict(&sandbox::Rules { fs, connect_ports: acc.net.clone(), any_network: false }) {
+        Ok(abi) if abi >= 4 => {}
+        Ok(abi) => {
+            // ABI 4 is required for Landlock TCP-port controls. Earlier
+            // versions would leave network access unrestricted, so do not
+            // run a broker action with a weaker policy.
+            return json!({"ok": false, "error": format!("Landlock ABI 4 is required for broker isolation (kernel provides ABI {abi}); the system action was blocked")});
+        }
+        Err(e) => {
+            return json!({"ok": false, "error": format!("couldn't enable the sandbox: {e}")});
+        }
     }
     finish(worker::perform(&a, &root, &caller))
 }
@@ -399,7 +446,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{lockout_secs, token_ok};
+    use super::{lockout_secs, persist_token, token_ok};
     use serde_json::json;
 
     #[test]
@@ -409,6 +456,39 @@ mod tests {
         assert_eq!(lockout_secs(3), 1500); // 25 minutes
         assert_eq!(lockout_secs(4), 1800); // capped at 30 minutes
         assert_eq!(lockout_secs(99), 1800); // stays capped, never overflows
+    }
+
+    #[test]
+    fn token_file_is_private_and_rejects_symlinks() {
+        if unsafe { libc::geteuid() } != 0 {
+            eprintln!("not root: skipping token ownership test");
+            return;
+        }
+        use std::fs;
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        use std::path::PathBuf;
+
+        let root = std::env::temp_dir().join(format!("nexa-token-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(root.join("group"), "wheel:x:10:user\\n").unwrap();
+        let token_path = root.join("token");
+
+        persist_token(&token_path, &root, "test-secret").unwrap();
+        let meta = fs::metadata(&token_path).unwrap();
+        assert_eq!(meta.mode() & 0o777, 0o640);
+        assert_eq!(meta.uid(), 0);
+        assert_eq!(meta.gid(), 10);
+        assert_eq!(fs::read_to_string(&token_path).unwrap(), "test-secret");
+
+        let target = root.join("target");
+        fs::write(&target, "must stay unchanged").unwrap();
+        let link = root.join("link");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(persist_token(&link, &root, "replacement").is_err());
+        assert_eq!(fs::read_to_string(&target).unwrap(), "must stay unchanged");
+        let _ = fs::remove_dir_all(PathBuf::from(root));
     }
 
     #[test]
