@@ -1,4 +1,4 @@
-from . import brief, client, tools
+from . import brief, client, tools, ui_designer
 
 SYSTEM_PROMPT = """You are the built-in system assistant for NexaOS, running as a local process \
 on the machine you are inspecting. You have tools to read real hardware and kernel state (CPU, \
@@ -27,6 +27,8 @@ poweroff_system, delete_file, or remove_package without the user explicitly aski
 To do something in an app: open it if needed, call screen_elements, then act on its elements by \
 name (or number); read the screen again after anything that changes the window. Prefer your own tools \
 (set_volume, connect_wifi...) over clicking through an app. Never type passwords: ask the user to."""
+
+SYSTEM_PROMPT += "\n\n" + ui_designer.DESIGN_SYSTEM_PROMPT
 
 LOCAL_SYSTEM_PROMPT = """You are Nexa, the assistant built into NexaOS. You run on this computer \
 itself; only the web tools use the internet. You can work with the user's files (home folders: \
