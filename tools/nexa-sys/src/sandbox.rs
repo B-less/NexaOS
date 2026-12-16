@@ -264,6 +264,13 @@ pub fn service_rules(state_dir: &str, run_dir: &str) -> Rules {
 mod tests {
     use super::*;
 
+    #[test]
+    fn required_confinement_rejects_missing_landlock() {
+        assert_eq!(require_available(0).unwrap_err().kind(), io::ErrorKind::Unsupported);
+        assert_eq!(require_available(1).unwrap(), 1);
+        assert_eq!(require_available(6).unwrap(), 6);
+    }
+
     /// Runs in a child process (restrictions are irreversible): only the
     /// allowed folder is writable afterwards.
     #[test]
