@@ -49,7 +49,7 @@ class RenderEvidence:
             raise DesignError("The screenshot is empty or too small to be a PNG.")
         with open(path, "rb") as image:
             header = image.read(24)
-        if header[:8] != b"\\x89PNG\\r\\n\\x1a\\n" or header[12:16] != b"IHDR":
+        if header[:8] != b"\x89PNG\r\n\x1a\n" or header[12:16] != b"IHDR":
             raise DesignError("Render evidence must be a PNG screenshot.")
         width, height = struct.unpack(">II", header[16:24])
         if width < 1 or height < 1:
