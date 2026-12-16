@@ -232,6 +232,21 @@ pub fn restrict(rules: &Rules) -> io::Result<i64> {
     result
 }
 
+/// Require Landlock rather than accepting the optional ABI-0 result from
+/// `restrict`. Use this for tools whose security boundary depends on it.
+pub fn restrict_required(rules: &Rules) -> io::Result<i64> {
+    let abi = restrict(rules)?;
+    require_available(abi)
+}
+
+fn require_available(abi: i64) -> io::Result<i64> {
+    if abi < 1 {
+        Err(io::Error::new(io::ErrorKind::Unsupported, "Landlock is unavailable"))
+    } else {
+        Ok(abi)
+    }
+}
+
 /// The rules for nexa-mindd: system read-only, its own folders writable,
 /// outbound HTTPS only (model downloads).
 pub fn service_rules(state_dir: &str, run_dir: &str) -> Rules {
