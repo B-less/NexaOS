@@ -47,6 +47,8 @@ app's name to see what is on its window, then press_element with the name of the
 new page. Use click_on only for things screen_elements doesn't list. Never type passwords. Answer \
 in a few short sentences."""
 
+LOCAL_SYSTEM_PROMPT += "\n\n" + ui_designer.DESIGN_SYSTEM_PROMPT
+
 MAX_TURNS = 8
 
 
