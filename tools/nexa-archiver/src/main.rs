@@ -62,7 +62,7 @@ fn folder(p: PathBuf) -> Result<PathBuf, String> {
 fn confine(read: &[PathBuf], write: &[PathBuf]) -> Result<(), String> {
     let mut fs: Vec<(String, u64)> = read.iter().map(|p| (p.to_string_lossy().into_owned(), sandbox::READ)).collect();
     fs.extend(write.iter().map(|p| (p.to_string_lossy().into_owned(), sandbox::READ_WRITE | sandbox::MAKE_SYM)));
-    sandbox::restrict(&sandbox::Rules { fs, connect_ports: vec![], any_network: false })
+    sandbox::restrict_required(&sandbox::Rules { fs, connect_ports: vec![], any_network: false })
         .map(|_| ())
         .map_err(|e| format!("couldn't confine the archiver: {e}"))
 }
