@@ -43,10 +43,25 @@ LIBEXEC = os.path.join(root, "usr/local/libexec/nexa-apps")
 open(os.path.join(BIN_DIR, "nexa-run"), "w").write("#!/bin/sh\n"); os.chmod(os.path.join(BIN_DIR, "nexa-run"), 0o755)
 
 def broker(action, args):
-    """One request to the real broker worker, as the system broker would send it."""
-    req = {"action": action, "args": args, "caller": {"uid": os.getuid(), "user": "test"}}
-    p = subprocess.run([BROKER, "exec"], input=json.dumps(req), capture_output=True, text=True,
-                       env={"PATH": os.environ["PATH"], "NEXA_BROKER_ROOT": root}, timeout=120)
+    """Run the real root-only worker while preserving the simulated caller identity."""
+    caller_uid = os.getuid()
+    req = {"action": action, "args": args, "caller": {"uid": caller_uid, "user": "test"}}
+    env = {"PATH": os.environ["PATH"], "NEXA_BROKER_ROOT": root}
+    command = [BROKER, "exec"]
+    if os.geteuid() != 0:
+        sudo = shutil.which("sudo")
+        if not sudo:
+            raise RuntimeError("package-helper security tests need root; install sudo or run this test as root")
+        # Elevate only the worker process. The JSON caller uid remains the
+        # unprivileged test user, so package ownership/access checks stay real.
+        command = [sudo, "-n", "--", "env",
+                   f"PATH={env['PATH']}", f"NEXA_BROKER_ROOT={root}",
+                   BROKER, "exec"]
+        env = {"PATH": os.environ["PATH"]}
+    p = subprocess.run(command, input=json.dumps(req), capture_output=True, text=True,
+                       env=env, timeout=120)
+    if p.returncode != 0 and not p.stdout.strip():
+        raise RuntimeError(f"broker worker failed ({p.returncode}): {p.stderr.strip()}")
     r = json.loads(p.stdout)
     if r.get("ok"):
         return r["result"]["done"]
