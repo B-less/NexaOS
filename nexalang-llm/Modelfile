@@ -1,0 +1,29 @@
+# Run the fine-tuned NexaLang model locally with Ollama (CPU is fine).
+#
+#   1) Unzip nexalang-model.zip  ->  gives you nexalang-gguf/ (the .gguf + this Modelfile)
+#   2) cd nexalang-gguf
+#   3) ollama create nexalang -f Modelfile
+#   4) ollama run nexalang "Write a NexaLang program that prints the first 10 Fibonacci numbers"
+#
+# The 10h notebook writes a copy of this Modelfile into nexalang-gguf/ with FROM
+# already pointing at the real .gguf. If you use THIS file by hand, set FROM to
+# the actual file name:  ls nexalang-gguf/*.gguf
+
+FROM ./nexalang-gguf/unsloth.Q4_K_M.gguf
+
+# Qwen2.5 chat format (ChatML) — matches how the model was trained.
+TEMPLATE """{{ if .System }}<|im_start|>system
+{{ .System }}<|im_end|>
+{{ end }}{{ if .Prompt }}<|im_start|>user
+{{ .Prompt }}<|im_end|>
+{{ end }}<|im_start|>assistant
+{{ .Response }}<|im_end|>
+"""
+
+# Same system prompt the training data used (common.py SYSTEM).
+SYSTEM """You are an expert in NexaLang, the programming language of NexaOS. Reply with one complete, compilable .nx program in a ```nx code block."""
+
+PARAMETER temperature 0.2
+PARAMETER top_p 0.9
+PARAMETER stop "<|im_end|>"
+PARAMETER stop "<|endoftext|>"

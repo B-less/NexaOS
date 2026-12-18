@@ -1,0 +1,5 @@
+# Generation now uses a LOCAL teacher model (unsloth) -- no API key needed.
+datasets
+trl
+# unsloth provides both the teacher (generation) and the student (fine-tune);
+# in Colab/Kaggle: pip install unsloth
