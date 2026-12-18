@@ -1,0 +1,3 @@
+/* Embed the application manifest so Windows elevates on launch (UAC).
+   Resource id 1, type RT_MANIFEST (24) = the process default manifest. */
+1 24 "launcher.manifest"

@@ -205,6 +205,27 @@ function Get-DiskRows {
     return $rows
 }
 
+function Get-DiskVolumes([int]$number) {
+    # Returns a readable list of the volumes on a disk so the user can
+    # recognise it: drive letter, label, filesystem and size.
+    $out = @()
+    try {
+        $parts = Get-Partition -DiskNumber $number -ErrorAction SilentlyContinue
+        foreach ($p in $parts) {
+            $vol = $null
+            try { $vol = Get-Volume -Partition $p -ErrorAction SilentlyContinue } catch { }
+            $letter = if ($p.DriveLetter) { "$($p.DriveLetter):" } else { '(no letter)' }
+            $label  = if ($vol -and $vol.FileSystemLabel) { $vol.FileSystemLabel } else { '' }
+            $fs     = if ($vol -and $vol.FileSystem) { $vol.FileSystem } else { $p.Type }
+            $sz     = Format-Size ([double]$p.Size)
+            $desc   = ("{0}  {1}  {2}" -f $letter, $sz, $fs)
+            if ($label) { $desc += "  `"$label`"" }
+            $out += $desc
+        }
+    } catch { }
+    return $out
+}
+
 function Show-Disks($rows) {
     Write-Host ""
     Write-Host ("  {0,-3} {1,-26} {2,-10} {3,-7} {4,-10} {5}" -f '#','Model','Size','Bus','Kind','Note') -ForegroundColor White
@@ -217,6 +238,13 @@ function Show-Disks($rows) {
         $color = if ($r.Protected) { 'Red' } elseif ($r.Removable) { 'Green' } else { 'Yellow' }
         Write-Host ("  {0,-3} {1,-26} {2,-10} {3,-7} {4,-10} {5}" -f `
             $r.Number, ($r.Name.Substring(0, [Math]::Min(26, $r.Name.Length))), (Format-Size $r.Size), $r.Bus, $kind, $note) -ForegroundColor $color
+        # Show the volumes on this disk so you can confirm which one it is.
+        $vols = Get-DiskVolumes $r.Number
+        if ($vols.Count -eq 0) {
+            Write-Host "        volumes: (none - empty/uninitialized disk)" -ForegroundColor DarkGray
+        } else {
+            foreach ($v in $vols) { Write-Host ("        volume: {0}" -f $v) -ForegroundColor DarkGray }
+        }
     }
     Write-Host ""
 }
