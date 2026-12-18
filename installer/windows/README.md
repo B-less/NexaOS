@@ -8,20 +8,32 @@ that runs inside Windows.
 It is a raw image writer, like Rufus or balenaEtcher, but specialised for the
 NexaOS hybrid ISO and built to **fail safely**.
 
-## Three ways to run it
+## Ways to run it
 
-All three do the same thing; pick whichever suits you.
+All of these do the same thing; pick whichever suits you. The graphical app is
+the easiest.
 
-1. **`NexaOS-Installer.exe`** — a single native Windows program (no .NET or
-   anything else to install). Double-click it, approve the administrator
-   prompt, and follow the on-screen list. Build it from source with
-   `installer/windows/exe/build-exe.sh`, or use a copy provided to you.
-2. **`Write-NexaOS-USB.cmd`** — double-click; it asks for administrator and
+1. **`NexaOS-Installer.exe` (graphical app)** — built from
+   `installer/windows/gui/build-gui.sh`. A single native Windows program (no
+   .NET or anything else to install). Double-click it, approve the
+   administrator prompt, then: pick the ISO (or leave it blank to use one in
+   Downloads), click the disk in the list — which shows each disk's **volumes
+   and drive letters** so you can spot the right one — and click **Write
+   NexaOS**. A progress bar and log show what is happening; it confirms before
+   erasing and verifies the write when done.
+2. **`NexaOS-Installer.exe` (console version)** — built from
+   `installer/windows/exe/build-exe.sh`. Same checks, text prompts instead of
+   a window. Good as a fallback.
+3. **`Write-NexaOS-USB.cmd`** — double-click; it asks for administrator and
    runs the PowerShell writer. Needs `Write-NexaOS-USB.ps1` beside it.
-3. **PowerShell directly**, in an elevated window:
+4. **PowerShell directly**, in an elevated window:
    ```powershell
    .\Write-NexaOS-USB.ps1 -IsoPath C:\path\to\NexaOS-3.2.0.iso
    ```
+
+The graphical and console apps run the writer with `-AllowFixedDisk` so you can
+choose an **internal** disk (the Windows disk is still refused and you still
+confirm before anything is erased).
 
 The `.exe` and the `.cmd` both pick the ISO automatically if a `NexaOS-*.iso`
 sits next to them or in your Downloads folder; otherwise pass `-IsoPath`.

@@ -53,11 +53,17 @@ param(
     [string]$Sha256,
     [switch]$AllowFixedDisk,
     [switch]$SkipVerify,
-    [switch]$Yes
+    [switch]$Yes,
+    [switch]$ListLines,   # machine-readable disk list for the GUI, then exit
+    [switch]$Porcelain    # emit STATUS/PROGRESS/LOG/DONE/ERR lines for the GUI
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+$script:Porcelain = [bool]$Porcelain
+
+function PStat([string]$s) { if ($script:Porcelain) { Write-Host "STATUS $s" } }
+function PProg([int]$p)    { if ($script:Porcelain) { Write-Host ("PROGRESS {0}" -f [Math]::Min([Math]::Max($p,0),100)) } }
 
 # ---------------------------------------------------------------------------
 # Small helpers
@@ -66,6 +72,7 @@ function Write-Head([string]$t) { Write-Host ""; Write-Host "== $t ==" -Foregrou
 function Write-Ok  ([string]$t) { Write-Host "  [ok] $t" -ForegroundColor Green }
 function Write-Warn2([string]$t) { Write-Host "  [!]  $t" -ForegroundColor Yellow }
 function Fail([string]$t) {
+    if ($script:Porcelain) { Write-Host "ERR $t" }
     Write-Host ""
     Write-Host "ERROR: $t" -ForegroundColor Red
     Write-Host ""
@@ -310,6 +317,7 @@ function Confirm-Destroy($target, [System.IO.FileInfo]$iso, [bool]$auto) {
 # ---------------------------------------------------------------------------
 function Prepare-Disk($target) {
     Write-Head "Preparing the disk"
+    PStat "Preparing the disk"
     $n = $target.Number
     if ($target.ReadOnly) {
         try { Set-Disk -Number $n -IsReadOnly $false -ErrorAction Stop } catch {
@@ -343,6 +351,8 @@ function Get-SectorSize($target) {
 
 function Write-Image([System.IO.FileInfo]$iso, $target) {
     Write-Head "Writing"
+    PStat "Writing the image to disk"
+    PProg 0
     $n = $target.Number
     $devPath = "\\.\PhysicalDrive$n"
     $sector = Get-SectorSize $target
@@ -387,6 +397,7 @@ function Write-Image([System.IO.FileInfo]$iso, $target) {
             }
             $written += $read
             $pct = [int](($written / $total) * 100)
+            PProg $pct
             $secs = [Math]::Max($sw.Elapsed.TotalSeconds, 0.001)
             $rate = $written / $secs
             $eta = if ($rate -gt 0) { [int](($total - $written) / $rate) } else { 0 }
@@ -408,6 +419,8 @@ function Write-Image([System.IO.FileInfo]$iso, $target) {
 
 function Verify-Write([System.IO.FileInfo]$iso, $target, [int64]$bytes) {
     Write-Head "Verifying"
+    PStat "Verifying the written data"
+    PProg 0
     $n = $target.Number
     $devPath = "\\.\PhysicalDrive$n"
     $bufSize = 4MB
@@ -444,6 +457,7 @@ function Verify-Write([System.IO.FileInfo]$iso, $target, [int64]$bytes) {
             $isoSha.TransformBlock($bufI, 0, $gotI, $null, 0) | Out-Null
             $read += $gotI
             $pct = [int](($read / $bytes) * 100)
+            PProg $pct
             Write-Progress -Activity "Verifying disk $n against the ISO" `
                 -Status ("{0} / {1}" -f (Format-Size $read), (Format-Size $bytes)) -PercentComplete ([Math]::Min($pct,100))
         }
@@ -487,7 +501,22 @@ try {
     Assert-Admin
     Assert-StorageModule
 
+    if ($ListLines) {
+        foreach ($r in (Get-DiskRows)) {
+            $vols = (Get-DiskVolumes $r.Number) -join ' ; '
+            $rem  = if ($r.Removable) { 1 } else { 0 }
+            $prot = if ($r.Protected) { 1 } else { 0 }
+            $ro   = if ($r.ReadOnly)   { 1 } else { 0 }
+            Write-Host ("DISK|{0}|{1}|{2}|{3}|{4}|{5}|{6}|{7}" -f `
+                $r.Number, $r.Name, [int64]$r.Size, $r.Bus, $rem, $prot, $ro, $vols)
+        }
+        exit 0
+    }
+
+    if ($Porcelain) { $Yes = $true }
+
     Write-Head "ISO"
+    PStat "Checking the ISO"
     $iso = Resolve-Iso $IsoPath
     Write-Ok ("using {0} ({1})" -f $iso.FullName, (Format-Size $iso.Length))
     $expected = Get-ExpectedHash $iso $Sha256
@@ -525,9 +554,13 @@ try {
     Write-Host "      boot menu). On the lock screen press Enter (the live system has no" -ForegroundColor Gray
     Write-Host "      password), then open the Installer to put NexaOS on an internal disk." -ForegroundColor Gray
     Write-Host ""
+    PStat "Done"
+    PProg 100
+    if ($script:Porcelain) { Write-Host "DONE" }
     exit 0
 }
 catch {
+    if ($script:Porcelain) { Write-Host ("ERR {0}" -f $_.Exception.Message) }
     Write-Host ""
     Write-Host "UNEXPECTED ERROR: $($_.Exception.Message)" -ForegroundColor Red
     if ($_.ScriptStackTrace) { Write-Host $_.ScriptStackTrace -ForegroundColor DarkGray }
