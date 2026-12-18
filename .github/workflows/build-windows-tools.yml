@@ -1,0 +1,58 @@
+name: Build Windows tools
+
+# Cross-builds the two NexaOS Windows installers (the graphical app and the
+# console version) with MinGW-w64 on a Linux runner - no Windows runner needed
+# - and uploads them as a downloadable artifact with checksums.
+#
+# Runs when anything under installer/windows (or this workflow) changes on the
+# development branch, or on demand from the Actions tab.
+
+on:
+  push:
+    branches: [claude/gpu-drivers-9a1hjs]
+    paths:
+      - 'installer/windows/**'
+      - '.github/workflows/build-windows-tools.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-windows-tools-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Cross-build the installers (MinGW)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MinGW-w64
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 python3
+
+      - name: Build both installers
+        run: |
+          set -eu
+          mkdir -p windist
+          sh installer/windows/gui/build-gui.sh "$PWD/windist/NexaOS-Installer.exe"
+          sh installer/windows/exe/build-exe.sh "$PWD/windist/NexaOS-Installer-Console.exe"
+          cp installer/windows/README.md windist/README.md
+          ( cd windist && sha256sum *.exe > SHA256SUMS )
+          echo "---- built ----"
+          ls -lh windist
+          file windist/*.exe
+          cat windist/SHA256SUMS
+
+      - name: Upload installers artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NexaOS-Windows-installers
+          path: windist/
+          retention-days: 30
+          if-no-files-found: error
