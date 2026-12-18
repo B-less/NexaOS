@@ -515,6 +515,11 @@ fn have_gtk() -> bool {
     Command::new("pkg-config").args(["--exists", "gtk+-3.0", "gtksourceview-4"]).status().is_ok_and(|s| s.success())
 }
 
+/// webkit2gtk-4.1, for programs that `use web` (0.11).
+fn have_webkit() -> bool {
+    Command::new("pkg-config").args(["--exists", "webkit2gtk-4.1"]).status().is_ok_and(|s| s.success())
+}
+
 fn have_display_tools() -> bool {
     ["Xvfb", "xdotool"].iter().all(|t| Command::new("which").arg(t).output().is_ok_and(|o| o.status.success()))
 }
@@ -539,6 +544,8 @@ fn ui_programs() -> Vec<PathBuf> {
     v.extend(nexa_apps().into_iter().map(|a| a.join("src/main.nx")));
     // without libcurl, programs that use `network` can't be built (0.10)
     v.retain(|p| have_curl() || !std::fs::read_to_string(p).unwrap_or_default().lines().any(|l| l.trim() == "use network"));
+    // without webkit2gtk a program that uses `web` can't be built (0.11)
+    v.retain(|p| have_webkit() || !std::fs::read_to_string(p).unwrap_or_default().lines().any(|l| l.trim() == "use web"));
     v
 }
 
@@ -898,6 +905,29 @@ fn windows_are_clean_under_valgrind() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A web view (0.11) shows a local page. WebKit is heavy and spawns its own
+/// processes, so it is run once here, plainly — not under the sanitizers or
+/// Valgrind (tests/ui/webview.nx has no .steps, so it stays out of ui_steps).
+#[test]
+fn a_web_view_shows_a_local_page() {
+    if !have_gtk() || !have_webkit() || !have_display_tools() || !have("python3") {
+        eprintln!("GTK 3, webkit2gtk-4.1, Xvfb, xdotool or python3 missing; skipped");
+        return;
+    }
+    let _gui = gui_turn();
+    let dir = tmpdir("ui-web");
+    let steps = dir.join("web.steps");
+    std::fs::write(&steps, "# program: web\nwindow Reader\nwait 1\nkey Escape\n").unwrap();
+    let prog = root().join("tests/ui/webview.nx");
+    let s = Steps { file: steps.clone(), program: prog.clone(), broker: false, net: false };
+    let cmd: Vec<&std::ffi::OsStr> = vec![env!("CARGO_BIN_EXE_nexac").as_ref(), "run".as_ref(), "--check-memory".as_ref(), prog.as_os_str()];
+    let out = drive(&s, &dir, &cmd, 30, None);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "webview.nx failed ({:?}):\n{}", out.status.code(), stderr);
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "page 1\nview 2\nclosed\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn window_misuse_stops_with_a_message_in_the_programs_own_file() {
     if !have_gtk() || !have_display_tools() || !have("python3") {
@@ -1092,4 +1122,38 @@ fn run_shows_output_as_it_happens_and_leaves_nothing_behind() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("can't start the C compiler"));
     assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 0, "left behind after a failed build");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---- the trash (`files.trash` / `files.restore`, 0.12) ---------------------
+//
+// Runs in a private HOME so the real desktop trash is never touched: the
+// trash lands in $HOME/.local/share/Trash.
+#[test]
+fn trash_sends_to_the_trash_and_restores() {
+    let home = tmpdir("trash-home");
+    let work = home.join("work");
+    let out = nexac()
+        .arg("run")
+        .arg("--check-memory")
+        .arg(root().join("tests/trash_fs/roundtrip.nx"))
+        .arg(&work)
+        .env("HOME", &home)
+        .env_remove("XDG_DATA_HOME")
+        .output()
+        .unwrap();
+    let got = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(out.status.success(), "{}\n{}", got, String::from_utf8_lossy(&out.stderr));
+    assert!(got.contains("trashed: entry note.txt, original gone true"), "{}", got);
+    assert!(got.contains("second entry differs: true"), "{}", got);
+    assert!(got.contains("restored: keep me"), "{}", got);
+    // the restored file is back on disk, and its trash record is gone
+    assert!(work.join("note.txt").exists(), "the restored file is missing");
+    let trash = home.join(".local/share/Trash");
+    assert!(!trash.join("info/note.txt.trashinfo").exists(), "the restored entry's record stayed");
+    // the second file (same name) is still in the trash under a different name
+    assert!(trash.join("files/note.txt.2").exists(), "the second trashed file is missing");
+    let info = std::fs::read_to_string(trash.join("info/note.txt.2.trashinfo")).unwrap();
+    assert!(info.starts_with("[Trash Info]\nPath=/"), "{}", info);
+    assert!(info.contains("DeletionDate="), "{}", info);
+    let _ = std::fs::remove_dir_all(&home);
 }

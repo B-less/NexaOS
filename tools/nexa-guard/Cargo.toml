@@ -1,0 +1,17 @@
+[package]
+name = "nexa-guard"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "NexaOS's tiny safety model: whether an action (a request, or a button Nexa AI would press) spends money, sends a message, deletes data or changes security. About 0.5 MB, trained here from generated phrases."
+
+[features]
+# The trained model, built in (model/nexa-guard.bin). Off for the trainer.
+builtin = []
+
+[[example]]
+name = "nexa-guard-train"
+path = "examples/nexa-guard-train.rs"
+
+[dependencies]
+nexa-intent = { path = "../nexa-intent" }

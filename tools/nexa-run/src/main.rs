@@ -27,7 +27,7 @@ const LIBEXEC: &str = "/usr/local/libexec/nexa-apps";
 const LIB: &str = "/usr/local/lib";
 
 /// Permissions this launcher knows how to enforce.
-pub const ENFORCED: &[&str] = &["files.home", "files.documents", "files.pictures", "files.music", "files.videos", "files.drives", "network", "camera"];
+pub const ENFORCED: &[&str] = &["files.home", "files.desktop", "files.documents", "files.downloads", "files.pictures", "files.music", "files.videos", "files.drives", "network", "camera"];
 
 pub fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.chars().next().map_or(false, |c| c.is_ascii_lowercase())
@@ -96,7 +96,9 @@ pub fn plan(id: &str, lib: &Path, program: &Path, permissions: &[String], env: &
     for perm in permissions {
         let folder = match perm.as_str() {
             "files.home" => Some(env.home.clone()),
+            "files.desktop" => Some(xdg_dir(env, "XDG_DESKTOP_DIR", "Desktop")),
             "files.documents" => Some(xdg_dir(env, "XDG_DOCUMENTS_DIR", "Documents")),
+            "files.downloads" => Some(xdg_dir(env, "XDG_DOWNLOAD_DIR", "Downloads")),
             "files.pictures" => Some(xdg_dir(env, "XDG_PICTURES_DIR", "Pictures")),
             "files.music" => Some(xdg_dir(env, "XDG_MUSIC_DIR", "Music")),
             "files.videos" => Some(xdg_dir(env, "XDG_VIDEOS_DIR", "Videos")),

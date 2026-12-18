@@ -142,6 +142,11 @@ def run(action):
         _spawn(["nexa-files", path])
     elif kind == "open_trash":
         _spawn(["nexa-files", "trash:///"])
+    elif kind == "open_view":
+        view = action.get("view")
+        if view not in ("recent", "starred"):
+            raise BrainError(f"Files has no {view} view.")
+        _spawn(["nexa-files", f"{view}:///"])
     elif kind == "launch":
         launch(action.get("app", ""), action.get("paths", []))
     elif kind == "settings":

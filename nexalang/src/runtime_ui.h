@@ -20,15 +20,19 @@
  * twice: after ui.remove or ui.clear (0.7), a removed widget's number stops
  * the program if it's used again, instead of meaning some newer widget. */
 #include <gtk/gtk.h>
+#ifdef NX_UI_WEB
+#include <webkit2/webkit2.h>  /* only in programs that `use web` (0.11) */
+#endif
 
 #include <signal.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <glib-unix.h>
 
-enum { NX_UI_COLUMN = 1, NX_UI_ROW, NX_UI_LABEL, NX_UI_BUTTON, NX_UI_ENTRY, NX_UI_CHECK, NX_UI_LIST, NX_UI_CODE, NX_UI_EDITOR };
+enum { NX_UI_COLUMN = 1, NX_UI_ROW, NX_UI_LABEL, NX_UI_BUTTON, NX_UI_ENTRY, NX_UI_CHECK, NX_UI_LIST, NX_UI_CODE, NX_UI_EDITOR,
+       NX_UI_SLIDER, NX_UI_DROPDOWN, NX_UI_PROGRESS, NX_UI_IMAGE, NX_UI_SEP, NX_UI_SPINNER, NX_UI_TEXTAREA, NX_UI_WEBVIEW };
 enum { NX_EV_CLICKED = 1, NX_EV_CHANGED, NX_EV_SUBMITTED, NX_EV_TOGGLED, NX_EV_SELECTED, NX_EV_ACTIVATED, NX_EV_CLOSED, NX_EV_TICK,
-       NX_EV_EDITED, NX_EV_OUTPUT, NX_EV_FINISHED };
+       NX_EV_EDITED, NX_EV_OUTPUT, NX_EV_FINISHED, NX_EV_MOVED };
 #define NX_UI_MAX_WIDGETS 100000
 
 typedef struct {
@@ -223,7 +227,16 @@ static const char *nx_ui_kind_name(int k) {
     case NX_UI_CHECK: return "a check box";
     case NX_UI_CODE: return "a code view";
     case NX_UI_EDITOR: return "a code editor";
-    default: return "a list";
+    case NX_UI_LIST: return "a list";
+    case NX_UI_SLIDER: return "a slider";
+    case NX_UI_DROPDOWN: return "a dropdown";
+    case NX_UI_PROGRESS: return "a progress bar";
+    case NX_UI_IMAGE: return "an image";
+    case NX_UI_SEP: return "a separator";
+    case NX_UI_SPINNER: return "a number box";
+    case NX_UI_TEXTAREA: return "a text area";
+    case NX_UI_WEBVIEW: return "a web view";
+    default: return "a widget";
     }
 }
 
@@ -278,6 +291,22 @@ static void nx_ui_on_row_selected(GtkListBox *l, GtkListBoxRow *row, gpointer d)
 static void nx_ui_on_row_activated(GtkListBox *l, GtkListBoxRow *row, gpointer d) {
     (void)l;
     if (row && !nx_ui.busy) nx_ui_push(NX_EV_ACTIVATED, GPOINTER_TO_INT(d), gtk_list_box_row_get_index(row), NULL);
+}
+static void nx_ui_on_moved(GtkRange *r, gpointer d) {
+    nx_ui_push(NX_EV_MOVED, GPOINTER_TO_INT(d), (int64_t)llround(gtk_range_get_value(r)), NULL);
+}
+static void nx_ui_on_spun(GtkSpinButton *s, gpointer d) {
+    nx_ui_push(NX_EV_MOVED, GPOINTER_TO_INT(d), gtk_spin_button_get_value_as_int(s), NULL);
+}
+static void nx_ui_on_combo(GtkComboBox *c, gpointer d) {
+    nx_ui_push(NX_EV_SELECTED, GPOINTER_TO_INT(d), gtk_combo_box_get_active(c), NULL);
+}
+static void nx_ui_on_area(GtkTextBuffer *b, gpointer d) {
+    GtkTextIter s, e;
+    gtk_text_buffer_get_bounds(b, &s, &e);
+    char *t = gtk_text_buffer_get_text(b, &s, &e, TRUE);
+    nx_ui_push(NX_EV_CHANGED, GPOINTER_TO_INT(d), 0, t);
+    g_free(t);
 }
 static gboolean nx_ui_on_delete(GtkWidget *w, GdkEvent *e, gpointer d) {
     (void)w; (void)e; (void)d;
@@ -477,7 +506,7 @@ static int64_t nx_ui_add(int64_t parent, GtkWidget *w, GtkWidget *outer, int kin
     if (nx_ui.n >= G_MAXINT) nx_trap(line, "this window has made too many widgets");
     int64_t id = nx_ui_new_item(w, outer, kind, style)->id;
     /* lists, code, text fields in a row and columns in a row take the free space */
-    bool grow = kind == NX_UI_LIST || kind == NX_UI_CODE || kind == NX_UI_EDITOR || (in_row && (kind == NX_UI_ENTRY || kind == NX_UI_COLUMN));
+    bool grow = kind == NX_UI_LIST || kind == NX_UI_CODE || kind == NX_UI_EDITOR || kind == NX_UI_TEXTAREA || kind == NX_UI_WEBVIEW || (in_row && (kind == NX_UI_ENTRY || kind == NX_UI_COLUMN));
     /* a code editor takes the free height of its column; lists and code
        views next to it keep their own height (0.8) */
     if (!in_row && (kind == NX_UI_EDITOR || kind == NX_UI_LIST || kind == NX_UI_CODE)) {
@@ -654,7 +683,105 @@ NX_RT int64_t nx_b___ui_code(int64_t parent, nx_str text, int line) {
     return nx_ui_add(parent, tv, card, NX_UI_CODE, 0, line);
 }
 
-#define NX_UI_TEXTUAL (1u << NX_UI_LABEL | 1u << NX_UI_BUTTON | 1u << NX_UI_ENTRY | 1u << NX_UI_CHECK | 1u << NX_UI_CODE | 1u << NX_UI_EDITOR)
+/* A slider from `lo` to `hi` (whole numbers). `number`/`set_number` read and
+   set it; moving it sends Moved. The current value shows above the handle. */
+NX_RT int64_t nx_b___ui_slider(int64_t parent, int64_t lo, int64_t hi, int line) {
+    nx_ui_need_start(line);
+    if (hi <= lo) nx_trap(line, "a slider's high end (%" PRId64 ") must be above its low end (%" PRId64 ")", hi, lo);
+    GtkWidget *s = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, (double)lo, (double)hi, 1.0);
+    gtk_scale_set_draw_value(GTK_SCALE(s), TRUE);
+    gtk_scale_set_value_pos(GTK_SCALE(s), GTK_POS_TOP);
+    gtk_scale_set_digits(GTK_SCALE(s), 0);
+    gtk_widget_set_hexpand(s, TRUE);
+    int64_t id = nx_ui_add(parent, s, s, NX_UI_SLIDER, 0, line);
+    nx_ui_get(id, line)->sig = g_signal_connect(s, "value-changed", G_CALLBACK(nx_ui_on_moved), GINT_TO_POINTER((int)id));
+    return id;
+}
+
+/* A number box (spin button) for whole numbers from `lo` to `hi`. Typing or
+   the arrows send Moved; `number`/`set_number` read and set it. */
+NX_RT int64_t nx_b___ui_spinner(int64_t parent, int64_t lo, int64_t hi, int line) {
+    nx_ui_need_start(line);
+    if (hi <= lo) nx_trap(line, "a number box's high end (%" PRId64 ") must be above its low end (%" PRId64 ")", hi, lo);
+    GtkWidget *s = gtk_spin_button_new_with_range((double)lo, (double)hi, 1.0);
+    gtk_spin_button_set_digits(GTK_SPIN_BUTTON(s), 0);
+    gtk_spin_button_set_numeric(GTK_SPIN_BUTTON(s), TRUE);
+    gtk_widget_set_halign(s, GTK_ALIGN_START);
+    int64_t id = nx_ui_add(parent, s, s, NX_UI_SPINNER, 0, line);
+    nx_ui_get(id, line)->sig = g_signal_connect(s, "value-changed", G_CALLBACK(nx_ui_on_spun), GINT_TO_POINTER((int)id));
+    return id;
+}
+
+/* A dropdown: one choice from a list. `set_items` fills it; `choice`/`choose`
+   read and set the picked row (from 0, or -1 for none); picking sends Selected. */
+NX_RT int64_t nx_b___ui_dropdown(int64_t parent, int line) {
+    nx_ui_need_start(line);
+    GtkWidget *c = gtk_combo_box_text_new();
+    gtk_widget_set_halign(c, GTK_ALIGN_START);
+    int64_t id = nx_ui_add(parent, c, c, NX_UI_DROPDOWN, 0, line);
+    nx_ui_get(id, line)->sig = g_signal_connect(c, "changed", G_CALLBACK(nx_ui_on_combo), GINT_TO_POINTER((int)id));
+    return id;
+}
+
+/* A progress bar. `set_progress` sets it from 0 to 100. */
+NX_RT int64_t nx_b___ui_progress(int64_t parent, int line) {
+    nx_ui_need_start(line);
+    GtkWidget *p = gtk_progress_bar_new();
+    gtk_widget_set_hexpand(p, TRUE);
+    return nx_ui_add(parent, p, p, NX_UI_PROGRESS, 0, line);
+}
+
+/* A picture from a file. `set_image` changes it. An empty or missing path
+   shows a broken-image icon rather than stopping the program. */
+NX_RT int64_t nx_b___ui_image(int64_t parent, nx_str path, int line) {
+    nx_ui_need_start(line);
+    GtkWidget *im;
+    if (path.len) {
+        char *c = nx_ui_cstr(path);
+        im = gtk_image_new_from_file(c);
+        g_free(c);
+    } else {
+        im = gtk_image_new();
+    }
+    return nx_ui_add(parent, im, im, NX_UI_IMAGE, 0, line);
+}
+
+/* A thin line that separates groups of widgets. */
+NX_RT int64_t nx_b___ui_separator(int64_t parent, int line) {
+    nx_ui_need_start(line);
+    nx_ui_item *p = nx_ui_want(parent, 1u << NX_UI_COLUMN | 1u << NX_UI_ROW, "hold a separator (use a column or a row)", line);
+    GtkWidget *sep = gtk_separator_new(p->kind == NX_UI_ROW ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL);
+    return nx_ui_add(parent, sep, sep, NX_UI_SEP, 0, line);
+}
+
+/* A box for several lines of text the person can edit. `text`/`set_text` read
+   and set it; editing sends Changed. `hint` shows while it's empty. */
+NX_RT int64_t nx_b___ui_text_area(int64_t parent, nx_str hint, int line) {
+    nx_ui_need_start(line);
+    GtkWidget *sc = gtk_scrolled_window_new(NULL, NULL);
+    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sc), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(sc), 96);
+    GtkWidget *tv = gtk_text_view_new();
+    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(tv), GTK_WRAP_WORD_CHAR);
+    gtk_text_view_set_left_margin(GTK_TEXT_VIEW(tv), 10);
+    gtk_text_view_set_right_margin(GTK_TEXT_VIEW(tv), 10);
+    gtk_text_view_set_top_margin(GTK_TEXT_VIEW(tv), 8);
+    gtk_text_view_set_bottom_margin(GTK_TEXT_VIEW(tv), 8);
+    gtk_container_add(GTK_CONTAINER(sc), tv);
+    GtkWidget *card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_style_context_add_class(gtk_widget_get_style_context(card), "nx-code");
+    gtk_box_pack_start(GTK_BOX(card), sc, TRUE, TRUE, 0);
+    if (hint.len) {
+        char *c = nx_ui_cstr(hint);
+        gtk_widget_set_tooltip_text(tv, c);
+        g_free(c);
+    }
+    int64_t id = nx_ui_add(parent, tv, card, NX_UI_TEXTAREA, 0, line);
+    nx_ui_get(id, line)->sig = g_signal_connect(gtk_text_view_get_buffer(GTK_TEXT_VIEW(tv)), "changed", G_CALLBACK(nx_ui_on_area), GINT_TO_POINTER((int)id));
+    return id;
+}
+
+#define NX_UI_TEXTUAL (1u << NX_UI_LABEL | 1u << NX_UI_BUTTON | 1u << NX_UI_ENTRY | 1u << NX_UI_CHECK | 1u << NX_UI_CODE | 1u << NX_UI_EDITOR | 1u << NX_UI_TEXTAREA)
 
 static void nx_ui_editor_load(nx_ui_item *it, nx_str text); /* the editor's part, below (0.8) */
 
@@ -671,6 +798,13 @@ NX_RT void nx_b___ui_set_text(int64_t id, nx_str text, int line) {
         break;
     case NX_UI_CODE: nx_ui_code_set(it->w, text); break;
     case NX_UI_EDITOR: nx_ui_editor_load(it, text); break;
+    case NX_UI_TEXTAREA: {
+        GtkTextBuffer *b = gtk_text_view_get_buffer(GTK_TEXT_VIEW(it->w));
+        g_signal_handler_block(b, it->sig);
+        gtk_text_buffer_set_text(b, c, -1);
+        g_signal_handler_unblock(b, it->sig);
+        break;
+    }
     default: gtk_button_set_label(GTK_BUTTON(it->w), c); break;
     }
     g_free(c);
@@ -681,7 +815,7 @@ NX_RT nx_str nx_b___ui_get_text(int64_t id, int line) {
     switch (it->kind) {
     case NX_UI_LABEL: return nx_ui_str(gtk_label_get_text(GTK_LABEL(it->w)));
     case NX_UI_ENTRY: return nx_ui_str(gtk_entry_get_text(GTK_ENTRY(it->w)));
-    case NX_UI_CODE: case NX_UI_EDITOR: {
+    case NX_UI_CODE: case NX_UI_EDITOR: case NX_UI_TEXTAREA: {
         GtkTextBuffer *b = gtk_text_view_get_buffer(GTK_TEXT_VIEW(it->w));
         GtkTextIter s, e;
         gtk_text_buffer_get_bounds(b, &s, &e);
@@ -706,9 +840,20 @@ NX_RT bool nx_b___ui_is_checked(int64_t id, int line) {
     return gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(it->w));
 }
 
-/* Replace a list's rows. The selection is cleared. */
+/* Replace a list's or dropdown's rows. The selection is cleared. */
 NX_RT void nx_b___ui_set_items(int64_t id, nx_arr *items, int line) {
-    nx_ui_item *it = nx_ui_want(id, 1u << NX_UI_LIST, "hold items", line);
+    nx_ui_item *it = nx_ui_want(id, 1u << NX_UI_LIST | 1u << NX_UI_DROPDOWN, "hold items", line);
+    if (it->kind == NX_UI_DROPDOWN) {
+        g_signal_handler_block(it->w, it->sig);
+        gtk_combo_box_text_remove_all(GTK_COMBO_BOX_TEXT(it->w));
+        for (int64_t i = 0; i < items->len; i++) {
+            char *c = nx_ui_cstr(*(nx_str *)(items->data + i * items->esz));
+            gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(it->w), c);
+            g_free(c);
+        }
+        g_signal_handler_unblock(it->w, it->sig);
+        return;
+    }
     g_signal_handler_block(it->w, it->sig);
     /* a keyboard user working in the list stays in it, near the same row */
     GtkWidget *f = gtk_window_get_focus(GTK_WINDOW(nx_ui.win));
@@ -736,14 +881,23 @@ NX_RT void nx_b___ui_set_items(int64_t id, nx_arr *items, int line) {
 
 /* The selected row, or -1. */
 NX_RT int64_t nx_b___ui_selected(int64_t id, int line) {
-    nx_ui_item *it = nx_ui_want(id, 1u << NX_UI_LIST, "have a selection", line);
+    nx_ui_item *it = nx_ui_want(id, 1u << NX_UI_LIST | 1u << NX_UI_DROPDOWN, "have a selection", line);
+    if (it->kind == NX_UI_DROPDOWN) return gtk_combo_box_get_active(GTK_COMBO_BOX(it->w));
     GtkListBoxRow *row = gtk_list_box_get_selected_row(GTK_LIST_BOX(it->w));
     return row ? gtk_list_box_row_get_index(row) : -1;
 }
 
 /* Select row `index`, or nothing when it's -1. */
 NX_RT void nx_b___ui_select(int64_t id, int64_t index, int line) {
-    nx_ui_item *it = nx_ui_want(id, 1u << NX_UI_LIST, "have a selection", line);
+    nx_ui_item *it = nx_ui_want(id, 1u << NX_UI_LIST | 1u << NX_UI_DROPDOWN, "have a selection", line);
+    if (it->kind == NX_UI_DROPDOWN) {
+        int64_t n = (int64_t)gtk_tree_model_iter_n_children(gtk_combo_box_get_model(GTK_COMBO_BOX(it->w)), NULL);
+        if (index < -1 || index >= n) nx_trap(line, "choice %" PRId64 " is outside the dropdown (it has %" PRId64 ")", index, n);
+        g_signal_handler_block(it->w, it->sig);
+        gtk_combo_box_set_active(GTK_COMBO_BOX(it->w), (int)index);
+        g_signal_handler_unblock(it->w, it->sig);
+        return;
+    }
     GList *rows = gtk_container_get_children(GTK_CONTAINER(it->w));
     int64_t n = (int64_t)g_list_length(rows);
     g_list_free(rows);
@@ -752,6 +906,41 @@ NX_RT void nx_b___ui_select(int64_t id, int64_t index, int line) {
     if (index < 0) gtk_list_box_unselect_all(GTK_LIST_BOX(it->w));
     else gtk_list_box_select_row(GTK_LIST_BOX(it->w), gtk_list_box_get_row_at_index(GTK_LIST_BOX(it->w), (int)index));
     g_signal_handler_unblock(it->w, it->sig);
+}
+
+/* A slider's or number box's value. */
+NX_RT int64_t nx_b___ui_number(int64_t id, int line) {
+    nx_ui_item *it = nx_ui_want(id, 1u << NX_UI_SLIDER | 1u << NX_UI_SPINNER, "have a number", line);
+    if (it->kind == NX_UI_SPINNER) return gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(it->w));
+    return (int64_t)llround(gtk_range_get_value(GTK_RANGE(it->w)));
+}
+
+/* Set a slider's or number box's value (clamped to its range). */
+NX_RT void nx_b___ui_set_number(int64_t id, int64_t n, int line) {
+    nx_ui_item *it = nx_ui_want(id, 1u << NX_UI_SLIDER | 1u << NX_UI_SPINNER, "have a number", line);
+    g_signal_handler_block(it->w, it->sig);
+    if (it->kind == NX_UI_SPINNER) gtk_spin_button_set_value(GTK_SPIN_BUTTON(it->w), (double)n);
+    else gtk_range_set_value(GTK_RANGE(it->w), (double)n);
+    g_signal_handler_unblock(it->w, it->sig);
+}
+
+/* Set a progress bar from 0 to 100 (clamped). */
+NX_RT void nx_b___ui_set_progress(int64_t id, int64_t percent, int line) {
+    nx_ui_item *it = nx_ui_want(id, 1u << NX_UI_PROGRESS, "show progress", line);
+    double f = percent < 0 ? 0.0 : percent > 100 ? 1.0 : (double)percent / 100.0;
+    gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(it->w), f);
+}
+
+/* Change an image's picture. An empty path clears it. */
+NX_RT void nx_b___ui_set_image(int64_t id, nx_str path, int line) {
+    nx_ui_item *it = nx_ui_want(id, 1u << NX_UI_IMAGE, "show an image", line);
+    if (path.len) {
+        char *c = nx_ui_cstr(path);
+        gtk_image_set_from_file(GTK_IMAGE(it->w), c);
+        g_free(c);
+    } else {
+        gtk_image_clear(GTK_IMAGE(it->w));
+    }
 }
 
 NX_RT void nx_b___ui_set_enabled(int64_t id, bool on, int line) {
@@ -1619,6 +1808,77 @@ __attribute__((unused)) static void nx_ui_editor_restyle(void) { }
 __attribute__((unused)) static int nx_ui_editor_marks(GtkTextBuffer *b) { (void)b; return 0; }
 #endif
 
+#ifdef NX_UI_WEB
+/* ---- a web view (0.11): WebKitWebView, only in programs that `use web`
+   (so other programs don't need webkit2gtk). Local content only: the
+   network is turned off at the engine (a proxy that goes nowhere), and
+   the view is told to ignore any navigation except to the page it was
+   given, so an app can show its own HTML and CSS but can never reach the
+   internet or follow a link out to the web. ---- */
+
+static gboolean nx_ui_web_policy(WebKitWebView *v, WebKitPolicyDecision *dec, WebKitPolicyDecisionType type, gpointer d) {
+    (void)v; (void)d;
+    if (type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION || type == WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION) {
+        WebKitNavigationAction *act = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(dec));
+        const char *uri = webkit_uri_request_get_uri(webkit_navigation_action_get_request(act));
+        /* the ways content is handed to the view; never http(s) */
+        if (uri && (g_str_has_prefix(uri, "about:") || g_str_has_prefix(uri, "data:") || g_str_has_prefix(uri, "file:")))
+            webkit_policy_decision_use(dec);
+        else
+            webkit_policy_decision_ignore(dec);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+/* A web view in `parent`. It takes the free space, like a list. */
+NX_RT int64_t nx_b___web_view(int64_t parent, int line) {
+    nx_ui_need_start(line);
+    /* software rendering: a VM or a machine without DRI3 has no GPU for it
+       (the person's program can't set this, so we do, without overriding a
+       choice already made) */
+    g_setenv("WEBKIT_DISABLE_COMPOSITING_MODE", "1", FALSE);
+    GtkWidget *v = webkit_web_view_new();
+    WebKitWebView *wv = WEBKIT_WEB_VIEW(v);
+    WebKitWebsiteDataManager *dm = webkit_web_context_get_website_data_manager(webkit_web_view_get_context(wv));
+    WebKitNetworkProxySettings *px = webkit_network_proxy_settings_new("http://127.0.0.1:9/", NULL);
+    webkit_website_data_manager_set_network_proxy_settings(dm, WEBKIT_NETWORK_PROXY_MODE_CUSTOM, px);
+    webkit_network_proxy_settings_free(px);
+    WebKitSettings *s = webkit_web_view_get_settings(wv);
+    webkit_settings_set_enable_hyperlink_auditing(s, FALSE);
+    webkit_settings_set_enable_html5_database(s, FALSE);
+    webkit_settings_set_enable_html5_local_storage(s, FALSE);
+    g_signal_connect(wv, "decide-policy", G_CALLBACK(nx_ui_web_policy), NULL);
+    gtk_widget_set_hexpand(v, TRUE);
+    gtk_widget_set_vexpand(v, TRUE);
+    /* a page needs room: ask for a sensible minimum so it's never a thin
+       sliver next to the other widgets (the window grows to fit it) */
+    gtk_widget_set_size_request(v, 360, 260);
+    return nx_ui_add(parent, v, v, NX_UI_WEBVIEW, 0, line);
+}
+
+/* Show an HTML string (with its CSS). Links out to the web do nothing. */
+NX_RT void nx_b___web_html(int64_t id, nx_str html, int line) {
+    nx_ui_item *it = nx_ui_want(id, 1u << NX_UI_WEBVIEW, "show a page", line);
+    char *c = nx_ui_cstr(html);
+    webkit_web_view_load_html(WEBKIT_WEB_VIEW(it->w), c, NULL);
+    g_free(c);
+}
+
+/* Show a local HTML file. Reading it is limited to what the app may read
+   (nexa-run's Landlock); there's no network, so remote resources it names
+   never load. */
+NX_RT void nx_b___web_file(int64_t id, nx_str path, int line) {
+    nx_ui_item *it = nx_ui_want(id, 1u << NX_UI_WEBVIEW, "show a page", line);
+    char *c = nx_ui_cstr(path);
+    char *abs = g_canonicalize_filename(c, NULL);   /* relative to the working folder */
+    char *uri = g_filename_to_uri(abs, NULL, NULL);
+    if (!uri) nx_trap(line, "%s isn't a path a web view can show", c);
+    webkit_web_view_load_uri(WEBKIT_WEB_VIEW(it->w), uri);
+    g_free(c); g_free(abs); g_free(uri);
+}
+#endif
+
 /* ---- for tests: the widgets as text (NEXALANG_UI_TREE, Ctrl+Shift+F12) ---- */
 static void nx_ui_tree_text(const char *t) {
     putchar('"');
@@ -1671,9 +1931,21 @@ static void nx_ui_tree(GtkWidget *outer, int depth) {
                gtk_text_iter_get_line(&c) + 1, gtk_text_iter_get_line_offset(&c) + 1, nx_ui_editor_scheme_id(b));
         break;
     }
+    case NX_UI_SLIDER: printf("slider %" PRId64, (int64_t)llround(gtk_range_get_value(GTK_RANGE(it->w)))); break;
+    case NX_UI_SPINNER: printf("number box %d", gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(it->w))); break;
+    case NX_UI_DROPDOWN: {
+        int n = gtk_tree_model_iter_n_children(gtk_combo_box_get_model(GTK_COMBO_BOX(it->w)), NULL);
+        printf("dropdown (%d items, choice %d)", n, gtk_combo_box_get_active(GTK_COMBO_BOX(it->w)));
+        break;
+    }
+    case NX_UI_PROGRESS: printf("progress %d%%", (int)(gtk_progress_bar_get_fraction(GTK_PROGRESS_BAR(it->w)) * 100 + 0.5)); break;
+    case NX_UI_IMAGE: fputs("image", stdout); break;
+    case NX_UI_SEP: fputs("separator", stdout); break;
+    case NX_UI_WEBVIEW: fputs("web view", stdout); break;
+    case NX_UI_TEXTAREA: printf("text area (%d lines)", gtk_text_buffer_get_line_count(gtk_text_view_get_buffer(GTK_TEXT_VIEW(it->w)))); break;
     default: printf("code (%d lines)", gtk_text_buffer_get_line_count(gtk_text_view_get_buffer(GTK_TEXT_VIEW(it->w)))); break;
     }
-    if (nx_ui.tree_full && (it->kind == NX_UI_CODE || it->kind == NX_UI_EDITOR)) {
+    if (nx_ui.tree_full && (it->kind == NX_UI_CODE || it->kind == NX_UI_EDITOR || it->kind == NX_UI_TEXTAREA)) {
         /* NEXALANG_UI_TREE=full (0.8): their text, line by line */
         GtkTextBuffer *b = gtk_text_view_get_buffer(GTK_TEXT_VIEW(it->w));
         GtkTextIter s, e;

@@ -3,6 +3,7 @@
 //!
 //!   {"cmd": "ask", "query": "open downloads"}            ZeroSearch results
 //!   {"cmd": "route", "query": "turn down the volume"}    the assistant's quick path: one action, or why not
+//!   {"cmd": "guard", "text": "get rid of my files"}       the safety model: risky (money/message/delete/security/system) or safe
 //!   {"cmd": "answer", "topic": "slow" | "battery" | ...}   a plain-language answer
 //!   {"cmd": "why", "topic": "slow" | "crash" | ...}        Why: proven / possible findings (why.rs)
 //!   {"cmd": "rewind"} / {"cmd": "rewind-to", "id"}          Rewind: settings timeline (rewind.rs)
@@ -120,6 +121,14 @@ pub fn handle(req: &Value, c: &mut Coordinator, cfg: &mut Config, store: &Store,
             json!({"ok": true, "route": crate::search::route(&q, cache.get(&home), &ws.0, &home)})
         }
         "ask" | "route" => json!({"ok": false, "error": "ZeroSearch is switched off in Settings > Intelligence."}),
+        // The safety model: is this request, or this button Nexa AI would
+        // press, risky (money, a message to others, deletion, security)?
+        // Nexa AI asks the user when this OR its own word list says so.
+        "guard" => {
+            let text: String = req["text"].as_str().unwrap_or("").chars().take(200).collect();
+            let v = nexa_guard::builtin().classify(&text);
+            json!({"ok": true, "guard": {"risky": v.risky, "label": v.label, "p": v.p}})
+        }
         "answer" => match req["topic"].as_str().unwrap_or("") {
             "slow" => json!({"ok": true, "text": slow_answer(c)}),
             "battery" => json!({"ok": true, "text": battery_answer(&crate::resources::Paths::real().sys_root)}),

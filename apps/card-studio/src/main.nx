@@ -1,0 +1,164 @@
+// Card Studio: design a small card and watch it drawn live in a web view.
+// A NexaOS app written in NexaLang (nexalang/NEXALANG.md).
+//
+// It shows the widgets added in 0.11 — a slider, a number box, a dropdown,
+// a progress bar, an image and a separator, next to a multi-line text box —
+// all driving a `web` view that renders HTML and CSS. Everything stays on
+// the computer: the web view never touches the network.
+use ui
+use web
+use files
+
+struct Theme {
+    name: str
+    bg: str
+    ink: str
+    accent: str
+}
+
+// Every widget the loop needs to read when it redraws the card.
+struct Ids {
+    preview: int
+    used: int
+    badge: int
+    heading: int
+    body: int
+    theme: int
+    size: int
+    radius: int
+    bordered: int
+}
+
+fn themes() -> [Theme] {
+    return [
+        Theme { name: "Teal", bg: "#0b3b3c", ink: "#e7fbfa", accent: "#28e0d0" },
+        Theme { name: "Purple", bg: "#241b3a", ink: "#efe9ff", accent: "#b48cff" },
+        Theme { name: "Sunset", bg: "#3a1e18", ink: "#ffeede", accent: "#ff9a62" },
+        Theme { name: "Paper", bg: "#f6f4ee", ink: "#242018", accent: "#c08a2d" }
+    ]
+}
+
+// Make text safe to drop into HTML.
+fn esc(s: str) -> str {
+    var t = replace(s, "&", "&amp;")
+    t = replace(t, "<", "&lt;")
+    t = replace(t, ">", "&gt;")
+    return t
+}
+
+// The card as a whole HTML page (inline styles only, so there are no `{`
+// braces to fight with string interpolation).
+fn card_html(heading: str, body: str, t: Theme, size: int, radius: int, border: bool) -> str {
+    var edge = ""
+    if border {
+        edge = "border:3px solid {t.accent};"
+    }
+    var page = "<!doctype html><html><head><meta charset='utf-8'></head>"
+    page += "<body style='margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#0d0f14;font-family:Inter,sans-serif'>"
+    page += "<div style='max-width:78%;padding:30px 34px;border-radius:{radius}px;background:{t.bg};color:{t.ink};{edge}box-shadow:0 14px 44px rgba(0,0,0,.5)'>"
+    page += "<h1 style='margin:0 0 14px;font-size:{size}px;line-height:1.15;color:{t.accent}'>{esc(heading)}</h1>"
+    page += "<p style='margin:0;font-size:16px;line-height:1.55;white-space:pre-wrap'>{esc(body)}</p>"
+    page += "</div></body></html>"
+    return page
+}
+
+// A little SVG badge for the chosen theme, shown with ui.image.
+fn badge_svg(t: Theme) -> str {
+    var s = "<svg xmlns='http://www.w3.org/2000/svg' width='150' height='40'>"
+    s += "<rect width='150' height='40' rx='10' fill='{t.bg}'/>"
+    s += "<circle cx='22' cy='20' r='9' fill='{t.accent}'/>"
+    s += "<text x='42' y='25' font-family='sans-serif' font-size='15' fill='{t.ink}'>{t.name} theme</text></svg>"
+    return s
+}
+
+// Read the widgets and draw the card, the progress bar and the badge.
+fn redraw(all: [Theme], id: Ids, badge_path: str, max_body: int) -> !void {
+    let t = all[unwrap_or(ui.selected(id.theme), 0)]
+    let body = ui.get_text(id.body)
+    web.show_html(id.preview, card_html(ui.get_text(id.heading), body, t, ui.number(id.size), ui.number(id.radius), ui.is_checked(id.bordered)))
+    var pct = char_count(body) * 100 / max_body
+    if pct > 100 {
+        pct = 100
+    }
+    ui.set_progress(id.used, pct)
+    files.write(badge_path, badge_svg(t))?
+    ui.set_image(id.badge, badge_path)
+    return ok()
+}
+
+fn main() -> !void {
+    let all = themes()
+    let max_body = 240
+
+    let page = ui.start("card-studio", "Card Studio")?
+    let r = ui.row(page)
+    let controls = ui.column(r)
+
+    ui.heading(controls, "Card Studio")
+    ui.note(controls, "Design a card. It is drawn live by a web view — all local, no network.")
+
+    ui.label(controls, "Heading")
+    let heading = ui.entry(controls, "A short title")
+    ui.set_text(heading, "Hello from NexaOS")
+
+    ui.label(controls, "Body (up to {max_body} letters)")
+    let body = ui.text_area(controls, "A sentence or two")
+    ui.set_text(body, "NexaLang 0.11 draws HTML and CSS in a window, with sliders, dropdowns, number boxes and more.")
+    let used = ui.progress(controls)
+
+    ui.separator(controls)
+
+    let row2 = ui.row(controls)
+    let tcol = ui.column(row2)
+    ui.label(tcol, "Theme")
+    let theme = ui.dropdown(tcol)
+    var names: [str] = []
+    for t in all {
+        push(names, t.name)
+    }
+    ui.set_items(theme, names)
+    ui.select(theme, 0)
+
+    let rcol = ui.column(row2)
+    ui.label(rcol, "Corner radius")
+    let radius = ui.spinner(rcol, 0, 40)
+    ui.set_number(radius, 16)
+
+    ui.label(controls, "Heading size")
+    let size = ui.slider(controls, 16, 52)
+    ui.set_number(size, 30)
+
+    let bordered = ui.check(controls, "Show a border in the accent colour", false)
+
+    ui.separator(controls)
+    let badge = ui.image(controls, "")
+
+    let preview = web.view(r)
+
+    let id = Ids {
+        preview: preview, used: used, badge: badge, heading: heading, body: body,
+        theme: theme, size: size, radius: radius, bordered: bordered
+    }
+
+    let dir = files.data_dir("card-studio")?
+    files.make_dir(dir)?
+    let badge_path = files.join_path(dir, "badge.svg")
+
+    redraw(all, id, badge_path, max_body)?
+    ui.status("Change anything on the left; the card redraws itself.")
+
+    while true {
+        let e = ui.wait()
+        match e {
+            Closed => {
+                return ok()
+            }
+            Changed(_, _) => { redraw(all, id, badge_path, max_body)? }
+            Moved(_, _) => { redraw(all, id, badge_path, max_body)? }
+            Selected(_, _) => { redraw(all, id, badge_path, max_body)? }
+            Toggled(_, _) => { redraw(all, id, badge_path, max_body)? }
+            _ => { }
+        }
+    }
+    return ok()
+}

@@ -559,6 +559,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexa-guard"
+version = "0.1.0"
+dependencies = [
+ "nexa-intent",
+]
+
+[[package]]
 name = "nexa-imageinfo"
 version = "0.1.0"
 dependencies = [
@@ -601,6 +608,7 @@ name = "nexa-microbrain"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "nexa-guard",
  "nexa-intent",
  "nexa-sys",
  "serde",

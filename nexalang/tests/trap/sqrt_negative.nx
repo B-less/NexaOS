@@ -1,0 +1,4 @@
+// trap: sqrt: no real square root of a negative number (-4)
+fn main() {
+    print(sqrt(-4.0))
+}

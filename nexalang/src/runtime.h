@@ -579,6 +579,93 @@ NX_RT nx_str nx_b_char_from_code(int64_t c, int line) {
     }
     return nx_str_heap(b, n);
 }
+/* The number of Unicode letters in s (not bytes: len gives bytes). */
+NX_RT int64_t nx_b_char_count(nx_str s, int line) {
+    (void)line;
+    int64_t count = 0;
+    for (int64_t i = 0; i < s.len;) {
+        int k = nx_utf8_letter((const unsigned char *)s.p + i, s.len - i);
+        i += k > 0 ? k : 1;
+        count++;
+    }
+    return count;
+}
+/* s with its Unicode letters in the opposite order (bytes of each letter stay put). */
+NX_RT nx_str nx_b_reverse(nx_str s, int line) {
+    (void)line;
+    char *w;
+    nx_str r = nx_str_new((size_t)s.len, &w);
+    int64_t out = s.len;
+    for (int64_t i = 0; i < s.len;) {
+        int k = nx_utf8_letter((const unsigned char *)s.p + i, s.len - i);
+        if (k <= 0) k = 1;
+        out -= k;
+        memcpy(w + out, s.p + i, (size_t)k);
+        i += k;
+    }
+    return r;
+}
+/* How many bytes of `pad` (repeating) hold the first `letters` letters. */
+NX_RT int64_t nx_pad_bytes(nx_str pad, int64_t letters) {
+    int64_t bytes = 0, done = 0, i = 0;
+    while (done < letters) {
+        if (i >= pad.len) i = 0;
+        int k = nx_utf8_letter((const unsigned char *)pad.p + i, pad.len - i);
+        if (k <= 0) k = 1;
+        i += k; bytes += k; done++;
+    }
+    return bytes;
+}
+/* Write `letters` letters of `pad` (repeating) into w; returns bytes written. */
+NX_RT int64_t nx_pad_fill(char *w, nx_str pad, int64_t letters) {
+    int64_t done = 0, i = 0; char *start = w;
+    while (done < letters) {
+        if (i >= pad.len) i = 0;
+        int k = nx_utf8_letter((const unsigned char *)pad.p + i, pad.len - i);
+        if (k <= 0) k = 1;
+        memcpy(w, pad.p + i, (size_t)k);
+        w += k; i += k; done++;
+    }
+    return w - start;
+}
+/* s with `pad` added on the left (pad_start) or right (pad_end) until it is
+   at least `width` letters wide; `pad` repeats and is cut to fit exactly. */
+NX_RT nx_str nx_pad(nx_str s, int64_t width, nx_str pad, bool start, int line) {
+    int64_t have = nx_b_char_count(s, line);
+    if (width <= have || pad.len == 0) return nx_str_retain(s);
+    int64_t need = width - have;
+    int64_t add_bytes = nx_pad_bytes(pad, need);
+    char *w;
+    nx_str r = nx_str_new((size_t)(s.len + add_bytes), &w);
+    if (start) {
+        nx_pad_fill(w, pad, need);
+        memcpy(w + add_bytes, s.p, (size_t)s.len);
+    } else {
+        memcpy(w, s.p, (size_t)s.len);
+        nx_pad_fill(w + s.len, pad, need);
+    }
+    return r;
+}
+NX_RT nx_str nx_b_pad_start(nx_str s, int64_t width, nx_str pad, int line) { return nx_pad(s, width, pad, true, line); }
+NX_RT nx_str nx_b_pad_end(nx_str s, int64_t width, nx_str pad, int line) { return nx_pad(s, width, pad, false, line); }
+/* numbers */
+NX_RT int64_t nx_b_abs(int64_t x, int line) {
+    if (x == INT64_MIN) nx_trap(line, "abs: the smallest whole number has no positive form");
+    return x < 0 ? -x : x;
+}
+NX_RT int64_t nx_b_min(int64_t a, int64_t b, int line) { (void)line; return a < b ? a : b; }
+NX_RT int64_t nx_b_max(int64_t a, int64_t b, int line) { (void)line; return a > b ? a : b; }
+NX_RT double nx_b_sqrt(double x, int line) {
+    if (x < 0) nx_trap(line, "sqrt: no real square root of a negative number (%g)", x);
+    return sqrt(x);
+}
+NX_RT double nx_b_pow(double a, double b, int line) { (void)line; return pow(a, b); }
+NX_RT double nx_b_floor(double x, int line) { (void)line; return floor(x); }
+NX_RT double nx_b_ceil(double x, int line) { (void)line; return ceil(x); }
+NX_RT double nx_b_round(double x, int line) { (void)line; return round(x); }
+NX_RT double nx_b_absf(double x, int line) { (void)line; return fabs(x); }
+NX_RT double nx_b_minf(double a, double b, int line) { (void)line; return a < b ? a : b; }
+NX_RT double nx_b_maxf(double a, double b, int line) { (void)line; return a > b ? a : b; }
 NX_RT void nx_b_exit(int64_t code, int line) {
     (void)line;
     fflush(stdout);
@@ -845,6 +932,369 @@ NX_RT nx_R_v nx_b___files_remove(nx_str path, int line) {
     int e = errno;
     free(c);
     if (rc != 0) { r.e = nx_os_err("remove", path, e); return r; }
+    r.ok = true;
+    return r;
+}
+
+/* Copy the bytes of one open file to another. Returns 0, or an errno. */
+NX_RT int nx_copy_fd(int in, int out) {
+    char buf[65536];
+    for (;;) {
+        ssize_t got = read(in, buf, sizeof buf);
+        if (got < 0) { if (errno == EINTR) continue; return errno; }
+        if (got == 0) return 0;
+        ssize_t off = 0;
+        while (off < got) {
+            ssize_t w = write(out, buf + off, (size_t)(got - off));
+            if (w < 0) { if (errno == EINTR) continue; return errno; }
+            off += w;
+        }
+    }
+}
+
+/* Copy one file to `to`, all or nothing: write a temporary next to `to`,
+   flush it, then rename it over. `to` must be a file path, not a folder.
+   Returns 0, or an errno (with *who naming the step that failed). */
+NX_RT int nx_copy_file(const char *from, const char *to, const char **who) {
+    *who = "read";
+    int in = open(from, O_RDONLY | O_CLOEXEC);
+    if (in < 0) return errno;
+    struct stat st;
+    if (fstat(in, &st) != 0) { int e = errno; close(in); return e; }
+    if (S_ISDIR(st.st_mode)) { close(in); return EISDIR; }
+    mode_t mode = st.st_mode & 0777;
+    size_t tl = strlen(to) + 64;
+    char *tmp = malloc(tl);
+    if (!tmp) nx_trap(0, "out of memory");
+    snprintf(tmp, tl, "%s.nexa-tmp-%ld-%" PRId64, to, (long)getpid(), nx_tmp_counter++);
+    *who = "copy to";
+    int out = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, mode);
+    if (out < 0) { int e = errno; close(in); free(tmp); return e; }
+    int e = nx_copy_fd(in, out);
+    close(in);
+    if (e != 0 || fsync(out) != 0) { if (e == 0) e = errno; close(out); unlink(tmp); free(tmp); return e; }
+    if (close(out) != 0) { e = errno; unlink(tmp); free(tmp); return e; }
+    if (rename(tmp, to) != 0) { e = errno; unlink(tmp); free(tmp); return e; }
+    free(tmp);
+    return 0;
+}
+
+/* Copy a file to another path. Folders are refused. */
+NX_RT nx_R_v nx_b___files_copy(nx_str from, nx_str to, int line) {
+    (void)line;
+    nx_R_v r = {false, {"", 0, NULL}};
+    char *cf = nx_cstr(from);
+    if (!cf) { r.e = NX_BAD_PATH("copy", from); return r; }
+    char *ct = nx_cstr(to);
+    if (!ct) { free(cf); r.e = NX_BAD_PATH("copy to", to); return r; }
+    const char *who;
+    int e = nx_copy_file(cf, ct, &who);
+    free(cf);
+    if (e != 0) { r.e = nx_os_err(who, strcmp(who, "read") == 0 ? from : to, e); free(ct); return r; }
+    free(ct);
+    r.ok = true;
+    return r;
+}
+
+/* Move or rename. Tries rename; across filesystems, copies the file then
+   removes the original. A folder can't be moved across filesystems. */
+NX_RT nx_R_v nx_b___files_move(nx_str from, nx_str to, int line) {
+    (void)line;
+    nx_R_v r = {false, {"", 0, NULL}};
+    char *cf = nx_cstr(from);
+    if (!cf) { r.e = NX_BAD_PATH("move", from); return r; }
+    char *ct = nx_cstr(to);
+    if (!ct) { free(cf); r.e = NX_BAD_PATH("move to", to); return r; }
+    if (rename(cf, ct) == 0) { free(cf); free(ct); r.ok = true; return r; }
+    if (errno != EXDEV) { int e = errno; free(cf); free(ct); r.e = nx_os_err("move", from, e); return r; }
+    struct stat st;
+    if (lstat(cf, &st) == 0 && (S_ISDIR(st.st_mode) || !S_ISREG(st.st_mode))) {
+        free(cf); free(ct);
+        int plen = from.len > 300 ? 300 : (int)from.len;
+        r.e = nx_fmt("can't move %.*s: it's on another filesystem (only a plain file can be moved across filesystems)", plen, from.p);
+        return r;
+    }
+    const char *who;
+    int e = nx_copy_file(cf, ct, &who);
+    if (e != 0) { r.e = nx_os_err(who, strcmp(who, "read") == 0 ? from : to, e); free(cf); free(ct); return r; }
+    if (unlink(cf) != 0) { e = errno; free(cf); free(ct); r.e = nx_os_err("move", from, e); return r; }
+    free(cf); free(ct);
+    r.ok = true;
+    return r;
+}
+
+/* Remove a path and everything inside it. Doesn't follow symlinks: a link is
+   removed, not what it points at. Returns 0, or an errno in *e with the
+   offending path kept in a static buffer pointed at by *bad. */
+NX_RT int nx_rm_rf(char *path, char **bad) {
+    struct stat st;
+    if (lstat(path, &st) != 0) return errno == ENOENT ? 0 : (*bad = path, errno);
+    if (S_ISDIR(st.st_mode)) {
+        DIR *d = opendir(path);
+        if (!d) { *bad = path; return errno; }
+        struct dirent *ent;
+        size_t plen = strlen(path);
+        while ((ent = readdir(d)) != NULL) {
+            const char *n = ent->d_name;
+            if (strcmp(n, ".") == 0 || strcmp(n, "..") == 0) continue;
+            size_t cl = plen + 1 + strlen(n) + 1;
+            char *child = malloc(cl);
+            if (!child) { closedir(d); nx_trap(0, "out of memory"); }
+            snprintf(child, cl, "%s/%s", path, n);
+            int e = nx_rm_rf(child, bad);
+            if (e != 0) {
+                if (*bad == child) { static char keep[4096]; snprintf(keep, sizeof keep, "%s", child); *bad = keep; }
+                free(child); closedir(d); return e;
+            }
+            free(child);
+        }
+        closedir(d);
+        if (rmdir(path) != 0) { *bad = path; return errno; }
+        return 0;
+    }
+    if (unlink(path) != 0) { *bad = path; return errno; }
+    return 0;
+}
+
+/* Remove a file, or a folder and everything inside it. */
+NX_RT nx_R_v nx_b___files_remove_all(nx_str path, int line) {
+    (void)line;
+    nx_R_v r = {false, {"", 0, NULL}};
+    char *c = nx_cstr(path);
+    if (!c) { r.e = NX_BAD_PATH("remove", path); return r; }
+    char *bad = c;
+    int e = nx_rm_rf(c, &bad);
+    if (e != 0) {
+        r.e = nx_fmt("can't remove %s: %s", bad, strerror(e));
+        free(c);
+        return r;
+    }
+    free(c);
+    r.ok = true;
+    return r;
+}
+
+/* The time a path was last changed, as Unix seconds in decimal text
+   (std/files.nx turns it into an int). Works for files and folders. */
+NX_RT nx_R_s nx_b___files_modified(nx_str path, int line) {
+    (void)line;
+    nx_R_s r = {false, {"", 0, NULL}, {"", 0, NULL}};
+    char *c = nx_cstr(path);
+    if (!c) { r.e = NX_BAD_PATH("find the time of", path); return r; }
+    struct stat st;
+    int rc = stat(c, &st);
+    int e = errno;
+    free(c);
+    if (rc != 0) { r.e = nx_os_err("find the time of", path, e); return r; }
+    r.v = nx_fmt("%lld", (long long)st.st_mtime);
+    r.ok = true;
+    return r;
+}
+
+/* ---- trash (the freedesktop.org spec, home trash only) ---- */
+
+/* Make a folder and any missing folders above it. Returns 0 or an errno. */
+NX_RT int nx_mkdirs(const char *path) {
+    char *c = strdup(path);
+    if (!c) nx_trap(0, "out of memory");
+    size_t n = strlen(c);
+    for (size_t i = 1; i <= n; i++) {
+        if (c[i] != '/' && c[i] != 0) continue;
+        char keep = c[i];
+        c[i] = 0;
+        if (mkdir(c, 0700) != 0 && errno != EEXIST) { int e = errno; free(c); return e; }
+        c[i] = keep;
+    }
+    free(c);
+    return 0;
+}
+
+/* The home trash directory ($XDG_DATA_HOME/Trash, else ~/.local/share/Trash),
+   malloc'd. NULL if there's no home. */
+NX_RT char *nx_trash_dir(void) {
+    const char *d = getenv("XDG_DATA_HOME");
+    char *base;
+    if (d && d[0] == '/') {
+        base = strdup(d);
+    } else {
+        const char *h = getenv("HOME");
+        if (!h || h[0] != '/') return NULL;
+        size_t l = strlen(h) + 32;
+        base = malloc(l);
+        if (!base) nx_trap(0, "out of memory");
+        snprintf(base, l, "%s/.local/share", h);
+    }
+    if (!base) nx_trap(0, "out of memory");
+    size_t l = strlen(base) + 8;
+    char *t = malloc(l);
+    if (!t) nx_trap(0, "out of memory");
+    snprintf(t, l, "%s/Trash", base);
+    free(base);
+    return t;
+}
+
+/* The absolute path of `p`, keeping the last part as-is (a final symlink is
+   not followed), malloc'd. NULL with *e set on failure. */
+NX_RT char *nx_abs_keep_leaf(const char *p, int *e) {
+    char *c = strdup(p);
+    if (!c) nx_trap(0, "out of memory");
+    size_t n = strlen(c);
+    while (n > 1 && c[n - 1] == '/') c[--n] = 0;
+    char *slash = strrchr(c, '/');
+    const char *base;
+    char *dir;
+    if (!slash) { dir = strdup("."); base = c; }
+    else if (slash == c) { dir = strdup("/"); base = slash + 1; }
+    else { *slash = 0; dir = strdup(c); base = slash + 1; }
+    if (!dir) nx_trap(0, "out of memory");
+    if (base[0] == 0 || strcmp(base, ".") == 0 || strcmp(base, "..") == 0) { free(c); free(dir); *e = EINVAL; return NULL; }
+    char rp[4096];
+    if (!realpath(dir, rp)) { *e = errno; free(c); free(dir); return NULL; }
+    free(dir);
+    size_t l = strlen(rp) + 1 + strlen(base) + 1;
+    char *out = malloc(l);
+    if (!out) nx_trap(0, "out of memory");
+    snprintf(out, l, "%s/%s", strcmp(rp, "/") == 0 ? "" : rp, base);
+    free(c);
+    return out;
+}
+
+static const char nx_hex[] = "0123456789ABCDEF";
+
+/* Percent-encode a path for a .trashinfo Path= line (spec: URL-encode, but
+   keep '/'). Returns a malloc'd string. */
+NX_RT char *nx_pct_encode(const char *s) {
+    size_t n = strlen(s);
+    char *out = malloc(n * 3 + 1);
+    if (!out) nx_trap(0, "out of memory");
+    size_t j = 0;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char ch = (unsigned char)s[i];
+        if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+            (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.' || ch == '~' || ch == '/') {
+            out[j++] = (char)ch;
+        } else {
+            out[j++] = '%'; out[j++] = nx_hex[ch >> 4]; out[j++] = nx_hex[ch & 15];
+        }
+    }
+    out[j] = 0;
+    return out;
+}
+
+/* Decode a percent-encoded path in place-ish; returns a malloc'd string. */
+NX_RT char *nx_pct_decode(const char *s, size_t n) {
+    char *out = malloc(n + 1);
+    if (!out) nx_trap(0, "out of memory");
+    size_t j = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (s[i] == '%' && i + 2 < n) {
+            int hi = s[i + 1], lo = s[i + 2];
+            const char *H = strchr(nx_hex, hi >= 'a' && hi <= 'f' ? hi - 32 : hi);
+            const char *L = strchr(nx_hex, lo >= 'a' && lo <= 'f' ? lo - 32 : lo);
+            if (H && L && *H && *L) { out[j++] = (char)(((H - nx_hex) << 4) | (L - nx_hex)); i += 2; continue; }
+        }
+        out[j++] = s[i];
+    }
+    out[j] = 0;
+    return out;
+}
+
+/* Move a file or folder to the trash. Returns the entry's name inside the
+   trash (for an undo), so the caller can restore it. */
+NX_RT nx_R_s nx_b___files_trash(nx_str path, int line) {
+    (void)line;
+    nx_R_s r = {false, {"", 0, NULL}, {"", 0, NULL}};
+    char *c = nx_cstr(path);
+    if (!c) { r.e = NX_BAD_PATH("trash", path); return r; }
+    int e = 0;
+    char *abs = nx_abs_keep_leaf(c, &e);
+    free(c);
+    if (!abs) { r.e = nx_os_err("trash", path, e); return r; }
+    char *tdir = nx_trash_dir();
+    if (!tdir) { free(abs); r.e = nx_str_lit("can't trash: there's no home folder", 35); return r; }
+    size_t fl = strlen(tdir) + 8, il = strlen(tdir) + 8;
+    char *files = malloc(fl), *info = malloc(il);
+    if (!files || !info) nx_trap(0, "out of memory");
+    snprintf(files, fl, "%s/files", tdir);
+    snprintf(info, il, "%s/info", tdir);
+    if ((e = nx_mkdirs(files)) != 0 || (e = nx_mkdirs(info)) != 0) {
+        free(abs); free(tdir); free(files); free(info);
+        r.e = nx_fmt("can't trash %.*s: can't open the trash (%s)", (int)(path.len > 200 ? 200 : path.len), path.p, strerror(e));
+        return r;
+    }
+    char *leaf = strrchr(abs, '/');
+    leaf = leaf ? leaf + 1 : abs;
+    /* find a free name in the trash */
+    char entry[512], fpath[4096], ipath[4096];
+    for (int k = 1; ; k++) {
+        if (k == 1) snprintf(entry, sizeof entry, "%s", leaf);
+        else snprintf(entry, sizeof entry, "%s.%d", leaf, k);
+        snprintf(ipath, sizeof ipath, "%s/%s.trashinfo", info, entry);
+        snprintf(fpath, sizeof fpath, "%s/%s", files, entry);
+        int fd = open(ipath, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+        if (fd >= 0) {
+            char when[32];
+            time_t now = time(NULL);
+            struct tm tm;
+            localtime_r(&now, &tm);
+            strftime(when, sizeof when, "%Y-%m-%dT%H:%M:%S", &tm);
+            char *enc = nx_pct_encode(abs);
+            FILE *f = fdopen(fd, "w");
+            if (!f) { int ee = errno; close(fd); unlink(ipath); free(enc); free(abs); free(tdir); free(files); free(info); r.e = nx_os_err("trash", path, ee); return r; }
+            fprintf(f, "[Trash Info]\nPath=%s\nDeletionDate=%s\n", enc, when);
+            free(enc);
+            if (fclose(f) != 0) { int ee = errno; unlink(ipath); free(abs); free(tdir); free(files); free(info); r.e = nx_os_err("trash", path, ee); return r; }
+            break;
+        }
+        if (errno != EEXIST) { int ee = errno; free(abs); free(tdir); free(files); free(info); r.e = nx_os_err("trash", path, ee); return r; }
+        if (k > 10000) { free(abs); free(tdir); free(files); free(info); r.e = nx_str_lit("can't trash: the trash is full of items with this name", 54); return r; }
+    }
+    if (rename(abs, fpath) != 0) {
+        int ee = errno;
+        unlink(ipath);
+        free(abs); free(tdir); free(files); free(info);
+        if (ee == EXDEV) { int plen = path.len > 200 ? 200 : (int)path.len; r.e = nx_fmt("can't trash %.*s: it's on another filesystem from the trash", plen, path.p); return r; }
+        r.e = nx_os_err("trash", path, ee);
+        return r;
+    }
+    r.v = nx_str_heap(entry, strlen(entry));
+    free(abs); free(tdir); free(files); free(info);
+    r.ok = true;
+    return r;
+}
+
+/* Restore a trashed entry (by the name `trash` returned) to where it came
+   from. Fails if something is already in that place. */
+NX_RT nx_R_v nx_b___files_restore(nx_str entry, int line) {
+    (void)line;
+    nx_R_v r = {false, {"", 0, NULL}};
+    char *ce = nx_cstr(entry);
+    if (!ce) { r.e = NX_BAD_PATH("restore", entry); return r; }
+    if (strchr(ce, '/')) { free(ce); r.e = nx_str_lit("a trash entry is a name, not a path", 35); return r; }
+    char *tdir = nx_trash_dir();
+    if (!tdir) { free(ce); r.e = nx_str_lit("can't restore: there's no home folder", 37); return r; }
+    char ipath[4096], fpath[4096];
+    snprintf(ipath, sizeof ipath, "%s/info/%s.trashinfo", tdir, ce);
+    snprintf(fpath, sizeof fpath, "%s/files/%s", tdir, ce);
+    FILE *f = fopen(ipath, "r");
+    if (!f) { int e = errno; free(ce); free(tdir); r.e = nx_os_err("restore", entry, e); return r; }
+    char linebuf[4800];
+    char *dest = NULL;
+    while (fgets(linebuf, sizeof linebuf, f)) {
+        if (strncmp(linebuf, "Path=", 5) == 0) {
+            size_t ln = strlen(linebuf);
+            while (ln > 5 && (linebuf[ln - 1] == '\n' || linebuf[ln - 1] == '\r')) linebuf[--ln] = 0;
+            dest = nx_pct_decode(linebuf + 5, ln - 5);
+            break;
+        }
+    }
+    fclose(f);
+    if (!dest) { free(ce); free(tdir); r.e = nx_str_lit("can't restore: the trash record has no original path", 52); return r; }
+    struct stat st;
+    if (lstat(dest, &st) == 0) { free(dest); free(ce); free(tdir); int plen = entry.len > 200 ? 200 : (int)entry.len; r.e = nx_fmt("can't restore %.*s: something is already where it was", plen, entry.p); return r; }
+    if (rename(fpath, dest) != 0) { int e = errno; free(dest); free(ce); free(tdir); r.e = nx_os_err("restore", entry, e); return r; }
+    unlink(ipath);
+    free(dest); free(ce); free(tdir);
     r.ok = true;
     return r;
 }

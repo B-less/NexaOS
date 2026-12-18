@@ -1,0 +1,15 @@
+# program: tests/ui/controls.nx
+window Controls
+# the slider has focus: Right moves it up one step at a time
+key Right
+key Right
+# Tab to the number box (at its max 5); Down takes one off
+key Tab
+key Down
+# Tab to the dropdown; Up moves the choice from Blue (2) to Green (1)
+key Tab
+key Up
+# Tab past the progress bar and image (neither takes focus) to the text area
+key Tab
+type !
+key Escape

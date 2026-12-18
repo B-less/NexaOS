@@ -1,0 +1,8 @@
+// trap: widget 2 is a text, which can't have a number
+use ui
+fn main() -> !void {
+    let page = ui.start("trap-test", "Trap")?
+    let l = ui.label(page, "hi")
+    ui.set_number(l, 3)
+    return ok()
+}

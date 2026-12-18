@@ -339,6 +339,7 @@ fn main() -> !void {
             }
             Selected(_, _) => { }
             Toggled(_, _) => { }
+            Moved(_, _) => { }
             Tick => { }
             Edited(_) => { }     // (0.8) a code editor: this window has none
             Output(_, _) => { }  // (0.8) programs it started: none

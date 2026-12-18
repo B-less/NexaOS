@@ -601,6 +601,21 @@ win._on_up(None)
 pump(0.3)
 check("Up from Recent goes Home", win.path == HOME)
 check("no error dialogs along the way", not errors, str(errors))
+
+# Started on the Trash, as Nexa AI and the search start it ("nexa-files trash:///")
+seen = []
+real_error = W.FileManagerWindow._error
+W.FileManagerWindow._error = lambda self, text, secondary=None: seen.append(text)
+for arg, want, label in (("trash:///", W.TRASH, "Trash"), ("recent:///", W.RECENT, "Recent"),
+                         ("starred:///", W.STARRED, "Starred"), (os.path.join(HOME, "Music"), os.path.join(HOME, "Music"), None)):
+    os.makedirs(os.path.join(HOME, "Music"), exist_ok=True)
+    tw = W.FileManagerWindow(W._start_dir(["nexa-files", arg]))
+    tw.show_all()
+    pump(0.5)
+    check(f"started on {arg}, it opens {label or 'that folder'}", tw.path == want
+          and (label is None or tw.path_entry.get_text() == label) and not seen, str((tw.path, tw.path_entry.get_text(), seen)))
+    tw.destroy()
+W.FileManagerWindow._error = real_error
 shutil.rmtree(HOME, ignore_errors=True)
 print(f"\n{len(failures)} failure(s)")
 sys.exit(1 if failures else 0)

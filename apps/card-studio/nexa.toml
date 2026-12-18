@@ -1,0 +1,21 @@
+[package]
+id = "card-studio"
+name = "Card Studio"
+version = "1.0.0"
+description = "Design a little card and watch it drawn live in a web view; shows NexaLang's 0.11 widgets"
+categories = "Graphics;Utility;"
+icon = "icon.svg"
+screenshots = ["shots/card-studio.png"]
+
+[build]
+# Written in NexaLang (nexalang/): nexac builds it with the hardened flags.
+command = "nexac build src/main.nx -o build/card-studio"
+binary = "build/card-studio"
+
+[requires]
+# webkit2gtk-4.1 isn't in the base image, so the first install needs the
+# internet (it's the `web` view's engine). gtk+3.0 is already there.
+depends = ["gtk+3.0", "webkit2gtk-4.1"]
+# The web view shows only local HTML it builds, so no network permission.
+# The theme badge is written to the app's own data folder, which needs none.
+permissions = []

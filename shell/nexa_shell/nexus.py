@@ -257,7 +257,7 @@ class Nexus(Gtk.ApplicationWindow):
             self._fill_honeycomb(self._ordered_apps())
         self.content.show_all()
 
-    BRAIN_ICONS = {"open_path": "folder", "open_trash": "user-trash", "settings": "nexa-settings",
+    BRAIN_ICONS = {"open_path": "folder", "open_trash": "user-trash", "open_view": "folder", "settings": "nexa-settings",
                    "brightness": "display-brightness-symbolic", "volume": "audio-volume-high-symbolic",
                    "lock": "system-lock-screen-symbolic", "power": "system-shutdown-symbolic", "mode": "nexa-pulse",
                    "workspace": "view-grid-symbolic", "answer": "dialog-information-symbolic"}

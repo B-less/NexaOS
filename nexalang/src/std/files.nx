@@ -64,9 +64,50 @@ pub fn make_dir(path: str) -> !void {
     return __files_make_dir(path)
 }
 
-// Remove a file or an empty folder. Never removes a folder's contents.
+// Remove a file or an empty folder. Never removes a folder's contents;
+// use `remove_all` for that.
 pub fn remove(path: str) -> !void {
     return __files_remove(path)
+}
+
+// Remove a file, or a folder and everything inside it. Links are removed,
+// not what they point at.
+pub fn remove_all(path: str) -> !void {
+    return __files_remove_all(path)
+}
+
+// Copy a file to `to` (a file path, not a folder), all or nothing. Folders
+// can't be copied.
+pub fn copy(from: str, to: str) -> !void {
+    return __files_copy(from, to)
+}
+
+// Move or rename. Works across folders; a plain file can also move between
+// filesystems (a folder can't).
+pub fn move(from: str, to: str) -> !void {
+    return __files_move(from, to)
+}
+
+// When the file or folder was last changed, in Unix seconds. Pair with
+// `time.format` to show it.
+pub fn modified_time(path: str) -> !int {
+    let text = __files_modified(path)?
+    match parse_int(text) {
+        some(n) => { return ok(n) }
+        none => { return err("can't read the time of {path}") }
+    }
+}
+
+// Move a file or folder to the trash (the desktop's Trash). Returns the
+// entry's name in the trash, which `restore` takes to put it back.
+pub fn trash(path: str) -> !str {
+    return __files_trash(path)
+}
+
+// Put a trashed entry back where it came from. `entry` is what `trash`
+// returned. Fails if something is already in that place.
+pub fn restore(entry: str) -> !void {
+    return __files_restore(entry)
 }
 
 // `join_path("a/b", "c.txt")` is "a/b/c.txt".
@@ -98,6 +139,45 @@ pub fn name(path: str) -> str {
 
 pub fn home() -> str {
     return unwrap_or(__env("HOME"), "/")
+}
+
+// The usual folders in a person's home. Each follows the XDG setting if the
+// desktop set one (e.g. XDG_DOWNLOAD_DIR), and otherwise falls back to the
+// English name under home. The folder may not exist yet.
+pub fn desktop() -> str {
+    return user_dir("XDG_DESKTOP_DIR", "Desktop")
+}
+
+pub fn downloads() -> str {
+    return user_dir("XDG_DOWNLOAD_DIR", "Downloads")
+}
+
+pub fn documents() -> str {
+    return user_dir("XDG_DOCUMENTS_DIR", "Documents")
+}
+
+pub fn pictures() -> str {
+    return user_dir("XDG_PICTURES_DIR", "Pictures")
+}
+
+pub fn videos() -> str {
+    return user_dir("XDG_VIDEOS_DIR", "Videos")
+}
+
+pub fn music() -> str {
+    return user_dir("XDG_MUSIC_DIR", "Music")
+}
+
+fn user_dir(env_name: str, fallback: str) -> str {
+    match __env(env_name) {
+        some(v) => {
+            if starts_with(v, "/") {
+                return v
+            }
+        }
+        none => { }
+    }
+    return join_path(home(), fallback)
 }
 
 // The app's own folders (XDG). `id` is the app id from nexa.toml.

@@ -122,7 +122,9 @@ class FileManagerWindow(Gtk.Window):
         self.set_icon_name("nexa-files")
         attach_titlebar(self, "Files")
         self.set_default_size(880, 580)
-        self.path = os.path.abspath(start_dir or os.environ.get("HOME", "/root"))
+        start = start_dir or os.environ.get("HOME", "/root")
+        # The Trash, Recent and Starred aren't folders: kept as they are.
+        self.path = start if start == TRASH or start in VIRTUAL else os.path.abspath(start)
         self.show_hidden = False
         self.clipboard = None          # {"paths": [...], "cut": bool}
         self.undo_stack = []           # [(what was done, steps)]
@@ -2372,6 +2374,9 @@ def _start_dir(argv):
     for arg in argv[1:]:
         if arg.startswith("trash:"):
             return TRASH  # "nexa-files trash:///" opens the Trash (Nexus, MicroBrain)
+        for view in VIRTUAL:  # "nexa-files recent:///", "starred:///"
+            if arg.startswith(view.split("/")[0]):
+                return view
         path = Gio.File.new_for_commandline_arg(arg).get_path()
         if path and os.path.isdir(path):
             return path

@@ -591,6 +591,30 @@ def press_keys(args):
     return _screen("keys", {"keys": keys, **_where(args)})
 
 
+def _model_risky(words):
+    """The safety model's verdict on a phrase, via MicroBrain. None if it
+    can't be reached or is off (then only the word list decides). It never
+    clears a risk: Nexa AI asks when this OR the word list says risky."""
+    if not words or not words.strip():
+        return None
+    try:
+        from nexa_common import brain
+        r = brain.request("guard", timeout=0.5, text=words).get("guard") or {}
+    except Exception:
+        return None
+    return r if "risky" in r else None
+
+
+def _flagged(words):
+    """Risky when the word list matches, or the safety model says so."""
+    if words is None:
+        return True   # a press of something not read this conversation
+    if _RISKY.search(words):
+        return True
+    m = _model_risky(words)
+    return bool(m and m.get("risky"))
+
+
 def risky(name, args):
     """Whether this screen action needs the user's OK whatever the settings:
     it would press something about money, messages, deletion or security
@@ -611,11 +635,12 @@ def risky(name, args):
         else:
             line = _last_elements.get(which["n"])
         words = f"{line} {args.get('option', '')}" if line else None
-        return words is None or bool(_RISKY.search(words))
+        return _flagged(words)
     if name == "click_on":
-        return bool(_RISKY.search(str(args.get("target", ""))))
+        return _flagged(str(args.get("target", "")))
     if name == "press_keys":
-        return bool(re.search(r"\b(delete|del)\b", str(args.get("keys", "")), re.I))
+        keys = str(args.get("keys", ""))
+        return bool(re.search(r"\b(delete|del)\b", keys, re.I))
     return False
 
 

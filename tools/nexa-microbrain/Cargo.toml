@@ -8,6 +8,7 @@ description = "Nexa MicroBrain: NexaOS's small, model-free intelligence service 
 libc = "0.2"
 nexa-sys = { path = "../nexa-sys" }
 nexa-intent = { path = "../nexa-intent", features = ["builtin"] }
+nexa-guard = { path = "../nexa-guard", features = ["builtin"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

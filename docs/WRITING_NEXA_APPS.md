@@ -60,7 +60,13 @@ permissions = []         # see below
   component (the installer refuses it anyway). Don't start ids with `nexa-`.
 - `depends` **should** only list packages NexaOS already ships (GTK 3,
   GStreamer and its plugins, cairo, curl, ...), so installing works
-  offline. Anything else makes installing need the internet.
+  offline. Anything else makes installing need the internet. Two
+  exceptions are expected and fine: `gtksourceview4` (a NexaLang `editor`)
+  and `webkit2gtk-4.1` (a NexaLang `web` view, 119 MB) aren't in the base
+  image, so an app that lists either needs the internet the first time it
+  is installed. A `web` view shows local HTML and CSS only; it never
+  reaches the network, so for web data use the `network` permission and
+  render the HTML you build.
 - `opens` (optional, up to 32): the file types it opens (`text/plain`,
   `image/png`; no wildcards) and link schemes (`x-scheme-handler/mailto`;
   only `mailto`, `tel`, `sms`, `geo`, `magnet`, `webcal`, `xmpp`,
@@ -71,9 +77,10 @@ permissions = []         # see below
   to them). Packages with `opens` need a NexaOS built from 2026-11-08 on;
   older ones refuse them as unknown.
 - `permissions` **must** be the fewest the app needs, from this list only:
-  `network`, `files.home`, `files.documents`, `files.pictures`,
-  `files.music`, `files.videos`, `files.drives`, `camera`, `microphone`, `location`,
-  `notifications`, `background`. Anything else makes the package invalid.
+  `network`, `files.home`, `files.desktop`, `files.documents`, `files.downloads`,
+  `files.pictures`, `files.music`, `files.videos`, `files.drives`, `camera`,
+  `microphone`, `location`, `notifications`, `background`. Anything else makes
+  the package invalid.
 - **Permissions are enforced.** An installed app is started by `nexa-run`,
   which confines it with Landlock to what it declared (and the person
   hasn't switched off). Without a permission the app simply can't:

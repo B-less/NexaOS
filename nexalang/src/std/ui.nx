@@ -40,7 +40,8 @@ pub enum UiEvent {
     Changed(int, str)    // the person changed a text field: its new text
     Submitted(int, str)  // Enter in a text field: its text
     Toggled(int, bool)   // a check box: on or off
-    Selected(int, int)   // a list: the row now selected (from 0)
+    Selected(int, int)   // a list or dropdown: the row now selected (from 0)
+    Moved(int, int)      // a slider or number box: its new value
     Activated(int, int)  // a list: a row double-clicked or Enter pressed on it
     Closed               // the window's close button, Esc or Ctrl+Q
     Tick                 // `wait_ms`: the time passed with nothing happening
@@ -145,6 +146,46 @@ pub fn append(id: int, text: str) {
     __ui_append(id, text)
 }
 
+// A box for several lines of text the person can type into. `hint` shows
+// as a tooltip. `get_text`/`set_text` read and set it; editing sends
+// Changed. For one line, use `entry`; for read-only text, use `code`.
+pub fn text_area(parent: int, hint: str) -> int {
+    return __ui_text_area(parent, hint)
+}
+
+// A slider the person drags, from `lo` to `hi` (whole numbers). Moving it
+// sends Moved. `number`/`set_number` read and set it. `hi` must be above `lo`.
+pub fn slider(parent: int, lo: int, hi: int) -> int {
+    return __ui_slider(parent, lo, hi)
+}
+
+// A number box with up/down arrows, from `lo` to `hi` (whole numbers).
+// Changing it sends Moved. `number`/`set_number` read and set it.
+pub fn spinner(parent: int, lo: int, hi: int) -> int {
+    return __ui_spinner(parent, lo, hi)
+}
+
+// A dropdown: one choice from a list. Fill it with `set_items`; the picked
+// row sends Selected, and `selected`/`select` read and set it.
+pub fn dropdown(parent: int) -> int {
+    return __ui_dropdown(parent)
+}
+
+// A progress bar. `set_progress` sets it from 0 to 100.
+pub fn progress(parent: int) -> int {
+    return __ui_progress(parent)
+}
+
+// A picture loaded from a file. `set_image` changes it later.
+pub fn image(parent: int, path: str) -> int {
+    return __ui_image(parent, path)
+}
+
+// A thin line to separate groups of widgets.
+pub fn separator(parent: int) -> int {
+    return __ui_separator(parent)
+}
+
 // ---- removing widgets (0.7) ----
 
 // Remove a widget (and, for a column or row, everything in it). Its
@@ -178,12 +219,12 @@ pub fn is_checked(id: int) -> bool {
     return __ui_is_checked(id)
 }
 
-// Replace all the rows of a list. Nothing is selected afterwards.
+// Replace all the rows of a list or dropdown. Nothing is selected afterwards.
 pub fn set_items(id: int, items: [str]) {
     __ui_set_items(id, items)
 }
 
-// The selected row of a list, if any.
+// The selected row of a list or dropdown, if any (from 0).
 pub fn selected(id: int) -> ?int {
     let i = __ui_selected(id)
     if i < 0 {
@@ -192,12 +233,33 @@ pub fn selected(id: int) -> ?int {
     return some(i)
 }
 
+// Select row `index` (from 0) of a list or dropdown.
 pub fn select(id: int, index: int) {
     __ui_select(id, index)
 }
 
 pub fn select_none(id: int) {
     __ui_select(id, -1)
+}
+
+// The value of a slider or number box.
+pub fn number(id: int) -> int {
+    return __ui_number(id)
+}
+
+// Set the value of a slider or number box (kept within its range).
+pub fn set_number(id: int, value: int) {
+    __ui_set_number(id, value)
+}
+
+// Set a progress bar from 0 to 100.
+pub fn set_progress(id: int, percent: int) {
+    __ui_set_progress(id, percent)
+}
+
+// Change the picture an image shows. An empty path clears it.
+pub fn set_image(id: int, path: str) {
+    __ui_set_image(id, path)
 }
 
 pub fn set_enabled(id: int, on: bool) {
@@ -263,6 +325,7 @@ fn event(kind: int) -> UiEvent {
         9 => { return UiEvent.Edited(id) }
         10 => { return UiEvent.Output(id, __ui_event_text()) }
         11 => { return UiEvent.Finished(id, __ui_event_num()) }
+        12 => { return UiEvent.Moved(id, __ui_event_num()) }
         _ => { return UiEvent.Tick }
     }
 }

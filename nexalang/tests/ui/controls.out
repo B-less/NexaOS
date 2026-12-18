@@ -1,0 +1,10 @@
+page 1
+ids 2 3 4 6 7 8
+slider 3, spinner 2, choice 2, area hi
+spinner clamped to 5
+moved 2: 4
+moved 2: 5
+moved 3: 4
+selected 4: row 1
+changed 8: hi!
+closed

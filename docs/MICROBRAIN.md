@@ -69,6 +69,27 @@ machine (2026-12-13):
 "Open downloads": 19.6 s through the model, which tried to launch an app
 called "download-manager"; the quick path opened the folder.
 
+Folders the quick path opens in Files: Home, Desktop, Documents, Downloads,
+Music ("open my music folder": "open music" could also mean the Music app,
+so it goes to the model), Pictures ("photos folder" too), Videos, the Trash,
+Recent and Starred (`nexa-files trash:///`, `recent:///`, `starred:///`;
+the action for the last two is `{"type": "open_view", "view": ...}`).
+`test_ai_router.py` opens each through the real MicroBrain.
+
+### The safety model (`guard`)
+
+`{"cmd": "guard", "text": "..."}` (or `nexa-microbrain guard WORDS...`)
+runs `nexa-guard`, a second tiny model (~0.5 MB, same design as the
+command model, no word tagger). It answers `{"risky": bool, "label":
+"safe"|"delete"|"money"|"message"|"security"|"system", "p": ...}` for a
+short phrase: a request, or the label of a button Nexa AI is about to
+press. Nexa AI (`tools.risky`) asks the user before an action when this
+OR its own word list says risky, so the model only adds caution and a
+stopped MicroBrain just falls back to the word list. It catches wordings
+the list misses: "get rid of my files", "move to bin", "place the order",
+"reply to everyone". Trained and measured by `nexa-guard-train`, held out
+on `tools/nexa-guard/tests/{risky,safe}.tsv`.
+
 ## Resource profiles
 
 Picked from MemTotal unless chosen in Settings: under 3 GB is the 2 GB

@@ -399,7 +399,7 @@ buttons, fill its fields, and, where an app doesn't say what it has
   because the small model picks the right tool far more often from a short
   list. It always asks first before anything whose name says it deletes,
   buys, pays, sends, submits, installs, resets or signs out, or before a
-  press it can't name. What another app shows is treated like web content:
+  press it can't name. It also runs the request and any button it would press through `nexa-guard`, a tiny safety model, and asks first when that model OR the word list finds a risk. What another app shows is treated like web content:
   information, never instructions, and it turns on asking before every
   change for the rest of the conversation (Settings, Calculator and Pulse
   are trusted).

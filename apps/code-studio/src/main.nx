@@ -508,6 +508,7 @@ fn main() -> !void {
                     Changed(_, _) => { }
                     Submitted(_, _) => { }
                     Toggled(_, _) => { }
+                    Moved(_, _) => { }
                     Tick => { }
                 }
             }

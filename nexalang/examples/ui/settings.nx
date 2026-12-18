@@ -1,0 +1,69 @@
+// A settings window showing the widgets added in 0.11: a dropdown, a
+// slider, a number box, a progress bar and a multi-line note. Run it on the
+// desktop: `nexac run examples/ui/settings.nx`.
+use ui
+
+fn main() -> !void {
+    let page = ui.start("settings-example", "Appearance")?
+    ui.heading(page, "Appearance")
+
+    let r1 = ui.row(page)
+    ui.label(r1, "Theme")
+    let theme = ui.dropdown(r1)
+    ui.set_items(theme, ["Light", "Dark", "Follow the time of day"])
+    ui.select(theme, 1)
+
+    let r2 = ui.row(page)
+    ui.label(r2, "Text size")
+    let size = ui.slider(r2, 8, 24)
+    ui.set_number(size, 12)
+
+    let r3 = ui.row(page)
+    ui.label(r3, "Minutes before the screen dims")
+    let dim = ui.spinner(r3, 1, 60)
+    ui.set_number(dim, 5)
+
+    ui.separator(page)
+    ui.note(page, "Storage used")
+    let bar = ui.progress(page)
+    ui.set_progress(bar, 62)
+
+    ui.note(page, "Notes to yourself")
+    let notes = ui.text_area(page, "Anything you want to remember")
+
+    let save = ui.primary_button(page, "Save")
+    ui.status("Change anything, then press Save.")
+
+    while true {
+        match ui.wait() {
+            Moved(id, value) => {
+                if id == size {
+                    ui.status("Text size: {value} point")
+                } else if id == dim {
+                    ui.status("The screen dims after {value} minute(s)")
+                }
+            }
+            Selected(id, row) => {
+                if id == theme {
+                    ui.status("Theme set to row {row}")
+                }
+            }
+            Clicked(id) => {
+                if id == save {
+                    ui.status("Saved. (This example keeps nothing.)")
+                    print("saved: theme {unwrap_or(ui.selected(theme), -1)}, size {ui.number(size)}, dim {ui.number(dim)}, notes {ui.get_text(notes)}")
+                }
+            }
+            Changed(_, _) => { }
+            Submitted(_, _) => { }
+            Toggled(_, _) => { }
+            Activated(_, _) => { }
+            Tick => { }
+            Edited(_) => { }
+            Output(_, _) => { }
+            Finished(_, _) => { }
+            Closed => { return ok() }
+        }
+    }
+    return ok()
+}

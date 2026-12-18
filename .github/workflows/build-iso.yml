@@ -1,0 +1,111 @@
+name: Build ISO
+
+# Builds the full bootable NexaOS ISO on a GitHub-hosted runner and uploads it
+# as a workflow artifact (compressed, with a checksum). The kernel source isn't
+# in the repository, so this workflow downloads and configures it here before
+# the build. Everything else (rootfs provisioning, the Rust/C tools, the .nexa
+# apps, the disk image and the ISO assembly) runs in the same Alpine build
+# container the Makefile uses locally, so the result matches a local `make iso`.
+#
+# This runs when the workflow file itself changes on the development branch
+# (so pushing this file triggers one build), or on demand from the Actions tab.
+
+on:
+  push:
+    branches: [claude/gpu-drivers-9a1hjs]
+    paths: ['.github/workflows/build-iso.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-iso-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  KERNEL_VERSION: "6.18.58"
+  KERNEL_SHA256: "069b19f9032c4dac8149ae4b6520c35debca0f42a9f6d52ee55ba6ca9b818013"
+
+jobs:
+  iso:
+    name: Full ISO (kernel + rootfs + disk + iso)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      # The build writes a kernel tree, a provisioned rootfs, a disk image and
+      # a 2 GB ISO. Reclaim the runner's preinstalled toolchains first so there
+      # is room for all of it.
+      - name: Free up disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" || true
+          sudo docker image prune -af || true
+          df -h /
+
+      - name: Install host build dependencies
+        run: |
+          sudo apt-get update -q
+          # Kernel build: flex bison bc libelf-dev libssl-dev (module signing),
+          # zstd (module compression). The legacy framebuffer GUI apps build on
+          # the host against SDL2. Everything else runs inside Docker.
+          sudo apt-get install -y -q --no-install-recommends \
+            build-essential flex bison bc libelf-dev libssl-dev zstd \
+            xz-utils gzip cpio \
+            libsdl2-dev libsdl2-ttf-dev libsdl2-image-dev
+
+      - name: Cache Alpine minirootfs and cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            .build_cache
+            /var/tmp/nexa-cargo
+          key: iso-deps-${{ hashFiles('build.conf', 'tools/Cargo.lock') }}
+          restore-keys: iso-deps-
+
+      - name: Fetch and configure the kernel
+        run: |
+          set -eu
+          if [ ! -d "kernel/linux-${KERNEL_VERSION}" ]; then
+            mkdir -p kernel
+            url="https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-${KERNEL_VERSION}.tar.xz"
+            echo "Downloading $url"
+            curl -fL -o "kernel/linux-${KERNEL_VERSION}.tar.xz" "$url"
+            echo "${KERNEL_SHA256}  kernel/linux-${KERNEL_VERSION}.tar.xz" | sha256sum -c -
+            tar -C kernel -xf "kernel/linux-${KERNEL_VERSION}.tar.xz"
+            # The repository's config is the source of truth; olddefconfig
+            # expands it for this runner's toolchain (as `make kernel` expects).
+            cp "kernel.config.${KERNEL_VERSION}" "kernel/linux-${KERNEL_VERSION}/.config"
+            make -C "kernel/linux-${KERNEL_VERSION}" olddefconfig
+          fi
+
+      - name: Build the kernel
+        run: make kernel
+
+      - name: Build the ISO
+        run: make iso
+
+      - name: Checksum and compress
+        id: pack
+        run: |
+          set -eu
+          iso="dist/NexaOS-3.2.0.iso"
+          test -f "$iso"
+          ls -lh "$iso"
+          ( cd dist && sha256sum "NexaOS-3.2.0.iso" > SHA256SUMS )
+          cat dist/SHA256SUMS
+          xz -T0 -6 -k -c "$iso" > "dist/NexaOS-3.2.0.iso.xz"
+          ( cd dist && sha256sum "NexaOS-3.2.0.iso.xz" >> SHA256SUMS )
+          ls -lh dist/NexaOS-3.2.0.iso.xz
+
+      - name: Upload ISO artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NexaOS-3.2.0-iso
+          path: |
+            dist/NexaOS-3.2.0.iso.xz
+            dist/SHA256SUMS
+          retention-days: 14
+          compression-level: 0
