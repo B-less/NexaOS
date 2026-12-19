@@ -975,7 +975,7 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     L"  1. If Windows says the disk needs formatting, click Cancel - that is normal.\n"
                     L"  2. Restart and choose this disk in your PC's boot menu (often F12, F11, F9 or Esc).\n"
                     L"  3. At the NexaOS lock screen press Enter (no password).\n"
-                    L"  4. To keep your files, open Settings > System and make it persistent.",
+                    L"  4. To keep your files, open Settings > System > Keep my files on this disk.",
                     L"Finished", MB_OK | MB_ICONINFORMATION);
         } else if (r == 2) {
             SetWindowTextW(g_status, L"Cancelled.");

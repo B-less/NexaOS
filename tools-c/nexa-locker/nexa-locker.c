@@ -975,7 +975,7 @@ static void draw_scene(cairo_t *cr, struct output *o, double W, double H) {
         sc = th->crit;
     } else if (A.sw_error[0] && t - A.sw_error_at < 8) { snprintf(buf, sizeof buf, "%s", A.sw_error); sc = th->warn; }
     else if (A.caps) { snprintf(buf, sizeof buf, "Caps Lock is on"); sc = th->warn; }
-    else if (A.live) snprintf(buf, sizeof buf, "Live USB: this account has no password");
+    else if (A.live) snprintf(buf, sizeof buf, "Live system: this account has no password");
     else if (A.focus >= 0) snprintf(buf, sizeof buf, "Enter switches to %s  /  Esc goes back", A.people[A.focus].display);
     else if (A.npeople) snprintf(buf, sizeof buf, "Enter unlocks  /  Tab: switch person");
     else snprintf(buf, sizeof buf, "Enter unlocks  /  Esc clears");

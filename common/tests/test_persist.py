@@ -30,6 +30,15 @@ for label, args, msg in (("stick too small", (ISO + GB // 2, ISO, []), "at least
         check(f"plan refuses: {label}", msg in str(e), str(e))
 n, start, size = persist.plan(8 * GB, ISO, [(2, ISO + 10, 4000)])
 check("plan: starts after a partition that ends past the ISO", start >= ISO + 4010)
+n, start, size = persist.plan(4096 * GB, ISO, [(2, 156, 4056)], "disk")
+check("plan: a 4 TB internal disk is capped at the MBR's 2 TiB",
+      start + size == 2 ** 32 and size < 2 ** 32 and start % 2048 == 0, f"{start}+{size}")
+n, start, size = persist.plan(2048 * GB, ISO, [(2, 156, 4056)], "disk")
+check("plan: exactly 2 TiB uses all of it", start + size == 2048 * GB)
+try:
+    persist.plan(ISO + GB // 2, ISO, [], "disk")
+except persist.PersistError as e:
+    check("plan: messages name an internal disk as a disk", "on this disk" in str(e) and "stick" not in str(e), str(e))
 
 # ---- status() on a fake system
 root = tempfile.mkdtemp()
@@ -55,10 +64,22 @@ mounts("overlay / overlay rw")
 check("status: installed system is not live", persist.status()["live"] is False)
 
 fake_disk("sdb", 8 * GB, [(2, 156, 4056)])
+open(os.path.join(persist.SYS, "sdb", "removable"), "w").write("1")
 mounts("overlay / overlay rw", "/dev/sdb /mnt/nexa-live iso9660 ro")
 st = persist.status()
 check("status: DD-mode stick with free space can be made persistent",
       st["live"] and st["possible"] and not st["active"] and 5.5 < st["free_gb"] < 6.0, str(st))
+check("status: a removable stick is called a USB stick", st["medium"] == "USB stick", str(st))
+
+# The Windows installer writes the ISO to a spare internal disk (NVMe/SATA).
+fake_disk("nvme0n1", 500 * GB, [(2, 156, 4056)])
+open(os.path.join(persist.SYS, "nvme0n1", "removable"), "w").write("0")
+mounts("overlay / overlay rw", "/dev/loop0 /mnt/nexa-live iso9660 ro")
+os.makedirs(os.path.join(persist.SYS, "loop0", "loop"), exist_ok=True)
+open(os.path.join(persist.SYS, "loop0", "loop", "backing_file"), "w").write("/dev/nvme0n1\n")
+st = persist.status()
+check("status: an internal NVMe disk written by the Windows installer can be made persistent",
+      st["possible"] and st["medium"] == "disk" and 490 < st["free_gb"] < 500, str(st))
 
 mounts("overlay / overlay rw", "/dev/sdb /mnt/nexa-live iso9660 ro", "/dev/sdb3 /mnt/nexa-persist ext4 rw")
 st = persist.status()

@@ -466,13 +466,14 @@ class SettingsWindow(Gtk.Window):
 
     def _build_persist_section(self, page, st):
         page.pack_start(Gtk.Box(), False, False, 6)
-        page.pack_start(self._field_label("Live USB"), False, False, 0)
+        medium = st.get("medium", "USB stick")
+        page.pack_start(self._field_label("Live system"), False, False, 0)
         if st["active"]:
-            text = ("Your files and settings are kept on this USB stick between restarts. "
+            text = (f"Your files and settings are kept on this {medium} between restarts. "
                     "To start once without them, choose \"Live, don't load saved changes\" in the boot menu (Esc).")
         elif st["possible"]:
             text = (f"Right now everything you do is forgotten when you shut down. NexaOS can keep your files, "
-                    f"settings, Wi-Fi networks and apps on this stick instead, using its {st['free_gb']} GB of free "
+                    f"settings, Wi-Fi networks and apps on this {medium} instead, using its {st['free_gb']} GB of free "
                     f"space. What you have now is copied over.")
         else:
             text = f"Files are forgotten when you shut down. {st['reason']}"
@@ -483,7 +484,8 @@ class SettingsWindow(Gtk.Window):
         self.persist_status = Gtk.Label(label="", xalign=0)
         self.persist_status.set_line_wrap(True)
         if st["possible"]:
-            btn = Gtk.Button(label="Keep my files on this USB")
+            btn = Gtk.Button(label="Keep my files on this USB" if medium == "USB stick"
+                             else f"Keep my files on this {medium}")
             btn.set_name("actionbtn")
             btn.set_halign(Gtk.Align.START)
             btn.connect("clicked", self._on_persist)
@@ -493,7 +495,7 @@ class SettingsWindow(Gtk.Window):
 
     def _on_persist(self, btn):
         btn.set_sensitive(False)
-        self._set_label(self.persist_status, "Setting up the stick, this takes a minute…", error=False)
+        self._set_label(self.persist_status, "Setting up the space for your files, this takes a minute…", error=False)
 
         def work():
             try:
@@ -876,8 +878,8 @@ class SettingsWindow(Gtk.Window):
             failed = dl["phase"].get("Failed") if dl and isinstance(dl.get("phase"), dict) else None
             msg = f"Last download failed: {failed}. " if failed else ""
             if persist.status()["live"] and not persist.status()["active"]:
-                msg += ("On the live USB the model would only be kept in memory until you shut down; "
-                        "turn on \"Keep my files on this USB\" (System) or install NexaOS first.")
+                msg += ("On the live system the model would only be kept in memory until you shut down; "
+                        "turn on \"Keep my files\" (System) or install NexaOS first.")
             self._set_label(self.mind_status, msg or "Not downloaded yet.", error=bool(failed))
             self.mind_download.set_label(f"Download the offline model ({size:.1f} GB)")
             self.mind_download.show()

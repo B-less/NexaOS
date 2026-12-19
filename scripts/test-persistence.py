@@ -8,7 +8,11 @@ DD mode) and boots it three times:
   2. the file must still be there and persistence active; change the system
   3. the system change must have survived as well
 
-Usage: python3 scripts/test-persistence.py [ISO]   (default: dist/NexaOS-<version>.iso)
+--bus nvme|sata writes the ISO to an internal disk of that kind instead of a
+USB stick, as the NexaOS Installer for Windows does with a spare disk.
+
+Usage: python3 scripts/test-persistence.py [--bus usb|nvme|sata] [ISO]
+       (default: usb, dist/NexaOS-<version>.iso)
 """
 import os
 import re
@@ -28,8 +32,9 @@ def version():
 
 
 def boot(stick, command, shot):
-    r = subprocess.run([sys.executable, LIVE_BOOT, "--disk", stick, "--shot", shot, "--run", command],
-                       capture_output=True, text=True, timeout=900)
+    slow = 1 if os.path.exists("/dev/kvm") else int(os.environ.get("NEXA_TEST_SLOW", "4"))
+    r = subprocess.run([sys.executable, LIVE_BOOT, "--no-checks", "--disk", stick, "--shot", shot, "--run", command],
+                       capture_output=True, text=True, timeout=900 * slow)
     out = r.stdout + r.stderr
     if "--- --run output" not in out:
         print(out[-3000:])
@@ -43,6 +48,15 @@ def value(out, key):
 
 
 def main(argv):
+    bus = "usb"
+    if "--bus" in argv:
+        i = argv.index("--bus")
+        bus = argv[i + 1]
+        argv = argv[:i] + argv[i + 2:]
+    if bus not in ("usb", "nvme", "sata"):
+        raise SystemExit("--bus must be usb, nvme or sata")
+    os.environ["NEXA_TEST_DISK_BUS"] = bus
+    medium = "USB stick" if bus == "usb" else f"internal {bus.upper()} disk"
     iso = argv[0] if argv else os.path.join(REPO, "dist", f"NexaOS-{version()}.iso")
     work = tempfile.mkdtemp(prefix="nexa-persist-", dir="/var/tmp")
     stick = os.path.join(work, "stick.img")
@@ -50,7 +64,7 @@ def main(argv):
         with open(stick, "wb") as f:
             f.truncate(STICK_BYTES)
         subprocess.run(["dd", f"if={iso}", f"of={stick}", "bs=4M", "conv=notrunc,sparse", "status=none"], check=True)
-        print(f"[*] {STICK_BYTES // 1024 ** 3} GB stick with {os.path.basename(iso)} written to its start")
+        print(f"[*] {STICK_BYTES // 1024 ** 3} GB {medium} with {os.path.basename(iso)} written to its start")
 
         out = boot(stick,
                    "echo kept-across-reboots > /home/user/persist-test.txt; chown 1000:1000 /home/user/persist-test.txt; "
@@ -78,7 +92,7 @@ def main(argv):
         if value(out, "MARKER") != "nexa-system-change":
             raise SystemExit(f"FAIL: the system change did not survive: {value(out, 'MARKER')!r}")
         print("[ok] boot 3: system change from boot 2 still there")
-        print("\nPASS: the live USB keeps files and system changes between boots.")
+        print(f"\nPASS: the live system on {'an' if bus != 'usb' else 'a'} {medium} keeps files and system changes between boots.")
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

@@ -64,11 +64,20 @@ Windows on its own disk:
    don't pick the Windows disk — it is blocked anyway, and shown in red).
 2. Reboot and pick that disk in your PC's boot menu (often F12/F9/Esc at
    power-on). NexaOS starts as a live system.
-3. Changes are not saved yet. To make it permanent on that disk, open
-   **Settings → System → make this persistent**. NexaOS creates a
-   `NEXA_PERSIST` partition in the free space of the same disk, and from then
-   on your files and settings are kept across reboots. Windows is never
-   touched.
+3. Changes are not saved yet. To keep them on that disk, open
+   **Settings → System → Keep my files on this disk** and restart. NexaOS
+   creates a `NEXA_PERSIST` partition in the free space of the same disk
+   (up to 2 TB of it — the most the image's partition table can describe), and
+   from then on your files, settings, Wi-Fi networks and apps are kept across
+   reboots. Windows is never touched. Writing a newer NexaOS to the disk later
+   keeps your home folder only if you write it the same way and the
+   `NEXA_PERSIST` partition is left in place — the Windows installer erases the
+   whole disk, so copy your files off first.
+
+This is tested in QEMU on every kind of disk: `scripts/test-persistence.py
+--bus nvme` (and `--bus sata`) writes the ISO to an internal disk, boots it,
+turns on "Keep my files", and checks that a file and a system change survive
+two restarts.
 
 A USB stick is still the simplest route if you can get one (even 8 GB): write
 to the USB, boot it, then use the Installer to install onto the internal disk.

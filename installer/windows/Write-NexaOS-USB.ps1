@@ -553,6 +553,8 @@ try {
     Write-Host "   3. Boot the target PC from it (often F12/F9/Esc at power-on for the" -ForegroundColor Gray
     Write-Host "      boot menu). On the lock screen press Enter (the live system has no" -ForegroundColor Gray
     Write-Host "      password), then open the Installer to put NexaOS on an internal disk." -ForegroundColor Gray
+    Write-Host "   4. Wrote it to a spare internal disk instead? Boot that disk the same way," -ForegroundColor Gray
+    Write-Host "      then use Settings > System > Keep my files on this disk." -ForegroundColor Gray
     Write-Host ""
     PStat "Done"
     PProg 100

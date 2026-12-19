@@ -1,7 +1,8 @@
-"""Persistent live USB: keep files and settings on the stick between boots.
+"""Persistent live system: keep files and settings on the boot medium.
 
-The hybrid ISO, written to a USB stick in DD mode, uses only the start of
-the stick. create() adds partition 3, labelled NEXA_PERSIST, in the empty
+The hybrid ISO, written in DD mode to a USB stick or to a spare internal disk
+(the NexaOS Windows installer does the latter), uses only the start of
+the medium. create() adds partition 3, labelled NEXA_PERSIST, in the empty
 space after it. On the next boot the initramfs finds that partition on the
 same stick and keeps system changes and /home there instead of in RAM
 (see scripts/build-initramfs.sh). Booting with `nexa.nopersist` ignores it.
@@ -23,6 +24,7 @@ PERSIST_MOUNT = "/mnt/nexa-persist"  # the persistence partition, when in use
 SECTOR = 512
 ALIGN = 2048                         # 1 MiB, the usual partition alignment
 MIN_BYTES = 1024 ** 3                # not worth it below 1 GiB
+MBR_LIMIT = 2 ** 32                  # the ISO's MBR-style table can't address past 2 TiB
 SYS = "/sys/class/block"
 PROC_MOUNTS = "/proc/mounts"
 
@@ -81,45 +83,69 @@ def partitions(disk):
     return out
 
 
-def plan(disk_sectors, iso_sectors, parts):
+def medium_name(disk):
+    """How to call the boot medium in messages: 'USB stick', 'SD card' or
+    'disk' (an internal disk, or anything else)."""
+    if disk.startswith("mmcblk"):
+        return "SD card"
+    try:
+        path = os.path.realpath(os.path.join(SYS, disk))
+    except OSError:
+        path = ""
+    if "/usb" in path:
+        return "USB stick"
+    try:
+        if _read_int(os.path.join(SYS, disk, "removable")) == 1:
+            return "USB stick"
+    except (OSError, ValueError):
+        pass
+    return "disk"
+
+
+def plan(disk_sectors, iso_sectors, parts, medium="USB stick"):
     """Where the new partition goes: (number, start, size) in sectors.
     It starts after the ISO and every existing partition, 1 MiB aligned,
-    and runs to the end of the stick. Raises PersistError if it can't."""
+    and runs to the end of the medium - or to 2 TiB, the most the ISO's
+    MBR-style partition table can describe. Raises PersistError if it can't."""
     used = {n for n, _s, _l in parts}
     if 3 in used or len(used) >= 4:
-        raise PersistError("This USB stick has no free partition slot.")
+        raise PersistError(f"This {medium} has no free partition slot.")
     end = max([iso_sectors] + [s + l for _n, s, l in parts])
     start = -(-end // ALIGN) * ALIGN
-    size = disk_sectors - start
+    size = min(disk_sectors, MBR_LIMIT) - start
     if size * SECTOR < MIN_BYTES:
         free_gb = max(size, 0) * SECTOR / 1024 ** 3
-        raise PersistError(f"Only {free_gb:.1f} GB is free after NexaOS on this stick; "
-                           "at least 1 GB is needed. Use a bigger stick.")
+        bigger = "a bigger stick" if medium == "USB stick" else "a bigger " + medium
+        raise PersistError(f"Only {free_gb:.1f} GB is free after NexaOS on this {medium}; "
+                           f"at least 1 GB is needed. Use {bigger}.")
     return 3, start, size
 
 
 def status():
-    """What Settings shows: {live, active, possible, reason, free_gb}."""
+    """What Settings shows: {live, active, possible, reason, free_gb, medium}."""
     dev = live_device()
     if dev is None:
-        return {"live": False, "active": False, "possible": False, "reason": "Not running from a live USB.",
-                "free_gb": 0}
+        return {"live": False, "active": False, "possible": False, "reason": "Not running the live system.",
+                "free_gb": 0, "medium": "disk"}
+    disk = disk_of(dev)
+    medium = "DVD" if disk.startswith("sr") else medium_name(disk)
     active = any(mp == PERSIST_MOUNT for _s, mp, _f in _mounts())
     if active:
-        return {"live": True, "active": True, "possible": False, "reason": "", "free_gb": 0}
-    disk = disk_of(dev)
+        return {"live": True, "active": True, "possible": False, "reason": "", "free_gb": 0, "medium": medium}
     if disk != dev:
-        return {"live": True, "active": False, "possible": False, "free_gb": 0,
-                "reason": "This stick was written in Rufus's ISO mode, which uses the whole stick. "
-                          "Write NexaOS again in DD Image mode to keep files on it."}
+        return {"live": True, "active": False, "possible": False, "free_gb": 0, "medium": medium,
+                "reason": f"This {medium} was written in Rufus's ISO mode, which uses all of it. "
+                          "Write NexaOS again in DD Image mode (or with the NexaOS Installer for Windows) "
+                          "to keep files on it."}
     if disk.startswith("sr"):
-        return {"live": True, "active": False, "possible": False, "free_gb": 0,
+        return {"live": True, "active": False, "possible": False, "free_gb": 0, "medium": medium,
                 "reason": "Running from a DVD, which can't store files."}
     try:
-        _n, _start, size = plan(_read_int(os.path.join(SYS, disk, "size")), iso_sectors(disk), partitions(disk))
+        _n, _start, size = plan(_read_int(os.path.join(SYS, disk, "size")), iso_sectors(disk),
+                                partitions(disk), medium)
     except (PersistError, OSError) as e:
-        return {"live": True, "active": False, "possible": False, "reason": str(e), "free_gb": 0}
-    return {"live": True, "active": False, "possible": True, "reason": "",
+        return {"live": True, "active": False, "possible": False, "reason": str(e), "free_gb": 0, "medium": medium}
+    return {"live": True, "active": False, "possible": True, "reason": "", "medium": medium,
             "free_gb": round(size * SECTOR / 1024 ** 3, 1)}
 
 
@@ -165,11 +191,12 @@ def create(copy_home="/home"):
     session's /home onto it, so nothing done so far is lost."""
     st = status()
     if not st["possible"]:
-        raise PersistError(st["reason"] or "Already keeping files on this USB.")
+        raise PersistError(st["reason"] or f"Already keeping files on this {st['medium']}.")
     disk = live_device()
-    number, start, size = plan(_read_int(os.path.join(SYS, disk, "size")), iso_sectors(disk), partitions(disk))
+    number, start, size = plan(_read_int(os.path.join(SYS, disk, "size")), iso_sectors(disk),
+                               partitions(disk), st["medium"])
     dev = f"/dev/{disk}"
-    # The stick is in use, so the kernel can't re-read the whole table:
+    # The medium is in use, so the kernel can't re-read the whole table:
     # write the entry, then tell the kernel about just this partition.
     # -N pins the slot: the ISO's own entry 1 has type 0, which a plain
     # --append could otherwise take for a free slot (checked: it doesn't).

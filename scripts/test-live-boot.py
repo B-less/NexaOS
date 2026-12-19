@@ -10,8 +10,12 @@ Usage: python3 scripts/test-live-boot.py [ISO] [--shot desktop.png] [--run 'shel
 NEXA_TEST_NVME / NEXA_TEST_USB2 attach extra disk images (see extra_drives).
 --disk FILE boots a writable USB-stick image (e.g. the ISO written into a bigger
 file) instead of the read-only ISO; used by scripts/test-persistence.py.
+NEXA_TEST_DISK_BUS=nvme|sata attaches that disk as an internal NVMe/SATA disk
+instead of USB (the NexaOS Windows installer writes the ISO to a spare internal
+disk). Without /dev/kvm QEMU emulates the CPU in software and every wait is
+NEXA_TEST_SLOW times longer (default 4).
 Defaults: dist/NexaOS-<PROJECT_VERSION>.iso, screenshot to dist/live-desktop.png.
-Needs qemu-system-x86_64 with KVM and OVMF (/usr/share/qemu/OVMF.fd).
+Needs qemu-system-x86_64 and OVMF (/usr/share/qemu/OVMF.fd); KVM if available.
 A VM has no real GPU, so this exercises the Sway session.
 """
 import base64
@@ -26,6 +30,24 @@ import zlib
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OVMF = "/usr/share/qemu/OVMF.fd"
+KVM = os.path.exists("/dev/kvm")
+SLOW = 1 if KVM else int(os.environ.get("NEXA_TEST_SLOW", "4"))
+ACCEL = ["-enable-kvm", "-cpu", "host"] if KVM else ["-accel", "tcg,thread=multi", "-cpu", "max"]
+
+
+def boot_drive(disk, iso):
+    """The boot medium: the ISO (read-only USB stick), or a writable disk
+    image on the bus NEXA_TEST_DISK_BUS names (usb, nvme or sata)."""
+    if not disk:
+        return ["-drive", f"file={iso},format=raw,if=none,id=u,readonly=on", "-device", "qemu-xhci",
+                "-device", "usb-storage,drive=u"]
+    bus = os.environ.get("NEXA_TEST_DISK_BUS", "usb")
+    drive = ["-drive", f"file={disk},format=raw,if=none,id=u"]
+    if bus == "nvme":
+        return drive + ["-device", "nvme,drive=u,serial=NEXABOOT", "-device", "qemu-xhci"]
+    if bus == "sata":
+        return drive + ["-device", "ahci,id=ahci", "-device", "ide-hd,drive=u,bus=ahci.0", "-device", "qemu-xhci"]
+    return drive + ["-device", "qemu-xhci", "-device", "usb-storage,drive=u"]
 CHECKS = (
     'echo ALPINE=$(cat /etc/alpine-release)',
     'echo FIREWALL=$(nft list ruleset 2>/dev/null | grep -c "policy drop")',
@@ -149,10 +171,8 @@ def main(argv):
     work = tempfile.mkdtemp(prefix="nexa-live-")
     mon, ser = os.path.join(work, "mon.sock"), os.path.join(work, "ser.sock")
     qemu = subprocess.Popen(
-        ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-m", "4G", "-smp", "2", "-bios", OVMF,
-         "-drive", (f"file={disk},format=raw,if=none,id=u" if disk
-                    else f"file={iso},format=raw,if=none,id=u,readonly=on"), "-device", "qemu-xhci",
-         "-device", "usb-storage,drive=u"] + extra_drives() + ["-nic", "user,model=virtio", "-display", "none",
+        ["qemu-system-x86_64"] + ACCEL + ["-m", "4G", "-smp", "2" if KVM else str(min(os.cpu_count() or 2, 4)),
+         "-bios", OVMF] + boot_drive(disk, iso) + extra_drives() + ["-nic", "user,model=virtio", "-display", "none",
          "-serial", f"unix:{ser},server,nowait", "-monitor", f"unix:{mon},server,nowait"],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=open(os.path.join(work, "qemu.err"), "w"))
     try:
@@ -190,10 +210,10 @@ def main(argv):
                     pass
 
         started = time.time()
-        while b"login:" not in buf and time.time() - started < 180:
+        while b"login:" not in buf and time.time() - started < 180 * SLOW:
             pump(1)
         if b"login:" not in buf:
-            print("FAIL: no login prompt within 3 minutes")
+            print(f"FAIL: no login prompt within {3 * SLOW} minutes")
             return 1
         print(f"login prompt after {time.time() - started:.0f}s")
         s.sendall(b"root\n")
@@ -203,18 +223,26 @@ def main(argv):
         # One command per line: BusyBox's line editor stops at ~2 KB.
         s.sendall(("\n".join(checks) + f"\necho {marker}\n").encode())
         # --run may wait for the desktop; so does the last check (USERSWITCH).
-        end = time.time() + (int(os.environ.get("NEXA_RUN_WAIT", "300")) if extra else 180)
-        while time.time() < end and buf.count(marker.encode()) < 2:
+        end = time.time() + (int(os.environ.get("NEXA_RUN_WAIT", "300")) if extra else 180) * SLOW
+        while time.time() < end and buf.count(marker.encode()) < 2 and b"\n" + marker.encode() + b"\r" not in buf:
             pump(1)
         text = buf.decode(errors="replace").replace("\r", "")
         report = [l for l in text.rsplit(marker, 1)[0].splitlines()
                   if l.startswith(("ALPINE=", "FIREWALL=", "KPTR=", "PTRACE_SCOPE=", "SSHD=", "FW_ERRORS=", "RUN:", "NOT:",
                                    "ICON_THEME=", "UNLOCK_EMPTY=", "BROWSER_SANDBOX=", "BLUETOOTHD=", "IWD=", "SEATD=",
-                                   "WIREGUARD=", "POLICY_ROUTING=", "APPS=", "MIND=", "HANDS=", "NEXA_INSTALL=", "BROKER=", "BROKER_DENY=", "LIVE_STICK=", "FILEOPS=", "KERNELD=", "SESSIONS=", "CONSOLE=", "USERSWITCH=", "BOOTTIME="))] if text.count(marker) >= 2 else []
+                                   "WIREGUARD=", "POLICY_ROUTING=", "APPS=", "MIND=", "HANDS=", "NEXA_INSTALL=", "BROKER=", "BROKER_DENY=", "LIVE_STICK=", "FILEOPS=", "KERNELD=", "SESSIONS=", "CONSOLE=", "USERSWITCH=", "BOOTTIME="))] if (text.count(marker) >= 2 or "\n" + marker + "\n" in text) else []
         if not no_checks:
             print("\n".join(report) if report else "no report (serial login failed?)\n--- serial tail\n" + text[-1500:])
-        if extra and text.count("EXTRA_END") >= 2:
-            print("--- --run output\n" + text.split("EXTRA_BEGIN")[-1].split("EXTRA_END")[0].strip())
+        # Match the markers as whole output lines: the console wraps the
+        # echoed command at 80 columns, which can split a marker in two.
+        lines = text.splitlines()
+        ends = [i for i, l in enumerate(lines) if l.strip() == "EXTRA_END"]
+        begins = [i for i, l in enumerate(lines) if l.strip() == "EXTRA_BEGIN"]
+        if extra and ends and any(b < ends[-1] for b in begins):
+            b = max(i for i in begins if i < ends[-1])
+            print("--- --run output\n" + "\n".join(lines[b + 1:ends[-1]]).strip())
+        elif extra:
+            print("--run did not finish; serial tail:\n" + text[-2500:])
 
         if fetch:
             remote, local = fetch
@@ -225,7 +253,7 @@ def main(argv):
             # error message "base64: ... No such file" was saved as the map.
             s.sendall(f'while [ $(cut -d. -f1 /proc/uptime) -lt 85 ] || {{ [ ! -f {remote} ] && [ $(cut -d. -f1 /proc/uptime) -lt 200 ]; }}; do sleep 1; done; '
                       f'echo FETCH_BEGIN; if [ -f {remote} ]; then base64 {remote} | tr -d "\\n"; else echo FETCH_MISSING; fi; echo; echo FETCH_END\n'.encode())
-            end = time.time() + 260
+            end = time.time() + 260 * SLOW
             while time.time() < end and buf.count(b"FETCH_END") < 2:
                 pump(1)
             text = buf.decode(errors="replace").replace("\r", "")
@@ -245,7 +273,7 @@ def main(argv):
                   b'W=$(basename $(ls $R/wayland-? | head -1)); su user -s /bin/sh -c '
                   b'"XDG_RUNTIME_DIR=$R WAYLAND_DISPLAY=$W grim -t png /tmp/shot.png"; '
                   b'echo SHOT_BEGIN; base64 /tmp/shot.png | tr -d "\\n"; echo; echo SHOT_END\n')
-        end = time.time() + 120
+        end = time.time() + 120 * SLOW
         while time.time() < end and buf.count(b"SHOT_END") < 2:
             pump(1)
         text = buf.decode(errors="replace").replace("\r", "")
