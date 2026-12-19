@@ -21,6 +21,9 @@ pub struct Config {
     pub context: u32,
     /// Where /sys and /proc are read from (tests point this elsewhere).
     pub sys_root: PathBuf,
+    /// Run the models on the graphics card when there is one (see gpu.rs);
+    /// NEXA_MIND_GPU=off keeps them on the CPU.
+    pub gpu: bool,
 }
 
 fn env_path(name: &str, default: &str) -> PathBuf {
@@ -40,6 +43,7 @@ impl Config {
             idle: Duration::from_secs(idle),
             context: 8192,
             sys_root: env_path("NEXA_MIND_SYS_ROOT", "/"),
+            gpu: !matches!(std::env::var("NEXA_MIND_GPU").as_deref(), Ok("off" | "0" | "no" | "false")),
         }
     }
     pub fn models_dir(&self) -> PathBuf {

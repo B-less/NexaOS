@@ -28,6 +28,7 @@
 mod catalog;
 mod config;
 mod cpu;
+mod gpu;
 mod http;
 mod llm;
 mod models;
@@ -64,6 +65,7 @@ fn status(svc: &Service) -> Value {
         "vision": vision_state, "default_vision": catalog::DEFAULT_GROUND,
         "default_model": catalog::DEFAULT_CHAT,
         "threads": svc.sup.threads, "threads_batch": svc.sup.threads_batch,
+        "gpu": gpu::status(&svc.cfg), "running_on": svc.sup.running_on(),
         "available_mb": cpu::available_mb(&svc.cfg.sys_root),
         "installed": models::installed(&svc.cfg),
         "downloads": *svc.downloads.lock().unwrap(),
@@ -255,7 +257,11 @@ fn serve() -> ! {
     }
     std::fs::create_dir_all(cfg.private_dir()).ok();
     std::fs::set_permissions(cfg.private_dir(), std::fs::Permissions::from_mode(0o700)).ok();
-    let landlock = match sandbox::restrict(&sandbox::service_rules(&cfg.state_dir.to_string_lossy(), &cfg.run_dir.to_string_lossy())) {
+    let mut rules = sandbox::service_rules(&cfg.state_dir.to_string_lossy(), &cfg.run_dir.to_string_lossy());
+    // The graphics card's render nodes, for running the models on the GPU
+    // (skipped by the sandbox when the folder doesn't exist).
+    rules.fs.push(("/dev/dri".into(), sandbox::READ | sandbox::WRITE_FILE));
+    let landlock = match sandbox::restrict(&rules) {
         Ok(0) => { eprintln!("nexa-mindd: kernel has no Landlock; running unconfined"); 0 }
         Ok(abi) => abi,
         Err(e) => die(&format!("Landlock: {e}")),
@@ -271,6 +277,14 @@ fn serve() -> ! {
     let speech = speech::Speech::new(cfg.clone(), sup.threads);
     let svc = Arc::new(Service { sup, eyes, speech, cfg, downloads: Default::default(), landlock, own_uid });
     eprintln!("nexa-mindd: listening on {} ({} threads, Landlock ABI {landlock})", sock.display(), svc.sup.threads);
+    // Find the GPU in the background, so the first question doesn't wait for it.
+    let probe = svc.cfg.clone();
+    std::thread::spawn(move || {
+        let found = gpu::devices(&probe);
+        let names: Vec<&str> = found.iter().map(|d| d.name.as_str()).collect();
+        eprintln!("nexa-mindd: {}", if names.is_empty() { "no GPU for the models; using the CPU".to_string() }
+                                   else { format!("models will run on the GPU: {}", names.join(", ")) });
+    });
     let reaper = svc.clone();
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(15));

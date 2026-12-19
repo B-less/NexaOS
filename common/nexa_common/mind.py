@@ -106,3 +106,23 @@ def available():
     """True when the service runs and its default chat model is installed."""
     st = status()
     return bool(st and st.get("default_model") in (st.get("installed") or []))
+
+
+def runs_on(st):
+    """Where the models run, in a sentence for Settings, from a status dict."""
+    threads = st.get("threads")
+    cpu = f"the processor ({threads} threads)" if threads else "the processor"
+    gpu = st.get("gpu") or {}
+    names = st.get("running_on") or []
+    if names:
+        return f"Runs on the graphics card ({', '.join(names)})."
+    if not gpu.get("enabled", True):
+        return f"Runs on {cpu}; the graphics card is turned off for it."
+    if gpu.get("failed"):
+        return f"Runs on {cpu}: the graphics card couldn't run the model, so it isn't tried again until an update."
+    devices = [d.get("name", "") for d in gpu.get("devices") or []]
+    if devices:
+        return f"Will run on the graphics card ({', '.join(devices)})."
+    if not gpu.get("checked", True):
+        return f"Runs on {cpu} (still looking for a graphics card)."
+    return f"Runs on {cpu}; no graphics card it can use was found."

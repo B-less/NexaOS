@@ -38,8 +38,8 @@ so the AI never makes the laptop feel slow.
 ## L1. Inference runtime
 
 **llama.cpp**, as packaged by Alpine (`llama.cpp`, `llama-server`,
-`libggml-cpu`, `libggml-vulkan`, `whisper.cpp`). No Python ML stack, no
-GPU drivers to ship: one C++ server, ~14 MB.
+`llama.cpp-cpu`, `llama.cpp-vulkan`, `whisper.cpp`). No Python ML stack:
+one C++ server, ~14 MB, plus the Vulkan back-end.
 
 - `llama-server` runs as the system service **`nexa-mind`**, as its own
   user, in its own cgroup, listening on a **Unix socket**
@@ -47,6 +47,27 @@ GPU drivers to ship: one C++ server, ~14 MB.
   port, so nothing on the network can reach it.
 - OpenAI-compatible API with **tool calling** (`--jinja`), **streaming**,
   and **embeddings** (a second, tiny embedding model on its own socket).
+- **On the graphics card when there is one.** At start-up nexa-mindd asks
+  `llama-server --list-devices` which Vulkan devices it can use (Mesa's
+  drivers: `anv` for Intel, `radv` for AMD, `nvk` for NVIDIA Turing (GTX
+  16xx / RTX 20xx) and newer; older NVIDIA cards have no Vulkan compute
+  driver here and stay on the CPU). With one, the chat and vision models
+  start with `--device Vulkan0 --gpu-layers auto`, and llama.cpp's `--fit`
+  puts as many layers on the card as its memory holds. Software renderers
+  (llvmpipe) are never counted: they are the CPU again, slower. Without a
+  GPU, `--device none --gpu-layers 0`.
+  - **If the GPU fails** to load the model (a driver bug, too little
+    memory), nexa-mindd writes `/var/lib/nexa-mind/gpu-failed` (the reason,
+    with the log saved as `llama-server.log.gpu-failed`), loads on the CPU
+    at once, and keeps to the CPU until llama.cpp or a Vulkan driver is
+    updated (the file records what was installed).
+  - `export NEXA_MIND_GPU=off` in `/etc/conf.d/nexa-mind` turns the GPU off.
+  - `/v1/status` reports `gpu` (devices found, enabled, failed, using) and
+    `running_on`; Settings → Assistant shows "Runs on the graphics card
+    (…)" or why it runs on the processor.
+  - Tested by `scripts/test-nexa-mind-gpu.sh`: a real Vulkan load (on
+    lavapipe, standing in for a GPU), a failing GPU falling back to the CPU
+    and staying there after a restart, and `NEXA_MIND_GPU=off`.
 - Settings chosen by a one-time **auto-tune** (`llama-bench` on first run,
   stored in `/var/lib/nexa-mind/tune.json`): threads = physical cores for
   generation, all threads for prompt processing, flash attention on, KV

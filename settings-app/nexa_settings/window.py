@@ -861,8 +861,8 @@ class SettingsWindow(Gtk.Window):
         if name in (st.get("installed") or []):
             state = {"idle": "ready (loads when you ask something)", "loading": "loading the model…",
                      "ready": "ready and loaded"}.get(st.get("state"), st.get("state"))
-            self._set_label(self.mind_status, f"{model.get('title', name)}: {state}. "
-                            f"Uses {st.get('threads')} CPU threads.", error=False)
+            self._set_label(self.mind_status, f"{model.get('title', name)}: {state}. " +
+                            mind.runs_on(st), error=False)
             self.mind_download.hide()
             self.mind_progress.hide()
         elif dl and dl["phase"] in ("Downloading", "Verifying"):
