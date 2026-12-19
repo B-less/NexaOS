@@ -103,13 +103,18 @@ The graphical app:
 - The ISO's SHA-256 matches `SHA256SUMS` beside it, when present — **stops
   before writing anything** if not.
 - **Never** writes to the disk Windows runs from (found three different ways;
-  if it cannot be found at all, every internal disk is blocked to be safe), or
-  to the disk the ISO itself is stored on. Both are re-checked the moment
+  if it cannot be found at all, every internal disk is blocked to be safe), to
+  the disk holding Windows' boot files (its EFI/system partition, which can be
+  on a *different* disk if Windows was installed with both connected), or to
+  the disk the ISO itself is stored on. Both are re-checked the moment
   before erasing.
 - Refuses a disk smaller than the image, and a disk that was swapped or
   unplugged since the list was made.
-- Locks and dismounts the disk's volumes so nothing else is writing to it, and
-  explains which program to close if a volume is in use.
+- Locks and dismounts the disk's volumes (and the disk itself) so nothing
+  else is writing to it, and names the volume and program to close if one is
+  in use. Writes the start of the disk (the new partition table) last, so
+  Windows can't mount NexaOS's partitions half-way, and retries a write that
+  Windows blocks because it mounted something again.
 - Clears a disk's "offline"/"read-only" flags for the write (not
   permanently), removes the old partition table including the backup GPT at
   the end of the disk, writes with sector-aligned, unbuffered I/O, flushes,
@@ -128,6 +133,26 @@ The graphical app is tested under Wine on every change
 a test ISO to a file-backed test disk and verifies it, and must refuse a
 wrong checksum, a disk that is too small, a `.xz` file and a non-ISO file
 without writing anything.
+
+## If writing fails with "Access is denied"
+
+The app runs as administrator and locks the disk's volumes, so this means
+something else in Windows blocked the raw write. The log says which:
+
+- **Controlled folder access is on** (Windows Security's ransomware
+  protection blocks unknown programs from writing to disks). Open Windows
+  Security → Virus & threat protection → Manage ransomware protection →
+  *Allow an app through Controlled folder access* → *Add an allowed app* →
+  choose `NexaOS-Installer.exe`, then click **Write NexaOS** again. Or turn
+  Controlled folder access off just while writing.
+- **Otherwise** it is usually antivirus software guarding disks' boot
+  sectors (look for "MBR", "boot sector" or "ransomware" protection and allow
+  the app), or a program still using the disk. You can also open Disk
+  Management, right-click each volume on that disk → *Delete Volume*, and
+  try again.
+
+A failed write leaves the chosen disk blank ("not initialized" in Disk
+Management); nothing on any other disk is touched. Just write again.
 
 ## After writing
 

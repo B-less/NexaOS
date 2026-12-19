@@ -89,6 +89,7 @@ typedef struct {
     LONGLONG  size;
     DWORD     sector;
     BOOL      isSystem;
+    int       sysWhy;                 /* 1 Windows, 2 Windows' boot files, 3 unknown */
     BOOL      isTest;
     wchar_t   volumes[1024];
     int       nvol;
@@ -194,37 +195,72 @@ static BOOL is_elevated(void) {
     return ok && el.TokenIsElevated;
 }
 
-/* Disk numbers that hold the volume containing 'path'. */
-static int disks_of_path(const wchar_t *path, DWORD *out, int max) {
-    wchar_t mount[MAX_PATH], vol[MAX_PATH];
-    if (!GetVolumePathNameW(path, mount, MAX_PATH)) return 0;
-    if (!GetVolumeNameForVolumeMountPointW(mount, vol, MAX_PATH)) return 0;
-    size_t l = wcslen(vol); if (l && vol[l-1] == L'\\') vol[l-1] = 0;
-    HANDLE h = CreateFileW(vol, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
-    if (h == INVALID_HANDLE_VALUE) return 0;
+/* Disk numbers a volume lives on, from an open volume handle: its extents,
+   or failing that its device number. */
+static int disks_of_volume(HANDLE h, DWORD *out, int max) {
     BYTE buf[sizeof(VOLUME_DISK_EXTENTS) + 32 * sizeof(DISK_EXTENT)];
     DWORD br = 0; int n = 0;
     if (DeviceIoControl(h, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, NULL, 0, buf, sizeof(buf), &br, NULL)) {
         VOLUME_DISK_EXTENTS *ve = (VOLUME_DISK_EXTENTS*)buf;
         for (DWORD i = 0; i < ve->NumberOfDiskExtents && n < max; i++) out[n++] = ve->Extents[i].DiskNumber;
     }
-    if (n == 0) {   /* second method */
+    if (n == 0) {
         STORAGE_DEVICE_NUMBER dn;
         if (DeviceIoControl(h, IOCTL_STORAGE_GET_DEVICE_NUMBER, NULL, 0, &dn, sizeof(dn), &br, NULL)
             && dn.DeviceType == FILE_DEVICE_DISK && max > 0) out[n++] = dn.DeviceNumber;
     }
+    return n;
+}
+
+static int disks_of_device(const wchar_t *dev, DWORD *out, int max) {
+    HANDLE h = CreateFileW(dev, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    int n = disks_of_volume(h, out, max);
     CloseHandle(h);
-    if (n == 0 && mount[0] && mount[1] == L':') {   /* third: \\.\C: */
+    return n;
+}
+
+/* Disk numbers that hold the volume containing 'path'. */
+static int disks_of_path(const wchar_t *path, DWORD *out, int max) {
+    wchar_t mount[MAX_PATH], vol[MAX_PATH];
+    if (!GetVolumePathNameW(path, mount, MAX_PATH)) return 0;
+    int n = 0;
+    if (GetVolumeNameForVolumeMountPointW(mount, vol, MAX_PATH)) {
+        size_t l = wcslen(vol); if (l && vol[l-1] == L'\\') vol[l-1] = 0;
+        n = disks_of_device(vol, out, max);
+    }
+    if (n == 0 && mount[0] && mount[1] == L':') {   /* \\.\C: */
         wchar_t dl[8]; swprintf(dl, 8, L"\\\\.\\%lc:", mount[0]);
-        h = CreateFileW(dl, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
-        if (h != INVALID_HANDLE_VALUE) {
-            STORAGE_DEVICE_NUMBER dn;
-            if (DeviceIoControl(h, IOCTL_STORAGE_GET_DEVICE_NUMBER, NULL, 0, &dn, sizeof(dn), &br, NULL)
-                && dn.DeviceType == FILE_DEVICE_DISK) out[n++] = dn.DeviceNumber;
-            CloseHandle(h);
-        }
+        n = disks_of_device(dl, out, max);
     }
     return n;
+}
+
+/* Disk numbers holding Windows' boot files: the "system partition" (the EFI
+   system partition, or the System Reserved partition on BIOS PCs). Setup
+   records it as an NT device path. When Windows was installed with two disks
+   connected it can sit on the *other* disk - erasing that disk would leave
+   Windows unable to start. */
+static int disks_of_boot_files(DWORD *out, int max) {
+    wchar_t nt[MAX_PATH]; DWORD sz = sizeof(nt);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SYSTEM\\Setup", L"SystemPartition", RRF_RT_REG_SZ, NULL, nt, &sz) != ERROR_SUCCESS)
+        return 0;
+    wchar_t dev[MAX_PATH + 32]; swprintf(dev, MAX_PATH + 32, L"\\\\?\\GLOBALROOT%ls", nt);
+    return disks_of_device(dev, out, max);
+}
+
+/* Windows Security's "Controlled folder access" (ransomware protection)
+   blocks unknown programs from writing to disks. 1 = on (2 = audit only). */
+static BOOL controlled_folder_access_on(void) {
+    static const wchar_t *keys[] = {
+        L"SOFTWARE\\Microsoft\\Windows Defender\\Windows Defender Exploit Guard\\Controlled Folder Access",
+        L"SOFTWARE\\Policies\\Microsoft\\Windows Defender\\Windows Defender Exploit Guard\\Controlled Folder Access" };
+    for (int i = 0; i < 2; i++) {
+        DWORD v = 0, sz = sizeof(v);
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, keys[i], L"EnableControlledFolderAccess", RRF_RT_REG_DWORD, NULL, &v, &sz) == ERROR_SUCCESS
+            && v == 1) return TRUE;
+    }
+    return FALSE;
 }
 
 static const wchar_t *bus_name(STORAGE_BUS_TYPE b) {
@@ -259,6 +295,7 @@ static void enumerate_disks(void) {
     wchar_t windir[MAX_PATH]; GetWindowsDirectoryW(windir, MAX_PATH);
     DWORD sys[32]; int nsys = disks_of_path(windir, sys, 32);
     g_sysKnown = nsys > 0;
+    DWORD bootd[32]; int nboot = disks_of_boot_files(bootd, 32);
 
     for (int i = 0; i < 64 && g_ndisks < MAX_DISKS; i++) {
         wchar_t p[64]; swprintf(p, 64, L"\\\\.\\PhysicalDrive%d", i);
@@ -307,8 +344,9 @@ static void enumerate_disks(void) {
         if (d->size <= 0) continue;   /* card reader with no card, etc. */
 
         swprintf(d->conn, 48, L"%ls, %ls", bus_name(bus), d->removable ? L"removable" : L"internal");
-        for (int k = 0; k < nsys; k++) if ((int)sys[k] == i) d->isSystem = TRUE;
-        if (!g_sysKnown && !d->removable) d->isSystem = TRUE;   /* fail safe */
+        for (int k = 0; k < nboot; k++) if ((int)bootd[k] == i) { d->isSystem = TRUE; d->sysWhy = 2; }
+        for (int k = 0; k < nsys; k++) if ((int)sys[k] == i) { d->isSystem = TRUE; d->sysWhy = 1; }
+        if (!g_sysKnown && !d->removable && !d->isSystem) { d->isSystem = TRUE; d->sysWhy = 3; }   /* fail safe */
         g_ndisks++;
     }
 
@@ -496,7 +534,8 @@ static void fill_list(void) {
         wchar_t num[16], size[32], status[48];
         if (d->isTest) wcscpy(num, L"test"); else swprintf(num, 16, L"%d", d->number);
         fmt_size(d->size, size, 32);
-        if (d->isSystem)                 wcscpy(status, g_sysKnown ? L"Windows - blocked" : L"Blocked (see log)");
+        if (d->isSystem)                 wcscpy(status, d->sysWhy == 1 ? L"Windows - blocked"
+                                                       : d->sysWhy == 2 ? L"Boot files - blocked" : L"Blocked (see log)");
         else if (isz && d->size < isz)   wcscpy(status, L"Too small");
         else                             wcscpy(status, L"OK to use");
 
@@ -525,6 +564,11 @@ static void refresh_disks(void) {
     }
     if (!g_sysKnown)
         log_append_ui(L"WARNING: could not work out which disk Windows is on, so every internal disk is blocked to keep Windows safe. Please report this.");
+    for (int i = 0; i < g_ndisks; i++) if (g_disks[i].sysWhy == 2) {
+        wchar_t m[300];
+        swprintf(m, 300, L"Note: disk %d holds the files Windows needs to start (its EFI/system partition), so it is blocked too, even though Windows itself is on another disk.", g_disks[i].number);
+        log_append_ui(m);
+    }
     SetWindowTextW(g_status, msg);
 }
 
@@ -538,12 +582,84 @@ typedef struct {
 
 static BOOL cancelled(void) { return g_cancelReq != 0; }
 
+/* Volumes this write holds locked (and dismounted). */
+typedef struct {
+    HANDLE  h[MAX_VOLS];
+    wchar_t dev[MAX_VOLS][64];
+    int     n;
+    int     fresh;      /* how many the last lock_volumes() call found */
+} Locks;
+
+/* Lock and dismount every volume currently on disk 'num' that isn't locked
+   yet. With 'report', a volume that can't be locked is an error (logged);
+   otherwise it is retried later. */
+static BOOL lock_volumes(int num, Locks *L, BOOL report) {
+    wchar_t vname[MAX_PATH];
+    L->fresh = 0;
+    HANDLE fv = FindFirstVolumeW(vname, MAX_PATH);
+    if (fv == INVALID_HANDLE_VALUE) return TRUE;
+    BOOL ok = TRUE;
+    do {
+        wchar_t dev[MAX_PATH]; wcscpy(dev, vname);
+        size_t l = wcslen(dev); if (l && dev[l-1] == L'\\') dev[l-1] = 0;
+        BOOL have = FALSE;
+        for (int i = 0; i < L->n; i++) if (!wcscmp(L->dev[i], dev)) have = TRUE;
+        if (have || L->n >= MAX_VOLS) continue;
+        DWORD dn[32]; int nd = disks_of_device(dev, dn, 32), on = 0;
+        for (int i = 0; i < nd; i++) if ((int)dn[i] == num) on = 1;
+        if (!on) continue;
+        L->fresh++;
+        wchar_t letters[64] = L""; DWORD need = 0; wchar_t names[512];
+        if (GetVolumePathNamesForVolumeNameW(vname, names, 512, &need) && names[0])
+            wcsncpy(letters, names, 63);
+        HANDLE vh = CreateFileW(dev, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+        if (vh == INVALID_HANDLE_VALUE) continue;   /* went away meanwhile */
+        DWORD br; BOOL locked = FALSE;
+        for (int t = 0; t < 20 && !locked; t++) {
+            locked = DeviceIoControl(vh, FSCTL_LOCK_VOLUME, NULL, 0, NULL, 0, &br, NULL);
+            if (!locked) Sleep(250);
+        }
+        if (!locked) {
+            DWORD e = GetLastError();
+            CloseHandle(vh);
+            if (report) {
+                wchar_t et[256]; win_error_text(e, et, 256);
+                ulog(L"ERROR: the volume %ls on this disk is in use and cannot be locked (%ls).", letters[0] ? letters : L"(no letter)", et);
+                ulog(L"  Close Explorer windows and programs using it (and make sure Windows' page file is not on it), then try again.");
+                ok = FALSE; break;
+            }
+            continue;
+        }
+        DeviceIoControl(vh, FSCTL_DISMOUNT_VOLUME, NULL, 0, NULL, 0, &br, NULL);
+        L->h[L->n] = vh; wcsncpy(L->dev[L->n], dev, 63); L->dev[L->n][63] = 0; L->n++;
+    } while (FindNextVolumeW(fv, vname, MAX_PATH));
+    FindVolumeClose(fv);
+    return ok;
+}
+
+static void unlock_volumes(Locks *L) {
+    for (int v = 0; v < L->n; v++) {
+        DWORD br; DeviceIoControl(L->h[v], FSCTL_UNLOCK_VOLUME, NULL, 0, NULL, 0, &br, NULL);
+        CloseHandle(L->h[v]);
+    }
+    L->n = 0;
+}
+
+static BOOL write_at(HANDLE h, LONGLONG off, const BYTE *b, DWORD len, DWORD *err) {
+    LARGE_INTEGER o; o.QuadPart = off; DWORD wr = 0;
+    if (SetFilePointerEx(h, o, NULL, FILE_BEGIN) && WriteFile(h, b, len, &wr, NULL) && wr == len) return TRUE;
+    *err = GetLastError();
+    if (!*err) *err = ERROR_WRITE_FAULT;
+    return FALSE;
+}
+
 static DWORD WINAPI write_thread(LPVOID param) {
     Job *job = (Job*)param;
     DiskInfo *d = &job->disk;
     int result = 1;
     HANDLE iso = INVALID_HANDLE_VALUE, disk = INVALID_HANDLE_VALUE;
-    HANDLE vols[MAX_VOLS]; int nlocked = 0;
+    Locks L; ZeroMemory(&L, sizeof(L));
+    BOOL diskLocked = FALSE;
     BYTE *buf = NULL, *buf2 = NULL;
     BCRYPT_ALG_HANDLE alg = NULL; BCRYPT_HASH_HANDLE hh = NULL;
     wchar_t et[512];
@@ -607,34 +723,19 @@ static DWORD WINAPI write_thread(LPVOID param) {
         DWORD sys[32]; int nsys = disks_of_path(windir, sys, 32);
         for (int k = 0; k < nsys; k++) if ((int)sys[k] == d->number) { ulog(L"ERROR: disk %d is the Windows disk. Refusing.", d->number); goto done; }
         if (nsys == 0 && !d->removable) { ulog(L"ERROR: cannot tell which disk Windows is on, so internal disks are refused."); goto done; }
+        DWORD bd[32]; int nb = disks_of_boot_files(bd, 32);
+        for (int k = 0; k < nb; k++) if ((int)bd[k] == d->number) {
+            ulog(L"ERROR: disk %d holds Windows' boot files (EFI/system partition). Refusing.", d->number); goto done;
+        }
         DWORD src[32]; int nsrc = disks_of_path(job->iso, src, 32);
         for (int k = 0; k < nsrc; k++) if ((int)src[k] == d->number) {
             ulog(L"ERROR: the ISO is stored on disk %d itself. Move the ISO to another disk first.", d->number); goto done;
         }
     }
 
-    /* --- lock and dismount the target's volumes --- */
-    if (!d->isTest) {
-        for (int v = 0; v < d->nvol; v++) {
-            HANDLE vh = CreateFileW(d->volDev[v], GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                    NULL, OPEN_EXISTING, 0, NULL);
-            if (vh == INVALID_HANDLE_VALUE) continue;   /* already gone */
-            DWORD br; BOOL locked = FALSE;
-            for (int t = 0; t < 20 && !locked; t++) {
-                locked = DeviceIoControl(vh, FSCTL_LOCK_VOLUME, NULL, 0, NULL, 0, &br, NULL);
-                if (!locked) Sleep(250);
-            }
-            if (!locked) {
-                win_error_text(GetLastError(), et, 512);
-                ulog(L"ERROR: a volume on this disk is in use and cannot be locked (%ls).", et);
-                ulog(L"  Close Explorer windows and programs using the disk, then try again.");
-                CloseHandle(vh); goto done;
-            }
-            DeviceIoControl(vh, FSCTL_DISMOUNT_VOLUME, NULL, 0, NULL, 0, &br, NULL);
-            vols[nlocked++] = vh;
-        }
-        if (nlocked) ulog(L"Locked and dismounted %d volume(s).", nlocked);
-    }
+    /* --- lock and dismount every volume on the target --- */
+    if (!d->isTest && !lock_volumes(d->number, &L, TRUE)) goto done;
+    if (L.n) ulog(L"Locked and dismounted %d volume(s).", L.n);
 
     /* --- open the target --- */
     disk = CreateFileW(d->path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
@@ -666,39 +767,84 @@ static DWORD WINAPI write_thread(LPVOID param) {
             else
                 ulog(L"WARNING: the disk is marked offline/read-only and the flags could not be cleared.");
         }
-        /* Remove the old partition table, and the backup GPT at the end. */
-        DeviceIoControl(disk, IOCTL_DISK_DELETE_DRIVE_LAYOUT, NULL, 0, NULL, 0, &br, NULL);
+        /* Raw access to the whole disk, and hold the disk itself locked so
+           Windows doesn't mount anything on it while it is being written. */
+        DeviceIoControl(disk, FSCTL_ALLOW_EXTENDED_DASD_IO, NULL, 0, NULL, 0, &br, NULL);
+        for (int t = 0; t < 10 && !diskLocked; t++) {
+            diskLocked = DeviceIoControl(disk, FSCTL_LOCK_VOLUME, NULL, 0, NULL, 0, &br, NULL);
+            if (!diskLocked) Sleep(200);
+        }
+
+        /* Remove the old partition table: turn the disk back into a blank
+           ("uninitialised") one, so Windows drops its volumes. */
+        CREATE_DISK cd; ZeroMemory(&cd, sizeof(cd)); cd.PartitionStyle = PARTITION_STYLE_RAW;
+        if (!DeviceIoControl(disk, IOCTL_DISK_CREATE_DISK, &cd, sizeof(cd), NULL, 0, &br, NULL))
+            DeviceIoControl(disk, IOCTL_DISK_DELETE_DRIVE_LAYOUT, NULL, 0, NULL, 0, &br, NULL);
+        DeviceIoControl(disk, IOCTL_DISK_UPDATE_PROPERTIES, NULL, 0, NULL, 0, &br, NULL);
+        /* Wait for its volumes to go away; lock any that are still there. */
+        for (int t = 0; t < 20; t++) {
+            Sleep(250);
+            if (!lock_volumes(d->number, &L, FALSE)) break;
+            if (L.fresh == 0 && t >= 3) break;
+        }
+        /* The backup GPT at the end of the disk. */
         LONGLONG tail = (d->size - 1024 * 1024) / sector * sector;
         if (tail > 0) {
             ZeroMemory(buf, 1024 * 1024);
-            LARGE_INTEGER off; off.QuadPart = tail; DWORD wr = 0;
-            DWORD len = (DWORD)(d->size - tail) / sector * sector;
-            if (SetFilePointerEx(disk, off, NULL, FILE_BEGIN)) WriteFile(disk, buf, len, &wr, NULL);
+            DWORD len = (DWORD)(d->size - tail) / sector * sector, e = 0;
+            if (!write_at(disk, tail, buf, len, &e)) {
+                win_error_text(e, et, 512);
+                ulog(L"WARNING: could not clear the end of the disk (%ls).", et);
+            }
         }
         ulog(L"Removed the old partition table.");
     }
 
-    /* --- write --- */
+    /* --- write ---
+       The first 4 MiB (which holds the new partition table) is written last,
+       so Windows doesn't spot NexaOS's partitions and mount them half-way. */
     {
         ulog(L"Writing...");
-        LARGE_INTEGER z; z.QuadPart = 0;
-        SetFilePointerEx(disk, z, NULL, FILE_BEGIN);
-        SetFilePointerEx(iso, z, NULL, FILE_BEGIN);
-        LONGLONG done = 0; DWORD t0 = GetTickCount();
-        for (;;) {
+        LONGLONG done = 0, nchunks = (isz + CHUNK - 1) / CHUNK; DWORD t0 = GetTickCount();
+        for (LONGLONG k = 1; k <= nchunks; k++) {
+            LONGLONG c = (k == nchunks) ? 0 : k;          /* chunk 0 goes last */
+            LONGLONG off = c * CHUNK;
             if (cancelled()) { result = 2; ulog(L"Cancelled. The disk is only partly written - write it again before using it."); goto done; }
             DWORD got = 0;
-            if (!ReadFile(iso, buf, CHUNK, &got, NULL)) {
+            LARGE_INTEGER o; o.QuadPart = off;
+            if (!SetFilePointerEx(iso, o, NULL, FILE_BEGIN) || !ReadFile(iso, buf, CHUNK, &got, NULL) || got == 0) {
                 win_error_text(GetLastError(), et, 512); ulog(L"ERROR: reading the ISO failed: %ls", et); goto done;
             }
-            if (got == 0) break;
             DWORD towrite = got;
             if (towrite % sector) { DWORD pad = sector - towrite % sector; ZeroMemory(buf + towrite, pad); towrite += pad; }
-            DWORD wr = 0;
-            if (!WriteFile(disk, buf, towrite, &wr, NULL) || wr != towrite) {
-                DWORD e = GetLastError(); win_error_text(e, et, 512);
-                wchar_t at[32]; fmt_size(done, at, 32);
-                ulog(L"ERROR: write failed at %ls: %ls. %ls", at, et, explain(e)); goto done;
+            DWORD e = 0; BOOL ok = FALSE;
+            for (int t = 0; t < 4 && !ok; t++) {
+                ok = write_at(disk, off, buf, towrite, &e);
+                if (ok || d->isTest || (e != ERROR_ACCESS_DENIED && e != ERROR_SHARING_VIOLATION && e != ERROR_LOCK_VIOLATION)) break;
+                /* Windows may have mounted something on the disk again: lock it and retry. */
+                Sleep(500);
+                lock_volumes(d->number, &L, FALSE);
+            }
+            if (!ok) {
+                win_error_text(e, et, 512);
+                wchar_t at[32]; fmt_size(off, at, 32);
+                ulog(L"ERROR: write failed at %ls: %ls.", at, et);
+                if (e == ERROR_ACCESS_DENIED) {
+                    if (controlled_folder_access_on()) {
+                        ulog(L"  Windows Security's \"Controlled folder access\" is ON, and it blocks programs from writing to disks.");
+                        ulog(L"  Fix: Windows Security > Virus & threat protection > Manage ransomware protection >");
+                        ulog(L"  Allow an app through Controlled folder access > Add an allowed app > choose NexaOS-Installer.exe,");
+                        ulog(L"  then click Write again. (Or turn Controlled folder access off just while writing.)");
+                    } else {
+                        ulog(L"  Windows refused the write even though the disk's volumes were locked. This is usually");
+                        ulog(L"  antivirus software guarding disks' boot sectors (look for \"MBR\", \"boot sector\" or");
+                        ulog(L"  \"ransomware\" protection and allow NexaOS-Installer.exe), or a program still using the disk.");
+                        ulog(L"  Also try: Disk Management > right-click each volume on this disk > Delete Volume, then Write again.");
+                    }
+                } else {
+                    ulog(L"  %ls", explain(e));
+                }
+                goto done;
             }
             done += got;
             DWORD ms = GetTickCount() - t0; if (!ms) ms = 1;
@@ -755,11 +901,12 @@ static DWORD WINAPI write_thread(LPVOID param) {
 done:
     if (hh) BCryptDestroyHash(hh);
     if (alg) BCryptCloseAlgorithmProvider(alg, 0);
-    if (disk != INVALID_HANDLE_VALUE) CloseHandle(disk);
-    for (int v = 0; v < nlocked; v++) {
-        DWORD br; DeviceIoControl(vols[v], FSCTL_UNLOCK_VOLUME, NULL, 0, NULL, 0, &br, NULL);
-        CloseHandle(vols[v]);
+    if (disk != INVALID_HANDLE_VALUE) {
+        DWORD br;
+        if (diskLocked) DeviceIoControl(disk, FSCTL_UNLOCK_VOLUME, NULL, 0, NULL, 0, &br, NULL);
+        CloseHandle(disk);
     }
+    unlock_volumes(&L);
     if (iso != INVALID_HANDLE_VALUE) CloseHandle(iso);
     if (buf) VirtualFree(buf, 0, MEM_RELEASE);
     if (buf2) VirtualFree(buf2, 0, MEM_RELEASE);
@@ -797,7 +944,11 @@ static void start_write(BOOL noConfirm) {
     if (sig == 1) { refuse(L"The ISO file cannot be read.", L"NexaOS Installer", MB_ICONERROR); return; }
     if (sig == 2) { refuse(L"That is a compressed .xz file.\n\nDecompress it to NexaOS-*.iso first (for example with 7-Zip), then choose the .iso.", L"NexaOS Installer", MB_ICONERROR); return; }
     if (sig == 3) { refuse(L"That file is not an ISO image. Choose the NexaOS .iso file.", L"NexaOS Installer", MB_ICONERROR); return; }
-    if (d->isSystem) { refuse(L"That is the disk Windows is running from. It cannot be used.", L"Blocked", MB_ICONERROR); return; }
+    if (d->isSystem) {
+        refuse(d->sysWhy == 2 ? L"That disk holds the files Windows needs to start (its EFI/system partition). Erasing it would stop Windows from booting, so it cannot be used."
+                              : L"That is the disk Windows is running from. It cannot be used.", L"Blocked", MB_ICONERROR);
+        return;
+    }
     LONGLONG isz = 0; file_size(iso, &isz);
     if (isz > d->size) { refuse(L"That disk is smaller than the NexaOS image.", L"Too small", MB_ICONERROR); return; }
 
