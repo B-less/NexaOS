@@ -719,8 +719,24 @@ start_pre() {
     checkpath -d -m 0700 -o nexa-mind:nexa-mind /var/lib/nexa-mind /var/lib/nexa-mind/models
     checkpath -f -m 0640 -o nexa-mind:nexa-mind /var/log/nexa-mind.log
 }
+
+# The model servers (llama-server, the voice) are children of nexa-mindd and
+# outlive it when only nexa-mindd is stopped; nothing else runs as this user.
+stop_post() {
+    pkill -TERM -u nexa-mind 2>/dev/null
+    sleep 1
+    pkill -KILL -u nexa-mind 2>/dev/null
+    return 0
+}
 MIND_EOF
     chmod +x "$MNT_DIR/etc/init.d/nexa-mind"
+    mkdir -p "$MNT_DIR/etc/conf.d"
+    cat > "$MNT_DIR/etc/conf.d/nexa-mind" << 'MINDCONF_EOF'
+# Settings for the Nexa Mind service (rc-service nexa-mind restart to apply).
+
+# Run the AI models on the processor only, never on the graphics card:
+#export NEXA_MIND_GPU=off
+MINDCONF_EOF
     ln -sf /etc/init.d/nexa-mind "$MNT_DIR/etc/runlevels/default/nexa-mind"
 
     echo "[*] Generating the system broker service (nexa-brokerd)..."

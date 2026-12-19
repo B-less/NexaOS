@@ -61,7 +61,7 @@ one C++ server, ~14 MB, plus the Vulkan back-end.
     with the log saved as `llama-server.log.gpu-failed`), loads on the CPU
     at once, and keeps to the CPU until llama.cpp or a Vulkan driver is
     updated (the file records what was installed).
-  - `export NEXA_MIND_GPU=off` in `/etc/conf.d/nexa-mind` turns the GPU off.
+  - `export NEXA_MIND_GPU=off` in `/etc/conf.d/nexa-mind` (the line is there, commented out) turns the GPU off.
   - `/v1/status` reports `gpu` (devices found, enabled, failed, using) and
     `running_on`; Settings → Assistant shows "Runs on the graphics card
     (…)" or why it runs on the processor.
