@@ -14,13 +14,17 @@ All of these do the same thing; pick whichever suits you. The graphical app is
 the easiest.
 
 1. **`NexaOS-Installer.exe` (graphical app)** — built from
-   `installer/windows/gui/build-gui.sh`. A single native Windows program (no
-   .NET or anything else to install). Double-click it, approve the
-   administrator prompt, then: pick the ISO (or leave it blank to use one in
-   Downloads), click the disk in the list — which shows each disk's **volumes
-   and drive letters** so you can spot the right one — and click **Write
-   NexaOS**. A progress bar and log show what is happening; it confirms before
-   erasing and verifies the write when done.
+   `installer/windows/gui/build-gui.sh`. A single native Windows program: no
+   .NET, no PowerShell, nothing else to install. It reads and writes disks with
+   Windows' own disk functions, so **every physical disk is listed** — USB
+   sticks, internal SATA/NVMe disks, and empty or never-initialised disks —
+   with its model, size, connection, **volumes (drive letters, labels,
+   filesystems)** and a status. Double-click it, approve the administrator
+   prompt, pick the ISO (it finds `NexaOS-*.iso` beside the app or in
+   Downloads by itself), click the disk, click **Write NexaOS**. A progress bar
+   (with speed and time left), a log and a **Cancel** button show what is
+   happening; it confirms before erasing (twice for an internal disk) and
+   verifies the write byte-for-byte when done.
 2. **`NexaOS-Installer.exe` (console version)** — built from
    `installer/windows/exe/build-exe.sh`. Same checks, text prompts instead of
    a window. Good as a fallback.
@@ -82,22 +86,39 @@ to the USB, boot it, then use the Installer to install onto the internal disk.
 
 ## What it checks (so it can't quietly do the wrong thing)
 
-- Runs only on Windows, only as Administrator, only with the Storage module.
-- The ISO exists, is readable, is a plain `.iso` (not `.xz`), and is big enough.
-- The ISO's SHA-256 matches, when a checksum is available — **aborts before
-  writing** if not.
-- Lists disks with model, size, bus, kind **and their volumes (drive letters
-  and labels)**; colours the Windows disk red.
-- **Never** targets the system/boot disk, and re-checks that right before
-  erasing. Only offers removable disks unless you pass `-AllowFixedDisk`.
-- Refuses a disk smaller than the ISO, and handles write-protected disks.
-- Requires a typed `ERASE <n>` confirmation (unless `-Yes`), showing the drive
-  letters that will be lost.
-- Takes the disk offline for exclusive access, pads the final write to the
-  sector size, flushes to hardware, then **reads the disk back and compares
-  SHA-256 to the ISO** — a failed verify is reported loudly.
-- On any error it tries to bring the disk back online rather than leave it
-  stuck offline.
+The graphical app:
+
+- Warns if it is not running as administrator.
+- The ISO exists, is readable, is a real ISO image (checks the ISO 9660
+  signature), is not a still-compressed `.xz`, and is not a truncated download.
+- The ISO's SHA-256 matches `SHA256SUMS` beside it, when present — **stops
+  before writing anything** if not.
+- **Never** writes to the disk Windows runs from (found three different ways;
+  if it cannot be found at all, every internal disk is blocked to be safe), or
+  to the disk the ISO itself is stored on. Both are re-checked the moment
+  before erasing.
+- Refuses a disk smaller than the image, and a disk that was swapped or
+  unplugged since the list was made.
+- Locks and dismounts the disk's volumes so nothing else is writing to it, and
+  explains which program to close if a volume is in use.
+- Clears a disk's "offline"/"read-only" flags for the write (not
+  permanently), removes the old partition table including the backup GPT at
+  the end of the disk, writes with sector-aligned, unbuffered I/O, flushes,
+  then **reads the whole image back and compares it byte-for-byte**, reporting
+  the first differing byte if the disk is faulty.
+- Plain-English messages for write-protected disks, disks in use, unplugged
+  disks and hardware read/write errors.
+- Asks before quitting while writing, and never leaves volumes locked.
+
+The console and PowerShell versions run the same kind of checks through
+Windows' Storage module (only removable disks unless `-AllowFixedDisk`; typed
+`ERASE <n>` confirmation unless `-Yes`; SHA-256 read-back verify).
+
+The graphical app is tested under Wine on every change
+(`gui/test-gui-wine.sh`, run by the "Build Windows tools" workflow): it writes
+a test ISO to a file-backed test disk and verifies it, and must refuse a
+wrong checksum, a disk that is too small, a `.xz` file and a non-ISO file
+without writing anything.
 
 ## After writing
 

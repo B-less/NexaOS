@@ -2,7 +2,9 @@ name: Build Windows tools
 
 # Cross-builds the two NexaOS Windows installers (the graphical app and the
 # console version) with MinGW-w64 on a Linux runner - no Windows runner needed
-# - and uploads them as a downloadable artifact with checksums.
+# - tests the graphical app under Wine (write + verify against a test disk,
+# and that bad inputs are refused), then uploads them as a downloadable
+# artifact with checksums.
 #
 # Runs when anything under installer/windows (or this workflow) changes on the
 # development branch, or on demand from the Actions tab.
@@ -26,7 +28,7 @@ jobs:
   build:
     name: Cross-build the installers (MinGW)
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -48,6 +50,21 @@ jobs:
           ls -lh windist
           file windist/*.exe
           cat windist/SHA256SUMS
+
+      - name: Test the graphical installer under Wine
+        run: |
+          set -eu
+          sudo apt-get install -y -q --no-install-recommends wine64 xvfb imagemagick xz-utils
+          sh installer/windows/gui/test-gui-wine.sh "$PWD/windist/NexaOS-Installer.exe" "$PWD/gui-screenshot.png"
+
+      - name: Upload the test screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-screenshot
+          path: gui-screenshot.png
+          retention-days: 14
+          if-no-files-found: ignore
 
       - name: Upload installers artifact
         uses: actions/upload-artifact@v4
