@@ -85,6 +85,23 @@ check("tidying gets the plan/apply tools, and 'downloads' doesn't look like 'loa
 check("topics add up over the conversation, capped",
       {"get_network_info", "set_volume"} <= route("check my wifi", "now turn the volume up")
       and all(len(tools.local_tools_for([q])) <= tools.LOCAL_MAX for q in ["open the app, tidy, wifi, volume, hot, undo, window, copy"]))
+web = lambda *said: "web_search" in tools.local_tools_for(list(said))
+check("web questions get the web tools, however they're worded",
+      all(web(q) for q in ["use the internet to find the price of bitcoin", "who won the champions league final?",
+                           "find information about Kwame Nkrumah", "search online for cheap laptops",
+                           "what's happening in Accra today?"]))
+check("an app task earlier in the chat doesn't take the web tools away (they vanished after 'turn on dark mode')",
+      web("open settings and turn on dark mode", "now search the web for Alpine Linux news"))
+check("a web question in an app task gets both", web("search the web and pick the best phone")
+      and "press_element" in tools.local_tools_for(["search the web and pick the best phone"]))
+check("a long chat doesn't push the latest question's tools past the cap",
+      web("tidy my downloads", "how loud is it", "open firefox", "is it hot", "undo that", "close the window",
+          "copy x", "remind me", "search the web for nexaos"))
+check("'information' and 'formula' are not 'form' (no app tools)",
+      "press_element" not in tools.local_tools_for(["find information about Ghana"])
+      and "press_element" not in tools.local_tools_for(["what is the formula for water?"]))
+check("'turn off' a switch in an app never offers the shut-down tools",
+      "poweroff_system" not in tools.local_tools_for(["open settings and turn off glass windows"]))
 
 import nexa_ai.tools as T
 T._wifi = lambda: type("W", (), {"status": staticmethod(lambda: {"connected_to": "HomeNet"})})

@@ -1409,7 +1409,9 @@ LOCAL_TOPICS = (
     (("notif", "remind"),
      ("send_notification",)),
     (("search", "web", "google", "look up", "website", "http", "www", "news", "latest", "price", "who is", "who was",
-      "wikipedia", "wiki", "tell me about", "what happened", "download "),
+      "who won", "who are", "wikipedia", "wiki", "tell me about", "what happened", "happening", "download ", "internet",
+      "online", "browse", "find information", "information about", "info about", "find out", "look for", "score",
+      "result", "current", "recent", "today's", "this week", "this year", "when is", "when was", "how old is"),
      ("web_search", "read_webpage", "wikipedia_summary", "download_file")),
     (("weather", "rain", "temperature outside", "forecast", "sunny", "cold", "umbrella"),
      ("get_weather",)),
@@ -1461,20 +1463,56 @@ LOCAL_SCREEN = ("list_installed_apps", "launch_app", "screen_elements", "press_e
 LOCAL_TOOLS = LOCAL_CORE + tuple(t for _, names in LOCAL_TOPICS for t in names) + LOCAL_SCREEN
 
 
+def _says(words, text):
+    # At the start of a word: "load" must not match "downloads".
+    # A trailing space in a keyword means a whole word ("download " but
+    # not "downloads"); a leading non-letter means anywhere (" to km", "%").
+    return any(re.search(r"\b" + re.escape(w), text + " ") if w[0].isalnum() else w in text for w in words)
+
+
 def local_tools_for(texts):
     """The tools for the on-device model, from what the user has said in this
     conversation. Union over the whole conversation, so the set (and the
-    model's cached prompt) stays stable from one turn to the next."""
+    model's cached prompt) stays stable from one turn to the next.
+
+    The latest message decides what can't be lost: an app task ("turn on
+    dark mode") earlier in the chat doesn't take the other tools away from
+    a later question, and in a long chat the latest question's tools are
+    kept when the list has to be cut to LOCAL_MAX."""
+    texts = [t for t in texts if t]
+    latest = texts[-1].lower() if texts else ""
     said = " ".join(texts).lower()
-    if any(w in said + " " for w in LOCAL_SCREEN_WORDS):
-        return LOCAL_SCREEN
-    chosen = list(LOCAL_CORE)
-    for words, names in LOCAL_TOPICS:
-        # At the start of a word: "load" must not match "downloads".
-        # A trailing space in a keyword means a whole word ("download " but
-        # not "downloads"); a leading non-letter means anywhere (" to km", "%").
-        if any(re.search(r"\b" + re.escape(w), said + " ") if w[0].isalnum() else w in said for w in words):
+    now = [names for words, names in LOCAL_TOPICS if _says(words, latest)]
+    # Whole words: "information" and "formula" are not "form".
+    if any(re.search(r"\b" + re.escape(w) + r"\b", said) for w in LOCAL_SCREEN_WORDS):
+        # Working inside an app: only those tools (the small model chooses
+        # far better among few), plus whatever else this message needs
+        # ("turn on Wi-Fi", "search the web and pick the best one"); a
+        # follow-up ("now do the same for glass windows") stays in the app.
+        chosen = list(LOCAL_SCREEN)
+        # Topics from the rest of the message: in "turn off glass windows",
+        # "turn off" is a switch in an app, not the shut-down tools.
+        rest = latest
+        for w in LOCAL_SCREEN_WORDS:
+            rest = re.sub(r"\b" + re.escape(w) + r"\b", " ", rest)
+        for names in [names for words, names in LOCAL_TOPICS if _says(words, rest)]:
+            # Not the window tools: "glass windows" is a setting, and beside
+            # them the small model called focus_window instead (measured).
+            if "focus_window" in names:
+                continue
             chosen += [n for n in names if n not in chosen]
+        return tuple(chosen[:LOCAL_MAX])
+    matched = [names for words, names in LOCAL_TOPICS if _says(words, said)]
+
+    def build(groups):
+        chosen = list(LOCAL_CORE)
+        for names in groups:
+            chosen += [n for n in names if n not in chosen]
+        return chosen
+    chosen = build(matched)
+    if len(chosen) > LOCAL_MAX:
+        # Too many for one prompt: this question's tools first.
+        chosen = build(now + [g for g in matched if g not in now])
     return tuple(chosen[:LOCAL_MAX])
 
 

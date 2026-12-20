@@ -71,6 +71,26 @@ for question, tool, must_say in cases:
     assert must_say is None or must_say in answer, "expected " + must_say + " in the answer"
     print("ok  used", tool)
 PY
+echo "--- questions that need the internet make it search (the search itself may fail offline)"
+cd /src/nexa-ai && PYTHONPATH=/src/nexa-ai:/src/common python3 - <<PY
+from nexa_ai import agent
+cases = [
+    ([], "Who won the champions league final this year?"),
+    ([], "What is the price of bitcoin right now?"),
+    # An app task earlier in the chat used to take the web tools away.
+    ([{"role": "user", "content": "open settings and turn on dark mode"},
+      {"role": "assistant", "content": "Done, dark mode is on."}],
+     "Now search the web for the latest Alpine Linux release."),
+]
+for hist, q in cases:
+    ev = []
+    agent.run(None, None, q, False, True, lambda *a: True, lambda *a, **k: None, lambda k, p: ev.append((k, p)),
+              history=hist, backend="local")
+    calls = [p["name"] for k, p in ev if k == "tool_call"]
+    print("Q:", q, "->", calls)
+    assert any(c in ("web_search", "read_webpage", "wikipedia_summary") for c in calls), "did not search: " + q
+    print("ok  searched")
+PY
 echo "--- unload"
 $M status >/dev/null && echo "{}" > /dev/null
 python3 -c "
