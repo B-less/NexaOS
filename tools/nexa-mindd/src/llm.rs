@@ -140,6 +140,13 @@ impl Supervisor {
             // As many layers as fit (llama-server's --fit is on by default).
             let ids: Vec<&str> = devices.iter().map(|d| d.id.as_str()).collect();
             args.extend([s("--device"), ids.join(","), s("--gpu-layers"), s("auto")]);
+            // The desktop draws with the same card, and gets it only between
+            // two pieces of the model's work: smaller pieces (128 tokens of
+            // a prompt, not 512) keep the mouse and windows moving while a
+            // long prompt is read. And while the card works, the CPU threads
+            // sleep instead of spinning (llama.cpp polls by default), so
+            // they don't take the processor from the desktop either.
+            args.extend([s("--ubatch-size"), s("128"), s("--poll"), s("0")]);
         }
         args
     }
@@ -298,6 +305,9 @@ mod tests {
         let after = |flag: &str| on[on.iter().position(|a| a == flag).unwrap() + 1].clone();
         assert_eq!(after("--device"), "Vulkan0,Vulkan1");
         assert_eq!(after("--gpu-layers"), "auto", "as many layers as fit in the card's memory");
+        assert_eq!(after("--ubatch-size"), "128", "short pieces of GPU work, so the desktop gets the card in between");
+        assert_eq!(after("--poll"), "0", "CPU threads sleep while the card works");
+        assert!(!args.contains(&"--poll".to_string()), "on the CPU, llama.cpp's own polling stays");
     }
 
     #[test]
