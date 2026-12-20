@@ -82,8 +82,10 @@ static int ll_add(int ruleset, const char *path, uint64_t access, uint64_t handl
 static int confine(char **read_paths, int n_read, char **write_paths, int n_write)
 {
     long abi = syscall(444 /* landlock_create_ruleset */, NULL, 0, 1U /* VERSION */);
-    if (abi < 1)
-        return 0;
+    if (abi < 1) {
+        errno = ENOSYS;
+        return -1;
+    }
     uint64_t handled = LL_ALL_V1 | (abi >= 2 ? LL_REFER : 0) | (abi >= 3 ? LL_TRUNCATE : 0);
     struct ll_ruleset_attr attr = { handled };
     int rs = syscall(444, &attr, sizeof attr, 0);

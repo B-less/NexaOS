@@ -287,7 +287,7 @@ fn confine(a: &Access) -> Result<(), String> {
     let mut rules: Vec<(String, u64)> = vec![("/etc/localtime".into(), sandbox::READ), ("/usr/share/zoneinfo".into(), sandbox::READ)];
     rules.extend(a.read.iter().map(|p| (lossy(p), sandbox::READ)));
     rules.extend(a.write.iter().map(|p| (lossy(p), sandbox::READ_WRITE | sandbox::MAKE_SYM)));
-    sandbox::restrict(&sandbox::Rules { fs: rules, connect_ports: vec![], any_network: false })
+    sandbox::restrict_required(&sandbox::Rules { fs: rules, connect_ports: vec![], any_network: false })
         .map(|_| ()).map_err(|e| format!("couldn't confine myself: {e}"))
 }
 

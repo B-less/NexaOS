@@ -211,15 +211,16 @@ pub fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 /// Bytes free for us on the drive holding `dir`.
-pub fn free_bytes(dir: &Path) -> u64 {
-    let Ok(c) = CString::new(dir.as_os_str().as_bytes()) else { return u64::MAX };
+pub fn free_bytes(dir: &Path) -> io::Result<u64> {
+    let c = CString::new(dir.as_os_str().as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains a NUL byte"))?;
     // SAFETY: zeroed is a valid statvfs; statvfs fills it.
     let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
     // SAFETY: c is a valid C string and st a valid out-pointer.
     if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 {
-        return u64::MAX;
+        return Err(io::Error::last_os_error());
     }
-    (st.f_bavail as u64).saturating_mul(st.f_frsize as u64)
+    Ok((st.f_bavail as u64).saturating_mul(st.f_frsize as u64))
 }
 
 /// Progress lines on stdout, at most ~7 a second.
@@ -483,7 +484,7 @@ pub fn extract(archive: &Path, dest_dir: &Path, prog: &mut Progress) -> io::Resu
     let kind = sniff(archive)?;
     let file_name = archive.file_name().unwrap_or(OsStr::new("Archive"));
     let base = stem(file_name);
-    let free = free_bytes(dest_dir);
+    let free = free_bytes(dest_dir)?;
     let mut budget = Budget::new(free.saturating_sub(free / 20 + (64 << 20)));
     let mut hidden = OsString::from(".");
     hidden.push(&base);
@@ -960,6 +961,16 @@ mod tests {
         let r = flate2::read::MultiGzDecoder::new(File::open(d.join("zeros.bin.gz")).unwrap());
         let e = extract_stream(r, OsStr::new("zeros.bin"), &staging, &mut budget, &mut quiet(), &n).unwrap_err();
         assert!(e.to_string().contains("doesn't fit"), "{e}");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn free_space_errors_are_not_treated_as_unlimited() {
+        let d = tmp();
+        assert!(free_bytes(&d).unwrap() > 0);
+        let missing = d.join("does-not-exist");
+        assert!(free_bytes(&missing).is_err());
+        assert_eq!(free_bytes(Path::new("\0")).unwrap_err().kind(), io::ErrorKind::InvalidInput);
         fs::remove_dir_all(&d).unwrap();
     }
 
