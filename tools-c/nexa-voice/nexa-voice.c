@@ -50,9 +50,11 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define W 520
-#define H 176
-#define HELIX_H 124
+/* The panel above the bottom edge: small enough not to cover what you are
+ * working on (it was 520 x 176), with two lines of caption under the helix. */
+#define W 400
+#define H 136
+#define HELIX_H 88
 #define LISTEN_RATE 16000
 #define MAX_TEXT (64 * 1024)
 
