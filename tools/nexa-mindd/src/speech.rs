@@ -46,6 +46,21 @@ pub struct Speech {
     /// One recording heard at a time (whisper uses every core).
     ears: Mutex<()>,
     serial: AtomicU64,
+    /// Where hearing runs: decided once by timing the GPU against the CPU.
+    ears_on: Mutex<EarsOn>,
+}
+
+/// Where speech recognition runs.
+#[derive(Clone, Debug, PartialEq)]
+pub enum EarsOn {
+    /// Not decided yet (or no GPU): the CPU.
+    Unknown,
+    /// Being timed on the GPU and the CPU: the CPU meanwhile.
+    Checking,
+    /// The GPU with this device index (faster there).
+    Gpu(usize, String),
+    /// The CPU, and why not the GPU.
+    Cpu(String),
 }
 
 /// Why a request couldn't be answered: HTTP status and a message.
@@ -53,7 +68,7 @@ pub type Refusal = (u16, String);
 
 impl Speech {
     pub fn new(cfg: Config, threads: usize) -> Speech {
-        Speech { cfg, threads, voice: Mutex::new(None), last_used: Mutex::new(Instant::now()), ears: Mutex::new(()), serial: AtomicU64::new(0) }
+        Speech { cfg, threads, voice: Mutex::new(None), last_used: Mutex::new(Instant::now()), ears: Mutex::new(()), serial: AtomicU64::new(0), ears_on: Mutex::new(EarsOn::Unknown) }
     }
 
     pub fn speak_args(&self, m: &Model) -> Vec<String> {
@@ -196,19 +211,95 @@ impl Speech {
         result
     }
 
-    pub fn whisper_args(&self, m: &Model, file: &std::path::Path) -> Vec<String> {
-        vec![
+    /// Where hearing runs now, for /v1/status: ("gpu" | "cpu" | "checking", why).
+    pub fn ears_status(&self) -> (&'static str, String) {
+        match &*self.ears_on.lock().unwrap() {
+            EarsOn::Gpu(_, why) => ("gpu", why.clone()),
+            EarsOn::Cpu(why) => ("cpu", why.clone()),
+            EarsOn::Checking => ("checking", "timing the graphics card against the processor".into()),
+            EarsOn::Unknown => ("cpu", "no graphics card for it".into()),
+        }
+    }
+
+    /// Times whisper once on the GPU and once on the CPU (a silent 2 s
+    /// recording: whisper works on a 30 s window either way, so it is a fair
+    /// test) and keeps the faster. The first GPU run also compiles its
+    /// shaders into the cache, which is why it gets a long time limit and
+    /// runs at service start, not while someone waits for an answer. An old
+    /// card at low clocks can lose to the processor; then the CPU it is.
+    pub fn choose_ears(&self) {
+        let Some(m) = catalog::find(catalog::DEFAULT_LISTEN) else { return };
+        let Some(gpu) = crate::gpu::to_use(&self.cfg).into_iter().next() else { return };
+        if !models::is_installed(&self.cfg, m) {
+            return; // decided at the next start, once it is downloaded
+        }
+        let Some(dev) = gpu.id.trim_start_matches(|c: char| !c.is_ascii_digit()).parse::<usize>().ok() else { return };
+        *self.ears_on.lock().unwrap() = EarsOn::Checking;
+        let file = self.cfg.private_dir().join(format!("ears-check-{}.wav", std::process::id()));
+        let wav = silence_wav(32_000);
+        if std::fs::write(&file, &wav).is_err() {
+            *self.ears_on.lock().unwrap() = EarsOn::Cpu("couldn't test the graphics card".into());
+            return;
+        }
+        let _one = self.ears.lock().unwrap();
+        let time = |gpu: Option<usize>, limit: f64| -> Result<f64, Refusal> {
+            let t = Instant::now();
+            self.whisper_on(m, &file, 2.0, gpu, limit).map(|_| t.elapsed().as_secs_f64())
+        };
+        // Twice on the GPU: the first run compiles the shaders.
+        let on_gpu = time(Some(dev), 600.0).and_then(|_| time(Some(dev), 120.0));
+        let on_cpu = time(None, 120.0);
+        std::fs::remove_file(&file).ok();
+        let choice = match (on_gpu, on_cpu) {
+            (Ok(g), Ok(c)) if g < c => EarsOn::Gpu(dev, format!("faster on {} ({g:.1} s, the processor {c:.1} s)", gpu.name)),
+            (Ok(g), Ok(c)) => EarsOn::Cpu(format!("faster on the processor ({c:.1} s, {} {g:.1} s)", gpu.name)),
+            (Ok(_), Err(_)) => EarsOn::Gpu(dev, format!("on {}", gpu.name)),
+            (Err(e), _) => EarsOn::Cpu(format!("{} couldn't run it ({})", gpu.name, e.1)),
+        };
+        eprintln!("nexa-mindd: speech recognition: {:?}", choice);
+        *self.ears_on.lock().unwrap() = choice;
+    }
+
+    /// whisper-cli's arguments; `gpu`: the device index to hear on (the
+    /// GPU nexa-mindd found, see gpu.rs), or None for the CPU only.
+    pub fn whisper_args(&self, m: &Model, file: &std::path::Path, gpu: Option<usize>) -> Vec<String> {
+        let mut args: Vec<String> = vec![
             "-m".into(), models::path(&self.cfg, m).to_string_lossy().into(),
             "-f".into(), file.to_string_lossy().into(),
             "-l".into(), "en".into(),
             "-t".into(), self.threads.to_string(),
-            "-nt".into(), "-np".into(), "-sns".into(), "-ng".into(),
-        ]
+            "-nt".into(), "-np".into(), "-sns".into(),
+        ];
+        match gpu {
+            Some(i) => args.extend(["-dev".into(), i.to_string()]),
+            None => args.push("-ng".into()),
+        }
+        args
     }
 
     fn run_whisper(&self, m: &Model, file: &std::path::Path, secs: f64) -> Result<String, Refusal> {
+        // Generous: a slow laptop hears about five times faster than speech.
+        let limit = 30.0 + secs * 2.0;
+        let on = self.ears_on.lock().unwrap().clone();
+        match on {
+            EarsOn::Gpu(dev, _) => match self.whisper_on(m, file, secs, Some(dev), limit) {
+                Err(e) => {
+                    // Didn't work on the card: hear on the CPU now and from now on.
+                    eprintln!("nexa-mindd: speech recognition failed on the GPU ({}); using the CPU", e.1);
+                    *self.ears_on.lock().unwrap() = EarsOn::Cpu(format!("the graphics card failed ({})", e.1));
+                    self.whisper_on(m, file, secs, None, limit)
+                }
+                ok => ok,
+            },
+            _ => self.whisper_on(m, file, secs, None, limit),
+        }
+    }
+
+    fn whisper_on(&self, m: &Model, file: &std::path::Path, _secs: f64, gpu: Option<usize>, limit: f64) -> Result<String, Refusal> {
         let mut child = Command::new(&self.cfg.whisper)
-            .args(self.whisper_args(m, file))
+            .args(self.whisper_args(m, file, gpu))
+            .env("MESA_SHADER_CACHE_DIR", self.cfg.state_dir.join("cache").join("mesa"))
+            .env("XDG_CACHE_HOME", self.cfg.state_dir.join("cache"))
             .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null())
             .spawn().map_err(|e| (503, format!("can't start {}: {e}", self.cfg.whisper.display())))?;
         let mut stdout = child.stdout.take().unwrap();
@@ -217,8 +308,7 @@ impl Speech {
             stdout.read_to_string(&mut s).ok();
             s
         });
-        // Generous: a slow laptop hears about five times faster than speech.
-        let deadline = Instant::now() + Duration::from_secs_f64(30.0 + secs * 2.0);
+        let deadline = Instant::now() + Duration::from_secs_f64(limit);
         let status = loop {
             match child.try_wait() {
                 Ok(Some(st)) => break st,
@@ -237,6 +327,25 @@ impl Speech {
         }
         Ok(tidy_transcript(&text))
     }
+}
+
+/// A silent recording of `samples` samples, 16 kHz mono 16-bit.
+fn silence_wav(samples: u32) -> Vec<u8> {
+    let mut w = Vec::with_capacity(44 + samples as usize * 2);
+    w.extend_from_slice(b"RIFF");
+    w.extend_from_slice(&(36 + samples * 2).to_le_bytes());
+    w.extend_from_slice(b"WAVEfmt ");
+    w.extend_from_slice(&16u32.to_le_bytes());
+    w.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    w.extend_from_slice(&1u16.to_le_bytes()); // mono
+    w.extend_from_slice(&16_000u32.to_le_bytes());
+    w.extend_from_slice(&32_000u32.to_le_bytes()); // bytes per second
+    w.extend_from_slice(&2u16.to_le_bytes());
+    w.extend_from_slice(&16u16.to_le_bytes());
+    w.extend_from_slice(b"data");
+    w.extend_from_slice(&(samples * 2).to_le_bytes());
+    w.resize(w.len() + samples as usize * 2, 0);
+    w
 }
 
 /// Copy frames until END or ERR. Frame: "C <rate> <samples> <text bytes>\n"
@@ -361,6 +470,24 @@ mod tests {
         let mut cut = wav(16_000, 1, 16, 32_000);
         cut.truncate(56 + 16_000);
         assert_eq!(wav_seconds(&cut), Ok(0.5), "a short read counts what's there");
+    }
+
+    #[test]
+    fn the_test_recording_is_a_valid_one() {
+        assert_eq!(wav_seconds(&silence_wav(32_000)), Ok(2.0));
+    }
+
+    #[test]
+    fn hearing_on_the_gpu_or_the_cpu() {
+        let sp = Speech::new(Config::from_env(), 4);
+        let m = catalog::find(catalog::DEFAULT_LISTEN).unwrap();
+        let f = std::path::Path::new("/tmp/x.wav");
+        let cpu = sp.whisper_args(m, f, None);
+        assert!(cpu.contains(&"-ng".to_string()), "the CPU only: no GPU");
+        let gpu = sp.whisper_args(m, f, Some(1));
+        assert!(!gpu.contains(&"-ng".to_string()));
+        let i = gpu.iter().position(|a| a == "-dev").unwrap();
+        assert_eq!(gpu[i + 1], "1");
     }
 
     #[test]

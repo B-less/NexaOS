@@ -49,9 +49,9 @@ one C++ server, ~14 MB, plus the Vulkan back-end.
   and **embeddings** (a second, tiny embedding model on its own socket).
 - **On the graphics card when there is one.** At start-up nexa-mindd asks
   `llama-server --list-devices` which Vulkan devices it can use (Mesa's
-  drivers: `anv` for Intel, `radv` for AMD, `nvk` for NVIDIA Turing (GTX
-  16xx / RTX 20xx) and newer; older NVIDIA cards have no Vulkan compute
-  driver here and stay on the CPU). With one, the chat and vision models
+  drivers: `anv` for Intel, `radv` for AMD, `nvk` for NVIDIA Maxwell (GTX
+  9xx) and newer, confirmed on a GTX 970; Kepler and older NVIDIA cards
+  have no Vulkan driver here and stay on the CPU). With one, the chat and vision models
   start with `--device Vulkan0 --gpu-layers auto`, and llama.cpp's `--fit`
   puts as many layers on the card as its memory holds. Software renderers
   (llvmpipe) are never counted: they are the CPU again, slower. Without a
@@ -65,9 +65,22 @@ one C++ server, ~14 MB, plus the Vulkan back-end.
   - `/v1/status` reports `gpu` (devices found, enabled, failed, using) and
     `running_on`; Settings → Assistant shows "Runs on the graphics card
     (…)" or why it runs on the processor.
+  - **On older cards the desktop can stutter while the model thinks**
+    (seen on a GTX 970 with nouveau, which runs the card at its boot clock
+    and can't interrupt a long compute job to draw a frame). The GPU
+    arguments add `--ubatch-size 128` (shorter jobs on the card) and
+    `--poll 0` (CPU threads sleep instead of spinning while they wait).
+  - **Speech recognition** (whisper.cpp, built on the same ggml) is timed on
+    the GPU and on the CPU at start-up with 2 s of silence (twice on the GPU:
+    the first run compiles its shaders), and runs on whichever was faster
+    (`-dev N` or `-ng`). If the GPU fails while hearing, that request is
+    redone on the CPU and later ones stay there. `/v1/status` reports
+    `listen_on` (`gpu`, `cpu` or `checking`) and `listen_why`; Nexa Pulse's
+    Graphics tab shows it.
   - Tested by `scripts/test-nexa-mind-gpu.sh`: a real Vulkan load (on
     lavapipe, standing in for a GPU), a failing GPU falling back to the CPU
-    and staying there after a restart, and `NEXA_MIND_GPU=off`.
+    and staying there after a restart, `NEXA_MIND_GPU=off`, and speech
+    recognition timed on both and hearing a spoken sentence.
 - Settings chosen by a one-time **auto-tune** (`llama-bench` on first run,
   stored in `/var/lib/nexa-mind/tune.json`): threads = physical cores for
   generation, all threads for prompt processing, flash attention on, KV

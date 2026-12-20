@@ -604,7 +604,10 @@ class PulseWindow(Gtk.Window):
         apps.detail.set_line_wrap(True)
         page.pack_start(apps, True, True, 0)
         self._uses_shown = None
-        return page
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroller.add(page)
+        return scroller
 
     def _gpu_worker(self):
         """Readings from nexa-gpu, with Nexa Mind's status every few seconds."""
@@ -657,6 +660,10 @@ class PulseWindow(Gtk.Window):
                 name = Gtk.Label(label=feature, xalign=0)
                 name.set_name("step-name")
                 detail = Gtk.Label(label=how, xalign=0, wrap=True)
+                # Without a width a wrapping label asks for a narrow, very tall
+                # space, which pushed the apps list off the page.
+                detail.set_width_chars(40)
+                detail.set_max_width_chars(90)
                 detail.set_name("card-detail")
                 detail.set_hexpand(True)
                 self._uses_grid.attach(tag, 0, row, 1, 1)

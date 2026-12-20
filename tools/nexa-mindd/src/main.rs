@@ -66,6 +66,7 @@ fn status(svc: &Service) -> Value {
         "default_model": catalog::DEFAULT_CHAT,
         "threads": svc.sup.threads, "threads_batch": svc.sup.threads_batch,
         "gpu": gpu::status(&svc.cfg), "running_on": svc.sup.running_on(),
+        "listen_on": svc.speech.ears_status().0, "listen_why": svc.speech.ears_status().1,
         "available_mb": cpu::available_mb(&svc.cfg.sys_root),
         "installed": models::installed(&svc.cfg),
         "downloads": *svc.downloads.lock().unwrap(),
@@ -279,11 +280,14 @@ fn serve() -> ! {
     eprintln!("nexa-mindd: listening on {} ({} threads, Landlock ABI {landlock})", sock.display(), svc.sup.threads);
     // Find the GPU in the background, so the first question doesn't wait for it.
     let probe = svc.cfg.clone();
+    let ears = svc.clone();
     std::thread::spawn(move || {
         let found = gpu::devices(&probe);
         let names: Vec<&str> = found.iter().map(|d| d.name.as_str()).collect();
         eprintln!("nexa-mindd: {}", if names.is_empty() { "no GPU for the models; using the CPU".to_string() }
                                    else { format!("models will run on the GPU: {}", names.join(", ")) });
+        // Speech recognition goes where it is faster (timed once, here).
+        ears.speech.choose_ears();
     });
     let reaper = svc.clone();
     std::thread::spawn(move || loop {
