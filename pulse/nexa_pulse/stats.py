@@ -173,3 +173,116 @@ def boot_trend(totals):
         return f"About the same as usual ({seconds(median)})."
     which = f"the middle of the last {len(before)} boots was" if len(before) > 1 else "the boot before took"
     return f"{seconds(abs(diff))} {'slower' if diff > 0 else 'faster'} than usual ({which} {seconds(median)})."
+
+
+# ---- Graphics: the cards and what runs on them (read by nexa-gpu) --------
+
+GPU_TOOL = os.environ.get("NEXA_GPU_TOOL", "/usr/local/bin/nexa-gpu")
+
+
+def gpu_watch(on_reading, interval_ms=1000, command=None):
+    """Runs `nexa-gpu watch` and calls on_reading(dict) for each reading, on
+    the thread that calls this (it blocks until nexa-gpu stops). Returns
+    False if nexa-gpu couldn't be started."""
+    import json
+    import subprocess
+    try:
+        p = subprocess.Popen(command or [GPU_TOOL, "watch", str(interval_ms)], stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, text=True)
+    except OSError:
+        return False
+    for line in p.stdout:
+        try:
+            reading = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(reading, dict):
+            on_reading(reading)
+    return True
+
+
+def gpu_facts(card):
+    """The card's readings as short phrases, only those its driver gives."""
+    facts = []
+    if card.get("busy_percent") is not None:
+        facts.append(f"{card['busy_percent']:.0f}% busy" + (" (your apps)" if card.get("busy_source") == "apps" else ""))
+    if card.get("vram_total_mb"):
+        used = card.get("vram_used_mb") or 0
+        facts.append(f"{used / 1024:.1f} of {card['vram_total_mb'] / 1024:.1f} GB memory")
+    if card.get("temperature_c") is not None:
+        facts.append(f"{card['temperature_c']:.0f} °C")
+    if card.get("fan_rpm") is not None:
+        facts.append(f"fan {card['fan_rpm']:.0f} rpm")
+    if card.get("power_w") is not None:
+        facts.append(f"{card['power_w']:.0f} W")
+    if card.get("clock_mhz") is not None:
+        facts.append(f"{card['clock_mhz']:.0f} MHz" + (f" of {card['clock_max_mhz']:.0f}" if card.get("clock_max_mhz") else ""))
+    return facts
+
+
+def gpu_headline(card):
+    """(the big value, what it is, 0..100 for the graph) for a card: how busy
+    when the driver says, else the temperature."""
+    if card.get("busy_percent") is not None:
+        return f"{card['busy_percent']:.0f}%", "busy", card["busy_percent"]
+    if card.get("temperature_c") is not None:
+        return f"{card['temperature_c']:.0f} °C", "temperature", min(card["temperature_c"], 100)
+    return "", "", None
+
+
+def gpu_main(reading):
+    """The card the screen is on (or the first one), or None."""
+    cards = reading.get("cards") or []
+    return next((c for c in cards if c.get("primary")), cards[0] if cards else None)
+
+
+def _hearing(mind_status, where):
+    """The speech recognition row: Nexa Mind times it on the graphics card
+    and the processor at start-up and uses the faster one (listen_on)."""
+    st = mind_status or {}
+    on, why = st.get("listen_on"), st.get("listen_why") or ""
+    if on == "gpu":
+        return ("Speech recognition", True, why or f"on {where}")
+    if on == "checking":
+        return ("Speech recognition", False, "on the processor for now: timing it on the graphics card")
+    if on == "cpu":
+        return ("Speech recognition", False, f"on the processor: {why}" if why else "on the processor")
+    if on is None and where:  # a Nexa Mind that doesn't say: it follows the models
+        return ("Speech recognition", True, f"on {where}")
+    return ("Speech recognition", False, "on the processor")
+
+
+def gpu_uses(reading, mind_status):
+    """What NexaOS runs on the graphics card: (feature, on the card?, how)."""
+    card = gpu_main(reading)
+    name = card["name"] if card else ""
+    uses = []
+    desktop = reading.get("desktop")
+    if desktop == "gpu" and card:
+        uses.append(("Drawing the desktop and windows", True, f"on the {name}"))
+    elif desktop == "cpu":
+        uses.append(("Drawing the desktop and windows", False, "on the processor (the graphics card didn't start the desktop)"))
+    web_gpu = desktop == "gpu" and card is not None
+    uses.append(("Web pages (Browser)", web_gpu, "drawn with the graphics card" if web_gpu else "drawn by the processor"))
+    if card:
+        uses.append(("Playing videos", bool(card.get("video_decode")), card.get("video_decode_why") or ""))
+    st = mind_status or {}
+    gpu = st.get("gpu") or {}
+    on = st.get("running_on") or []
+    if not st:
+        uses.append(("Nexa AI and speech recognition", False, "Nexa Mind isn't running"))
+    elif gpu.get("using") == "gpu" or on:
+        where = ", ".join(on) if on else ", ".join(d.get("name", "") for d in gpu.get("devices") or [])
+        uses.append(("Nexa AI (chat and seeing the screen)", True, f"on {where}" + ("" if on else " when it next loads")))
+        uses.append(_hearing(mind_status, where))
+    else:
+        if not gpu.get("enabled", True):
+            why = "the graphics card is turned off for it"
+        elif gpu.get("failed"):
+            why = "the graphics card couldn't run the model"
+        else:
+            why = "no graphics card it can use"
+        uses.append(("Nexa AI (chat and seeing the screen)", False, f"on the processor: {why}"))
+        uses.append(_hearing(mind_status, None))
+    uses.append(("The voice (reading answers aloud)", False, "on the processor (its engine has no graphics card support)"))
+    return uses

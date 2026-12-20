@@ -80,4 +80,37 @@ check("boot_totals: this boot once, saved or not", stats.boot_totals(report, "b3
 check("boot_totals: an untimed boot adds nothing", stats.boot_totals({"boot": {}, "history": []}) == [])
 check("boot_id: live", len(stats.boot_id()) == 36)
 
+
+# ---- Graphics (nexa-gpu's readings)
+gtx = {"card": "card0", "name": "GeForce GTX 970", "vendor": "NVIDIA", "driver": "nouveau", "primary": True,
+       "busy_percent": None, "temperature_c": 54.0, "fan_rpm": 1180.0, "power_w": 38.5,
+       "video_decode": False, "video_decode_why": "the open NVIDIA driver can't decode video on this card"}
+check("gpu facts: only what the driver gives", stats.gpu_facts(gtx) == ["54 °C", "fan 1180 rpm", "38 W"], str(stats.gpu_facts(gtx)))
+check("gpu headline: the temperature when the driver doesn't say how busy", stats.gpu_headline(gtx) == ("54 °C", "temperature", 54.0))
+amd = dict(gtx, name="Radeon RX 6600", driver="amdgpu", busy_percent=37.0, busy_source="driver",
+           vram_used_mb=1024.0, vram_total_mb=8192.0, clock_mhz=1800.0, clock_max_mhz=2491.0)
+check("gpu headline: how busy, when known", stats.gpu_headline(amd)[0] == "37%")
+check("gpu facts: memory and clock", "1.0 of 8.0 GB memory" in stats.gpu_facts(amd) and "1800 MHz of 2491" in stats.gpu_facts(amd))
+reading = {"cards": [dict(amd, primary=False, card="card1"), gtx], "desktop": "gpu", "apps": []}
+check("gpu main: the card the screen is on", stats.gpu_main(reading) is gtx)
+on_gpu = {"gpu": {"enabled": True, "using": "gpu", "devices": [{"name": "NVIDIA GeForce GTX 970 (NVK GM204)"}]},
+          "running_on": ["NVIDIA GeForce GTX 970 (NVK GM204)"]}
+uses = dict((f, (on, how)) for f, on, how in stats.gpu_uses(reading, on_gpu))
+check("gpu uses: the desktop on the card", uses["Drawing the desktop and windows"][0])
+check("gpu uses: the AI on the card", uses["Nexa AI (chat and seeing the screen)"][0] and "GTX 970" in uses["Nexa AI (chat and seeing the screen)"][1])
+check("gpu uses: speech recognition with it", uses["Speech recognition"][0])
+u2 = {n: (g, h) for n, g, h in stats.gpu_uses(reading, dict(on_gpu, listen_on="cpu", listen_why="faster on the processor (0.7 s, X 3.1 s)"))}
+check("gpu uses: speech recognition where Nexa Mind timed it faster", not u2["Speech recognition"][0] and "faster on the processor" in u2["Speech recognition"][1])
+u3 = {n: (g, h) for n, g, h in stats.gpu_uses(reading, dict(on_gpu, listen_on="gpu", listen_why="faster on X (0.2 s, the processor 0.9 s)"))}
+check("gpu uses: speech recognition on the card when faster", u3["Speech recognition"][0] and "faster on X" in u3["Speech recognition"][1])
+check("gpu uses: no video decoding on nouveau, and why", not uses["Playing videos"][0] and "can't decode" in uses["Playing videos"][1])
+check("gpu uses: the voice stays on the processor", not uses["The voice (reading answers aloud)"][0])
+off = dict((f, (on, how)) for f, on, how in stats.gpu_uses(dict(reading, desktop="cpu"), {"gpu": {"enabled": False}}))
+check("gpu uses: a desktop drawn by the processor, the AI turned off",
+      not off["Drawing the desktop and windows"][0] and "turned off" in off["Nexa AI (chat and seeing the screen)"][1])
+check("gpu uses: Nexa Mind not running", any("isn't running" in how for _, _, how in stats.gpu_uses(reading, None)))
+got = []
+check("gpu watch: lines from the reader", stats.gpu_watch(got.append, command=["sh", "-c", 'echo \'{"cards": []}\'; echo junk; echo \'{"cards": [1]}\''])
+      and got == [{"cards": []}, {"cards": [1]}], str(got))
+check("gpu watch: no reader", stats.gpu_watch(got.append, command=["/nonexistent/nexa-gpu"]) is False)
 print(f"\n{len(failures)} failure(s)"); sys.exit(1 if failures else 0)

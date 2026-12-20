@@ -10,7 +10,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk, Gdk, GLib, Pango
 
-from nexa_common import brain, compositor, desktopapps, exits, magic, themes
+from nexa_common import brain, compositor, desktopapps, exits, magic, mind, themes
 from nexa_common.titlebar import attach_titlebar
 
 from . import stats
@@ -40,6 +40,7 @@ treeview header button { background-image: none; background-color: @nexa_surface
 #step-name { color: @nexa_text; }
 #step-time { color: @nexa_muted; font-feature-settings: "tnum"; }
 #why-row { background-image: none; background-color: @nexa_surface; border-radius: 10px; }
+#gpu-name { color: @nexa_text; font-size: 15pt; font-weight: bold; }
 """
 
 WHY_TOPICS = [("slow", "Slow"), ("crash", "An app closed"), ("memory", "Memory"), ("network", "No internet"),
@@ -204,12 +205,14 @@ class PulseWindow(Gtk.Window):
         self.notebook.append_page(self._performance_page(), Gtk.Label(label="Performance"))
         self.notebook.append_page(self._why_page(), Gtk.Label(label="Why?"))
         self.notebook.append_page(self._startup_page(), Gtk.Label(label="Startup"))
+        self.notebook.append_page(self._graphics_page(), Gtk.Label(label="Graphics"))
         self.notebook.connect("switch-page", lambda _n, page, _i: page is self._startup_box and self.load_startup())
         self.add(self.notebook)
         self.connect("key-press-event", self._on_key)
 
         self._tick()
         GLib.timeout_add_seconds(INTERVAL_S, self._tick)
+        threading.Thread(target=self._gpu_worker, daemon=True).start()
 
     # ---- Processes -------------------------------------------------------
 
@@ -555,7 +558,125 @@ class PulseWindow(Gtk.Window):
         grid.attach(self.mem_card, 1, 0, 1, 1)
         grid.attach(self.disk_card, 0, 1, 1, 1)
         grid.attach(self.net_card, 1, 1, 1, 1)
+        self.gpu_card = Card("Graphics card", Graph())
+        self.gpu_card.detail.set_text("Looking for the graphics card…")
+        grid.attach(self.gpu_card, 0, 2, 2, 1)
         return grid
+
+    # ---- Graphics --------------------------------------------------------
+
+    def _graphics_page(self):
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        page.set_border_width(14)
+        self._gpu_name = Gtk.Label(label="Looking for the graphics card…", xalign=0)
+        self._gpu_name.set_name("gpu-name")
+        page.pack_start(self._gpu_name, False, False, 0)
+        self._gpu_sub = Gtk.Label(xalign=0, wrap=True)
+        self._gpu_sub.set_name("card-detail")
+        page.pack_start(self._gpu_sub, False, False, 0)
+
+        self._gpu_live = Card("Now", Graph())
+        self._gpu_live.set_size_request(-1, 150)
+        self._gpu_live.detail.set_line_wrap(True)
+        page.pack_start(self._gpu_live, False, False, 0)
+
+        self._uses_grid = Gtk.Grid(column_spacing=14, row_spacing=6)
+        uses = Card("What NexaOS runs on the graphics card", self._uses_grid)
+        uses.value.destroy()
+        uses.detail.destroy()
+        page.pack_start(uses, False, False, 0)
+
+        self._gpu_apps = Gtk.ListStore(str, str, str)
+        view = Gtk.TreeView(model=self._gpu_apps)
+        for i, title in enumerate(("App", "Graphics memory", "Busy")):
+            cell = Gtk.CellRendererText(xalign=0 if i == 0 else 1)
+            col = Gtk.TreeViewColumn(title, cell, text=i)
+            col.set_expand(i == 0)
+            col.set_alignment(0 if i == 0 else 1)
+            view.append_column(col)
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_min_content_height(90)
+        scroll.add(view)
+        apps = Card("Your apps using it", scroll)
+        apps.value.destroy()
+        self._gpu_apps_note = apps.detail
+        apps.detail.set_line_wrap(True)
+        page.pack_start(apps, True, True, 0)
+        self._uses_shown = None
+        return page
+
+    def _gpu_worker(self):
+        """Readings from nexa-gpu, with Nexa Mind's status every few seconds."""
+        state = {"n": 0, "mind": None}
+
+        def got(reading):
+            if state["n"] % 5 == 0:
+                state["mind"] = mind.status()
+            state["n"] += 1
+            GLib.idle_add(self._show_gpu, reading, state["mind"])
+
+        if not stats.gpu_watch(got, INTERVAL_S * 1000):
+            GLib.idle_add(self._show_gpu, None, None)
+
+    def _show_gpu(self, reading, mind_status):
+        card = stats.gpu_main(reading) if reading else None
+        if card is None:
+            text = "The graphics reader (nexa-gpu) isn't installed" if reading is None else "No graphics card was found"
+            self._gpu_name.set_text(text)
+            self.gpu_card.detail.set_text(text)
+            self.gpu_card.value.set_text("")
+            return False
+        value, what, level = stats.gpu_headline(card)
+        facts = stats.gpu_facts(card)
+        others = [c["name"] for c in reading.get("cards") or [] if c is not card]
+        self._gpu_name.set_text(f"{card['vendor']} {card['name']}")
+        self._gpu_sub.set_text(f"Driver: {card['driver']}" + (f" · also: {', '.join(others)}" if others else ""))
+        if level is not None:
+            self.gpu_card.graph.push(level)
+            self._gpu_live.graph.push(level)
+        self.gpu_card.value.set_text(value)
+        self.gpu_card.detail.set_text(" · ".join([card["name"]] + facts))
+        self._gpu_live.value.set_text(value)
+        note = ""
+        if card.get("busy_percent") is None:
+            note = (f"The {card['driver']} driver doesn't report how busy the card is"
+                    + ("; the graph shows its temperature." if what == "temperature" else "."))
+        self._gpu_live.detail.set_text(" · ".join(facts) + ("\n" + note if note else "") if facts else note)
+
+        uses = stats.gpu_uses(reading, mind_status)
+        if uses != self._uses_shown:
+            self._uses_shown = uses
+            for child in self._uses_grid.get_children():
+                child.destroy()
+            for row, (feature, on_card, how) in enumerate(uses):
+                tag = Gtk.Label(label="Graphics card" if on_card else "Processor")
+                tag.set_name("why-proven" if on_card else "why-possible")
+                tag.set_valign(Gtk.Align.CENTER)
+                tag.set_halign(Gtk.Align.START)
+                name = Gtk.Label(label=feature, xalign=0)
+                name.set_name("step-name")
+                detail = Gtk.Label(label=how, xalign=0, wrap=True)
+                detail.set_name("card-detail")
+                detail.set_hexpand(True)
+                self._uses_grid.attach(tag, 0, row, 1, 1)
+                self._uses_grid.attach(name, 1, row, 1, 1)
+                self._uses_grid.attach(detail, 2, row, 1, 1)
+            self._uses_grid.show_all()
+
+        self._gpu_apps.clear()
+        for a in sorted(reading.get("apps") or [], key=lambda a: -(a.get("memory_mb") or 0)):
+            if a.get("card") != card["card"]:
+                continue
+            name = self._app_names.get(a.get("name", ""), a.get("name", ""))
+            mem = f"{a['memory_mb']:.0f} MB" if a.get("memory_mb") is not None else "-"
+            busy = f"{a['busy_percent']:.0f}%" if a.get("busy_percent") is not None else "-"
+            self._gpu_apps.append([name, mem, busy])
+        self._gpu_apps_note.set_text(
+            "Only your own apps are listed; system services such as Nexa AI aren't."
+            + ("" if card.get("driver") != "nouveau" else
+               " The nouveau driver doesn't share per-app figures, so this list stays empty on this card."))
+        return False
 
     # ---- sampling --------------------------------------------------------
 
@@ -604,6 +725,8 @@ def main():
         win.notebook.set_current_page(1)
     if "--startup" in sys.argv[1:]:
         win.notebook.set_current_page(3)
+    if "--graphics" in sys.argv[1:]:
+        win.notebook.set_current_page(4)
     if "--why" in sys.argv[1:]:
         i = sys.argv.index("--why")
         topic = sys.argv[i + 1] if i + 1 < len(sys.argv) else "slow"
