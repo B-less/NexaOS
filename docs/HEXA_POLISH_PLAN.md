@@ -214,6 +214,15 @@ memory and CPU before and after, and on the 2 GB profile.
   bringing it back grows it out of the icon; an app's last window closes
   toward its icon. Apps without an icon, Orbit folded away, and Reduce
   motion keep Hyprland's own animations. Same checks and the same caveat.
+- **Live previews in Constellation** (Super+Tab), on Sway and Hyprland:
+  each star shows its window's picture inside the hexagon (the icon
+  becomes a badge), and the picked window a larger preview beside its
+  star. Pictures come from `grim -T` (the compositor's
+  ext-image-copy-capture; windows on other layers and minimised ones
+  too), one at a time, kept in memory only: the picked one every 1.5 s,
+  the others every 6 s, only while the sky is open. Checked in the
+  headless Sway (CPU only): every star gets its window's own colour,
+  the preview shows the picked window; +0.2 MB of Orbit's own memory.
 - **Not done:** rounded
   corners on Sway (Sway 1.12 can't round windows; SwayFX, which can, isn't
   in Alpine 3.24, so it wasn't measured); the frost on a second screen of a

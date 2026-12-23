@@ -19,6 +19,12 @@ if "--hold" in args:
     held = open(args[args.index("--hold") + 1], "rb")
 w = Gtk.Window(title=sys.argv[2])
 w.set_default_size(420, 300)
+# Its own colour and title, so a live preview can be told apart.
+COLOURS = {"test-term": "#1f7a45", "test-editor": "#8a3a1c", "test-viewer": "#2b4fa8", "test-files": "#7a6a12"}
+css = Gtk.CssProvider()
+css.load_from_data(f"window {{ background: {COLOURS.get(sys.argv[1], '#444')}; }} label {{ color: white; font-size: 28px; }}".encode())
+Gtk.StyleContext.add_provider_for_screen(w.get_screen(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+w.add(Gtk.Label(label=sys.argv[2]))
 w.connect("destroy", Gtk.main_quit)
 w.show_all()
 Gtk.main()

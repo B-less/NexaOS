@@ -13,6 +13,9 @@
  * comes after the sky closed arrives as a Signal. NEXA_LINKD=<path>: the
  * Link program (tests).
  *
+ * Live previews (thumbs.h): each star shows its window's picture inside
+ * the hexagon, and the picked one a larger preview beside it.
+ *
  * NEXA_CONSTELLATION_STATE=<file>: what is shown, as JSON, after every
  * change (for tests). NEXA_STARMAP=<path>: the graph program (default
  * nexa-starmap on PATH). */
@@ -29,6 +32,7 @@ struct sky_win {
     char app_id[128];      /* the window's own app id */
     char app[128];         /* its app's name, for people */
     char title[256];
+    char capture[64];      /* for its live preview (thumbs.h); "" = none */
     int group;             /* windows of one app share this (any number >= 0) */
     GdkPixbuf *icon;       /* the app's icon, may be NULL; the sky takes its own reference */
     int ws, focused, urgent, minimized;

@@ -250,7 +250,17 @@ check(links == {frozenset((ids["ama@nexa: ~"], ids["main.rs — Editor"])), froz
 apart = all(abs(a["x"] - b["x"]) > 30 or abs(a["y"] - b["y"]) > 30 for a in s["stars"] for b in s["stars"] if a is not b)
 check(apart and all(40 <= x["x"] <= W - 40 and 60 <= x["y"] <= H - 100 for x in s["stars"]), "stars apart and on screen",
       [(x["x"], x["y"]) for x in s["stars"]])
+# ---- live previews (grim -T, ext-image-copy-capture)
+check(wait(lambda: all(x["preview"] for x in sky()["stars"]), 5), "every window's live picture in its star, the one on layer 3 too",
+      [(x["title"], x["preview"]) for x in sky()["stars"]])
+check(wait(lambda: sky()["preview"][2] > 100, 3), "the picked window's larger preview beside its star", sky().get("preview"))
 time.sleep(0.3)
+px, py, pw, ph = sky()["preview"]
+r, g, b = pixel(int(px + pw * 0.15), int(py + ph * 0.15))
+check(g > r + 40 and g > b + 40, "...showing that window: the terminal's green", (r, g, b))
+st = star("ch1.odt — Editor")
+r, g, b = pixel(int(st["x"]) - 6, int(st["y"]) - 14)
+check(r > g + 30 and r > b + 30, "an editor's star shows the editor's own colour", (r, g, b))
 showing = pss_kb(orbit.pid)
 shot("constellation.png")
 
@@ -278,7 +288,7 @@ check(sky()["query"] == "" and all(x["on"] for x in sky()["stars"]), "Backspace:
 keys("thesis")
 check([x["title"] for x in sky()["stars"] if x["on"]] == [] and sky()["open"], "a project's name isn't a title: nothing (and it stays open)")
 keys("-k", "Escape")
-check(sky()["open"] and sky()["query"] == "", "Escape: the search cleared first")
+check(sky()["open"] and sky()["query"] == "", "Escape: the search cleared first", (sky()["open"], sky()["query"]))
 keys("ch1", "-k", "Return")
 check(wait(lambda: sky()["open"] == 0, 2) and wait(lambda: focused()["name"] == "ch1.odt — Editor", 2),
       "Enter goes to the window", focused() and focused()["name"])

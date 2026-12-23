@@ -11,12 +11,15 @@
 
 #include "chart.h"
 #include "json.h"
+#include "thumbs.h"
 
 #define STAR_R 24.0        /* a star's hexagon, centre to point, at scale 1 */
 #define ICON_PX 30.0
 #define TITLE_W 170.0      /* px a title may take */
 #define FLIGHT 0.2         /* s: stars fly out from the middle */
 #define STARMAP_WAIT 3     /* s: then the graph program is stopped */
+#define PREVIEW_W 300.0    /* px: the picked window's preview, at most */
+#define PREVIEW_H 190.0
 #define DUST 140
 
 struct project { unsigned long id; char path[512], name[128], place[256], file[1024]; };
@@ -38,6 +41,7 @@ static struct {
     struct chart_pt star[CHART_MAX], centre[CHART_MAX];
     int ngroups, group_first[CHART_MAX];  /* a group's window used last */
     double scale;
+    double preview[4];  /* the picked window's preview, x y w h as last drawn (0: none) */
     int links[CHART_MAX][2], nlinks;
     /* projects, by window id (kept across updates until the graph answers again) */
     struct project p[CHART_MAX];
@@ -72,7 +76,34 @@ static strata_rgb mix(strata_rgb a, strata_rgb b, double t)
 }
 static double luma(strata_rgb c) { return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b; }
 
-void sky_init(const struct sky_hooks *h) { S.hooks = *h; }
+static struct chart_pt shown(int i, double W, double H, double f);
+static int find_win(unsigned long id);
+static double flight(void);
+
+/* A new picture: only its star (and the larger preview, if it's the
+ * picked one) is drawn again, not the whole sky. */
+static void thumb_changed(unsigned long id, int first)
+{
+    int i = find_win(id);
+    if (!S.area || i < 0) return;
+    double W = gtk_widget_get_allocated_width(S.area), H = gtk_widget_get_allocated_height(S.area);
+    struct chart_pt p = shown(i, W, H, flight());
+    double r = STAR_R * fmax(S.scale, 0.7) * 2.6;
+    gtk_widget_queue_draw_area(S.area, (int)(p.x - r), (int)(p.y - r), (int)(2 * r) + 1, (int)(2 * r) + 1);
+    if (i == S.sel) {
+        if (S.preview[2] > 0)
+            gtk_widget_queue_draw_area(S.area, (int)S.preview[0] - 8, (int)S.preview[1] - 8, (int)S.preview[2] + 16, (int)S.preview[3] + 20);
+        else
+            gtk_widget_queue_draw(S.area);  /* its first: where it goes isn't known yet */
+    }
+    if (first) write_state();
+}
+
+void sky_init(const struct sky_hooks *h)
+{
+    S.hooks = *h;
+    thumbs_on_change(thumb_changed);
+}
 void sky_set_colours(const struct sky_colours *c)
 {
     S.c = *c;
@@ -99,7 +130,7 @@ static struct project *project_of(unsigned long id)
 
 static void note_use(const struct sky_win *w, int n)
 {
-    unsigned long keep[CHART_MAX];
+    unsigned long keep[CHART_MAX] = {0};
     int nk = 0;
     for (int i = 0; i < n; i++)  /* the one in front first */
         if (w[i].focused) keep[nk++] = w[i].id;
@@ -134,6 +165,12 @@ void sky_set_windows(const struct sky_win *w, int n, int current)
     S.n = n;
     S.current = current;
     note_use(w, n);
+    {
+        unsigned long ids[CHART_MAX];
+        const char *cap[CHART_MAX];
+        for (int i = 0; i < n; i++) ids[i] = S.w[i].id, cap[i] = S.w[i].capture;
+        thumbs_set_windows(ids, cap, n);
+    }
     if (!S.win) return;
     recompute();
     S.sel = sel_id ? find_win(sel_id) : -1;
@@ -324,7 +361,8 @@ static void write_state(void)
     if (S.win && S.sel >= 0) g_string_append_printf(s, "\"%lu\"", S.w[S.sel].id);
     else g_string_append(s, "null");
     if (S.win)
-        g_string_append_printf(s, ", \"size\": [%d, %d]", gtk_widget_get_allocated_width(S.area), gtk_widget_get_allocated_height(S.area));
+        g_string_append_printf(s, ", \"size\": [%d, %d], \"preview\": [%.0f, %.0f, %.0f, %.0f]", gtk_widget_get_allocated_width(S.area),
+                               gtk_widget_get_allocated_height(S.area), S.preview[0], S.preview[1], S.preview[2], S.preview[3]);
     g_string_append(s, ", \"stars\": [");
     for (int i = 0; S.win && i < S.n; i++) {
         g_string_append_printf(s, "%s{\"id\": \"%lu\", \"app\": ", i ? ", " : "", S.w[i].id);
@@ -332,9 +370,9 @@ static void write_state(void)
         g_string_append(s, ", \"title\": ");
         json_esc(s, S.w[i].title);
         g_string_append_printf(s, ", \"x\": %.1f, \"y\": %.1f, \"group\": %d, \"rank\": %d, \"on\": %d, \"layer\": %d, \"urgent\": %d, "
-                                  "\"minimized\": %d, \"icon\": %d, \"file\": ",
+                                  "\"minimized\": %d, \"icon\": %d, \"preview\": %d, \"file\": ",
                                S.star[i].x, S.star[i].y, S.group[i], S.rank[i], S.on[i], S.w[i].ws, S.w[i].urgent, S.w[i].minimized,
-                               S.w[i].icon != NULL);
+                               S.w[i].icon != NULL, thumbs_get(S.w[i].id) != NULL);
         json_esc(s, S.proj[i] >= 0 ? S.p[S.proj[i]].file : "");
         g_string_append(s, ", \"project\": ");
         json_esc(s, S.proj[i] >= 0 ? S.p[S.proj[i]].name : "");
@@ -415,11 +453,31 @@ static void draw_star(cairo_t *cr, int i, struct chart_pt p, double r, double a)
     set_rgb(cr, S.c.accent, (0.5 + 0.45 * rec) * a * half);
     cairo_set_line_width(cr, w->focused ? 2.2 : 1.5);
     cairo_stroke(cr);
-    /* the icon */
-    if (w->icon) {
-        double pw = gdk_pixbuf_get_width(w->icon), want = ICON_PX * fmax(S.scale, 0.7);
+    /* its live picture, inside the hexagon; then the icon smaller, as a badge */
+    cairo_surface_t *pic = thumbs_get(w->id);
+    if (pic) {
+        double pw = cairo_image_surface_get_width(pic), ph = cairo_image_surface_get_height(pic);
+        double box = 2 * r * 0.92, k = fmax(box / pw, box / ph);  /* covers the hexagon */
         cairo_save(cr);
-        cairo_translate(cr, p.x - want / 2, p.y - want / 2);
+        hex_path(cr, p.x, p.y, r - 1.2);
+        cairo_clip(cr);
+        cairo_translate(cr, p.x - pw * k / 2, p.y - ph * k / 2);
+        cairo_scale(cr, k, k);
+        cairo_set_source_surface(cr, pic, 0, 0);
+        cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
+        cairo_paint_with_alpha(cr, a * (w->minimized ? 0.5 : 0.92));
+        cairo_restore(cr);
+    }
+    if (w->icon) {
+        double pw = gdk_pixbuf_get_width(w->icon), want = ICON_PX * fmax(S.scale, 0.7) * (pic ? 0.62 : 1);
+        double ix = p.x, iy = pic ? p.y + r * 0.5 : p.y;
+        cairo_save(cr);
+        if (pic) {  /* a small backing, so it reads on any picture */
+            cairo_arc(cr, ix, iy, want * 0.62, 0, 2 * M_PI);
+            set_rgb(cr, S.c.surface, 0.92 * a);
+            cairo_fill(cr);
+        }
+        cairo_translate(cr, ix - want / 2, iy - want / 2);
         cairo_scale(cr, want / pw, want / pw);
         gdk_cairo_set_source_pixbuf(cr, w->icon, 0, 0);
         cairo_paint_with_alpha(cr, a * (w->minimized ? 0.55 : 1));
@@ -470,8 +528,53 @@ static void capsule(cairo_t *cr, double cx, double cy, double w, double h)
     cairo_close_path(cr);
 }
 
+static void rrect(cairo_t *cr, double x, double y, double w, double h, double rr)
+{
+    cairo_new_sub_path(cr);
+    cairo_arc(cr, x + w - rr, y + rr, rr, -M_PI / 2, 0);
+    cairo_arc(cr, x + w - rr, y + h - rr, rr, 0, M_PI / 2);
+    cairo_arc(cr, x + rr, y + h - rr, rr, M_PI / 2, M_PI);
+    cairo_arc(cr, x + rr, y + rr, rr, M_PI, 3 * M_PI / 2);
+    cairo_close_path(cr);
+}
+
+/* The picked window's picture, larger, beside its star: above it, or
+ * below if there's no room; kept on screen and clear of the words at the
+ * bottom. */
+static void draw_preview(cairo_t *cr, struct chart_pt at, double r, double a, double W, double H)
+{
+    cairo_surface_t *pic = thumbs_get(S.w[S.sel].id);
+    memset(S.preview, 0, sizeof S.preview);
+    if (!pic || a <= 0.01) return;
+    double pw = cairo_image_surface_get_width(pic), ph = cairo_image_surface_get_height(pic);
+    double k = fmin(fmin(PREVIEW_W / pw, PREVIEW_H / ph), 1.6), w = pw * k, h = ph * k;
+    double x = fmin(fmax(at.x - w / 2, 16), W - 16 - w), y = at.y - r - 34 - h;
+    if (y < 14) y = at.y + r + 34;                      /* no room above: below its title */
+    if (y + h > H - 108) y = fmax(14, H - 108 - h);     /* clear of the window's name and the keys */
+    S.preview[0] = x, S.preview[1] = y, S.preview[2] = w, S.preview[3] = h;
+    cairo_save(cr);
+    for (int s = 3; s >= 1; s--) {                      /* a soft shadow */
+        rrect(cr, x - s * 1.5, y - s + 4, w + s * 3, h + s * 3, 14 + s);
+        cairo_set_source_rgba(cr, 0, 0, 0, 0.07 * a);
+        cairo_fill(cr);
+    }
+    rrect(cr, x, y, w, h, 12);
+    cairo_clip_preserve(cr);
+    cairo_translate(cr, x, y);
+    cairo_scale(cr, k, k);
+    cairo_set_source_surface(cr, pic, 0, 0);
+    cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
+    cairo_paint_with_alpha(cr, a * (S.w[S.sel].minimized ? 0.7 : 1));
+    cairo_restore(cr);
+    rrect(cr, x + 0.5, y + 0.5, w - 1, h - 1, 12);
+    set_rgb(cr, S.c.accent, 0.75 * a);
+    cairo_set_line_width(cr, 1.5);
+    cairo_stroke(cr);
+}
+
 static gboolean draw(GtkWidget *wd, cairo_t *cr, gpointer d)
 {
+    thumbs_pick(S.sel >= 0 && S.sel < S.n ? S.w[S.sel].id : 0);
     double W = gtk_widget_get_allocated_width(wd), H = gtk_widget_get_allocated_height(wd), f = flight();
     cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
     set_rgb(cr, S.c.bg, 0.97 * (S.animations ? fmin(1, 0.4 + f) : 1));  /* nearly opaque: windows behind would muddle the sky */
@@ -572,6 +675,11 @@ static gboolean draw(GtkWidget *wd, cairo_t *cr, gpointer d)
     for (int i = 0; i < S.n; i++)
         if (i != S.sel) draw_star(cr, i, at[i], r, alpha[i]);
     if (S.sel >= 0) draw_star(cr, S.sel, at[S.sel], r, alpha[S.sel]);
+    double was[4];
+    memcpy(was, S.preview, sizeof was);
+    if (S.sel >= 0 && S.on[S.sel] && f > 0.98) draw_preview(cr, at[S.sel], r, alpha[S.sel], W, H);
+    else memset(S.preview, 0, sizeof S.preview);
+    if (memcmp(was, S.preview, sizeof was)) write_state();
     /* the search */
     if (*S.query) {
         int on = 0;
@@ -776,6 +884,7 @@ static void sky_close(void)
     S.tick = S.urgent_timer = 0;
     gtk_widget_destroy(S.win);
     S.win = S.area = NULL;
+    thumbs_run(0, 0);
     S.query[0] = 0;
     S.sel = -1;
     write_state();
@@ -996,6 +1105,7 @@ static void sky_open(void)
     if (S.animations) S.tick = gtk_widget_add_tick_callback(S.area, on_tick, NULL, NULL);
     if (S.animations) S.urgent_timer = g_timeout_add(66, on_urgent_turn, NULL);
     request_projects();
+    thumbs_run(1, S.sel >= 0 ? S.w[S.sel].id : 0);
     write_state();
 }
 

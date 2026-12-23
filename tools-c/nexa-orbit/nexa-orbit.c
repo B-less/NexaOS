@@ -210,6 +210,7 @@ static void sky_windows(void)
         snprintf(s->app_id, sizeof s->app_id, "%s", x->app_id);
         snprintf(s->app, sizeof s->app, "%s", i >= 0 && O.it[i].name[0] ? O.it[i].name : x->app_id);
         snprintf(s->title, sizeof s->title, "%s", x->title);
+        snprintf(s->capture, sizeof s->capture, "%s", x->capture);
         s->group = i >= 0 ? i : MAX_ITEMS + w;  /* a window of no known app: on its own */
         s->icon = i >= 0 ? O.it[i].pix : NULL;
         s->ws = x->ws;

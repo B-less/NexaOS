@@ -34,8 +34,8 @@ RUSTFLAGS="-C target-feature=+crt-static" cargo build --release -q -p nexa-signa
 install -m 0755 target/$target/release/nexa-starmap target/$target/release/nexa-signald target/$target/release/nexa-signalctl /src/build/test/
 chown -R "$OWNER" /src/tools/target /src/tools/Cargo.lock /src/build/test
 '
-if ! docker run --rm "nexa-skytest:${version%.*}" sh -c 'command -v wtype' >/dev/null 2>&1; then
-    printf 'FROM nexa-apptest:%s\nRUN apk add -q wtype\n' "${version%.*}" | docker build -q -t "nexa-skytest:${version%.*}" - >/dev/null
+if ! docker run --rm "nexa-skytest:${version%.*}" sh -c 'command -v wtype && command -v grim' >/dev/null 2>&1; then
+    printf 'FROM nexa-apptest:%s\nRUN apk add -q wtype grim\n' "${version%.*}" | docker build -q -t "nexa-skytest:${version%.*}" - >/dev/null
 fi
 echo "== the sky"
 docker run --rm --cap-add SYS_NICE -v "$repo:/src:ro" -v "$(cd "$out" && pwd):/out" -e OUT=/out "nexa-skytest:${version%.*}" sh -c '

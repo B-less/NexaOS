@@ -108,6 +108,7 @@ static void sway_walk(const struct jdoc *d, int n, int in_scratch, int ws, struc
         w->rank = w->focused ? 0 : 1;
         w->ws = ws;
         snprintf(w->title, sizeof w->title, "%s", json_str(d, n, "name", ""));
+        snprintf(w->capture, sizeof w->capture, "%s", json_str(d, n, "foreign_toplevel_identifier", ""));
     }
     static const char *const kids[2] = {"nodes", "floating_nodes"};
     for (int k = 0; k < 2; k++) {
@@ -201,6 +202,7 @@ static int hypr_windows(struct wm_win *out, int max)
             w->focused = w->rank == 0;
             w->urgent = is_urgent(w->id);
             snprintf(w->title, sizeof w->title, "%s", json_str(&d, c, "title", ""));
+            snprintf(w->capture, sizeof w->capture, "%s", json_str(&d, c, "stableId", ""));  /* = its foreign-toplevel identifier */
         }
     }
     json_free(&d);

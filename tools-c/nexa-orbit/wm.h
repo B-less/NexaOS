@@ -14,6 +14,7 @@ struct wm_win {
     int rank;           /* 0 = most recently in front */
     int ws;             /* its workspace number (Strata's layer); 0 if none */
     char title[256];    /* as the window gives it (Constellation) */
+    char capture[64];   /* its ext-foreign-toplevel identifier, for grim -T (Constellation's previews); "" if unknown */
 };
 
 enum { WM_NONE, WM_SWAY, WM_HYPRLAND };
