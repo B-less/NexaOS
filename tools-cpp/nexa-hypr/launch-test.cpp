@@ -2,6 +2,7 @@
 #include <cstdio>
 
 #include "launch.hpp"
+#include "lens.hpp"
 
 static int fails = 0;
 #define CHECK(cond, what)                                                                                                                  \
@@ -61,6 +62,32 @@ int main() {
     CHECK(size.x == 40 && size.y == 30 && pos.x == 18 && pos.y == 105, "shrinks to 40 px, its own shape, on the icon");
     iconBox({20, 10}, {0, 0}, pos, size);
     CHECK(size.x == 20 && size.y == 10, "a window smaller than an icon isn't grown");
+
+    using namespace nexa::lens;
+    auto pa = parse("layer=nexa-orbit 38,3 68,15 68,200 38,212 8,200 8,15; 0,0 10,0 10,10;");
+    CHECK(pa && pa->layer == "nexa-orbit" && pa->shapes.size() == 2 && pa->shapes[0].size() == 6 && pa->shapes[1].size() == 3, "lens: reads a panel's shapes");
+    CHECK(pa && pa->shapes[0][1].x == 68 && pa->shapes[0][1].y == 15, "lens: ...with their points");
+    auto none = parse("layer=nexa-deck");
+    CHECK(none && none->shapes.empty(), "lens: no shapes: the panel's lens off");
+    CHECK(parse("layer=x 1,2 3,4 5,6") && parse("layer=x 1,2 3,4 5,6;7,8 9,1 2,3"), "lens: the last ';' may be left out");
+    CHECK(!parse("1,2 3,4 5,6;"), "lens: no layer: refused");
+    CHECK(!parse("layer=x 1,2 3,4;"), "lens: fewer than 3 points: refused");
+    CHECK(!parse("layer=x 1,2 3,4 5,6 7,8 9,9 1,1 2,2 3,3 4,4;"), "lens: more than 8 points in a shape: refused");
+    CHECK(!parse("layer=x 1,2 3 5,6;") && !parse("layer=x a,2 3,4 5,6;") && !parse("layer=x nan,2 3,4 5,6;") && !parse("layer=x 1e9,2 3,4 5,6;"),
+          "lens: a bad point: refused");
+    std::string many = "layer=x";
+    for (int k = 0; k < 17; k++)
+        many += " 0,0 1,0 1,1;";
+    CHECK(!parse(many), "lens: more than 16 shapes: refused");
+    std::vector<Shape> sq = {{{0, 0}, {100, 0}, {100, 50}, {0, 50}}};
+    auto e = distance(sq, {50, 25});
+    CHECK(std::abs(e.d + 25) < 1e-9 && e.out.y != 0, "lens: the middle of a box is 25 px in, out the nearest way");
+    e = distance(sq, {3, 25});
+    CHECK(std::abs(e.d + 3) < 1e-9 && e.out.x == -1, "lens: near the left edge: 3 px in, out to the left");
+    e = distance(sq, {110, 25});
+    CHECK(std::abs(e.d - 10) < 1e-9 && e.out.x == 1, "lens: outside: positive");
+    CHECK(bend(-25, 14, 0.6) == 0 && bend(-14, 14, 0.6) == 0 && std::abs(bend(0 - 1e-9, 14, 0.6) - 8.4) < 1e-6 && bend(3, 14, 0.6) == 0,
+          "lens: no bend in the middle or outside, 0.6 x 14 px at the rim");
 
     std::printf("\n%d failure(s)\n", fails);
     return fails != 0;

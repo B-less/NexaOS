@@ -9,7 +9,7 @@ LDFLAGS += -pie -Wl,-z,relro,-z,now
 SRC = nexa-orbit.c model.c wm.c ../nexa-living/json.c ../nexa-strata/hud.c ../nexa-strata/layers.c \
       ../nexa-constellation/sky.c ../nexa-constellation/chart.c ../nexa-constellation/thumbs.c
 
-nexa-orbit: $(SRC) ../nexa-frost/glass.h model.h wm.h ../nexa-strata/hud.h ../nexa-strata/layers.h ../nexa-constellation/sky.h ../nexa-constellation/chart.h ../nexa-constellation/thumbs.h
+nexa-orbit: $(SRC) ../nexa-frost/glass.h ../nexa-frost/lens.h model.h wm.h ../nexa-strata/hud.h ../nexa-strata/layers.h ../nexa-constellation/sky.h ../nexa-constellation/chart.h ../nexa-constellation/thumbs.h
 	$(CC) $(CFLAGS) $(shell pkg-config --cflags $(PKGS)) -o $@ $(SRC) $(LDFLAGS) $(shell pkg-config --libs $(PKGS)) -lm
 
 orbit-test: orbit-test.c model.c model.h

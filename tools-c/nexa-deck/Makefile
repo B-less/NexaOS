@@ -6,7 +6,7 @@ CFLAGS += -std=gnu11 -Wall -Wextra -Wno-unused-parameter -D_FORTIFY_SOURCE=2 -fs
 LDFLAGS += -pie -Wl,-z,relro,-z,now
 SRC = nexa-deck.c model.c ../nexa-living/json.c
 
-nexa-deck: $(SRC) model.h ../nexa-frost/glass.h
+nexa-deck: $(SRC) model.h ../nexa-frost/glass.h ../nexa-frost/lens.h
 	$(CC) $(CFLAGS) $(shell pkg-config --cflags $(PKGS)) -o $@ $(SRC) $(LDFLAGS) $(shell pkg-config --libs $(PKGS)) -lm
 
 deck-test: deck-test.c model.c model.h ../nexa-living/json.c

@@ -24,6 +24,7 @@
 #include <unistd.h>
 
 #include "glass.h"
+#include "lens.h"
 #include "model.h"
 
 #define CARD_W 360
@@ -1375,6 +1376,33 @@ static void write_state(void)
     g_string_free(s, TRUE);
 }
 
+/* Where the cards' glass is, for the lens on Hyprland (lens.h): once the
+ * layout has been still for a moment (not every frame of a slide). */
+static struct nexa_lens deck_lens;
+static guint lens_timer;
+static void publish_lens(int none)
+{
+    GString *s = nexa_lens_begin("nexa-deck");
+    for (int i = 0; !none && D.win && i < NCARDS; i++) {
+        struct card *c = &D.c[i];
+        if (!c->shown || !c->frame || !gtk_widget_get_mapped(c->frame)) continue;
+        int x = 0, y = 0;
+        if (!gtk_widget_translate_coordinates(c->frame, D.win, 0, 0, &x, &y)) continue;
+        double w = gtk_widget_get_allocated_width(c->frame), h = gtk_widget_get_allocated_height(c->frame);
+        if (w < 4 || h < 4) continue;
+        double k = fmin(CHAMFER, h / 2);  /* card_path, without the round corners */
+        const double xy[] = {x + k, y, x + w, y, x + w, y + h, x + k, y + h, x, y + h - k, x, y + k};
+        nexa_lens_shape(s, xy, 6);
+    }
+    nexa_lens_send(&deck_lens, s);
+}
+static gboolean lens_now(gpointer d)
+{
+    lens_timer = 0;
+    publish_lens(0);
+    return G_SOURCE_REMOVE;
+}
+
 /* Once per change of layout (the slide-in, a card opening), not per widget. */
 static guint state_idle;
 static gboolean state_now(gpointer d)
@@ -1385,6 +1413,8 @@ static gboolean state_now(gpointer d)
 }
 static void on_layout(GtkWidget *w, GdkRectangle *a, gpointer d)
 {
+    if (lens_timer) g_source_remove(lens_timer);
+    lens_timer = g_timeout_add(120, lens_now, NULL);
     if (!state_idle && g_getenv("NEXA_DECK_STATE")) state_idle = g_idle_add(state_now, NULL);
 }
 
@@ -1399,6 +1429,7 @@ static gboolean destroy_now(gpointer d)
 
 static void close_deck(void)
 {
+    publish_lens(1);  /* the cards' glass goes with them */
     if (!D.win || D.closing) return;
     D.closing = 1;
     if (D.tick) g_source_remove(D.tick), D.tick = 0;

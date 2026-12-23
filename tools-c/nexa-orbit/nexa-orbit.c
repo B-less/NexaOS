@@ -34,6 +34,7 @@
 #include <unistd.h>
 
 #include "glass.h"
+#include "lens.h"
 #include "hud.h"
 #include "sky.h"
 #include "model.h"
@@ -931,9 +932,24 @@ static void draw_item(cairo_t *cr, int i, double cx, double cy, double t)
     }
 }
 
+/* Where the rail's glass is, for the lens on Hyprland (lens.h): none
+ * while it slides or is folded away. */
+static void publish_lens(double H)
+{
+    static struct nexa_lens lens;
+    GString *s = nexa_lens_begin("nexa-orbit");
+    if (O.fold_t < 0.001 && O.fold_target == 0) {
+        const double x = EDGE, y = 3, w = RAIL_W;
+        const double xy[] = {x + w / 2, y, x + w, y + POINT, x + w, y + H - POINT, x + w / 2, y + H, x, y + H - POINT, x, y + POINT};
+        nexa_lens_shape(s, xy, 6);
+    }
+    nexa_lens_send(&lens, s);
+}
+
 static gboolean draw(GtkWidget *w, cairo_t *cr, gpointer d)
 {
     double t = now_s(), H = rail_h();
+    publish_lens(H);
     cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
     cairo_set_source_rgba(cr, 0, 0, 0, 0);
     cairo_paint(cr);

@@ -1372,7 +1372,7 @@ exec-once = pipewire-pulse
 exec-once = wireplumber
 exec-once = swaybg -i /usr/share/backgrounds/nexaos/wallpaper.png -m fill
 exec-once = nexa-bar
-# NexaOS's plugin (C++): windows open from where they were launched.
+# NexaOS's plugins (C++): windows open from and go back to Orbit; glass lens.
 exec-once = nexa-hypr-plugin
 exec-once = nexa-signald
 exec-once = nexa-signals
@@ -1754,30 +1754,39 @@ WAYBAR_CONFIG_EOF
     # The top bar, as Settings > Personalization > Top bar says: always
     # shown (it keeps its space), or hidden until the pointer rests on the
     # top edge of the screen (nexa-barhide, C), drawn over the windows then.
-    # NexaOS's Hyprland plugin (tools-cpp/nexa-hypr, C++): windows open from
-    # where they were launched. Loaded once Hyprland is up (exec-once).
+    # NexaOS's Hyprland plugins (tools-cpp/nexa-hypr, C++): nexa-hypr.so
+    # (windows open from and go back to Orbit) and nexa-lens.so (glass that
+    # bends at its edges). Loaded once Hyprland is up (exec-once).
     cat > "$MNT_DIR/usr/local/bin/nexa-hypr-plugin" << 'HYPRPLUGIN_EOF'
 #!/bin/sh
-# Not loaded when ~/.config/nexa/hypr-plugin says "off", or when a Hyprland
-# with it loaded died earlier in this login: start-hyprland then starts
-# Hyprland again (in safe mode), this runs again, and the plugin is turned
-# off for this Hyprland version (a Hyprland update turns it back on).
-# nexa-desktop clears the note at each login.
-so=/usr/local/lib/nexa/nexa-hypr.so
-[ -f "$so" ] && [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] || exit 0
-[ "$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/nexa/hypr-plugin" 2>/dev/null)" = off ] && exit 0
+# ~/.config/nexa/hypr-plugin: "off" loads neither, "nolens" loads no lens.
+# If a Hyprland with plugins loaded died earlier in this login
+# (start-hyprland then starts it again, in safe mode, and this runs again),
+# the lens is turned off for this Hyprland version if it was loaded, else
+# nexa-hypr.so is; a Hyprland update turns them back on. nexa-desktop
+# clears the note at each login.
+lib=/usr/local/lib/nexa
+[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] || exit 0
+choice=$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/nexa/hypr-plugin" 2>/dev/null)
+[ "$choice" = off ] && exit 0
 ver=$(Hyprland --version 2>/dev/null | head -n 1)
-crashed=${XDG_CACHE_HOME:-$HOME/.cache}/nexa/hypr-plugin-crashed
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/nexa
 loaded=${XDG_RUNTIME_DIR:-/tmp}/nexa-hypr-plugin.loaded
-[ "$(cat "$crashed" 2>/dev/null)" = "$ver" ] && exit 0
-if [ -f "$loaded" ] && [ "$(cat "$loaded")" != "$HYPRLAND_INSTANCE_SIGNATURE" ]; then
-    mkdir -p "${crashed%/*}"
-    printf '%s\n' "$ver" > "$crashed"
-    echo "nexa-hypr-plugin: Hyprland stopped with the plugin loaded; it stays off for $ver" >&2
-    exit 0
+if [ -f "$loaded" ] && [ "$(head -n 1 "$loaded")" != "$HYPRLAND_INSTANCE_SIGNATURE" ]; then
+    mkdir -p "$cache"
+    if grep -qx nexa-lens "$loaded"; then note=hypr-lens-crashed name=nexa-lens; else note=hypr-plugin-crashed name=nexa-hypr; fi
+    printf '%s\n' "$ver" > "$cache/$note"
+    echo "nexa-hypr-plugin: Hyprland stopped with plugins loaded; $name stays off for $ver" >&2
 fi
 printf '%s\n' "$HYPRLAND_INSTANCE_SIGNATURE" > "$loaded"
-exec hyprctl plugin load "$so"
+load() {  # NAME FILE CRASHED-NOTE
+    [ -f "$2" ] || return 0
+    [ "$(cat "$cache/$3" 2>/dev/null)" = "$ver" ] && return 0
+    printf '%s\n' "$1" >> "$loaded"
+    hyprctl plugin load "$2"
+}
+load nexa-hypr "$lib/nexa-hypr.so" hypr-plugin-crashed
+[ "$choice" = nolens ] || load nexa-lens "$lib/nexa-lens.so" hypr-lens-crashed
 HYPRPLUGIN_EOF
     chmod +x "$MNT_DIR/usr/local/bin/nexa-hypr-plugin"
 

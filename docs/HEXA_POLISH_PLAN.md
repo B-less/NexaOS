@@ -103,7 +103,7 @@ further.
 | Edge light | Every glass edge | A thin highlight on the top and left edges, brighter where the pointer is near; drawn by our own C/GTK code | Yes | Yes (cheap) |
 | Grain | All glass | Hyprland blur `noise`, so large glass doesn't band | Yes | Baked into the copy |
 | Glass that changes shape | Deck cards growing from the bar, Signals merging into a stack, the Nexus button opening into Nexus | Springs drive size and corner radius together, so glass stretches instead of popping | Yes | Yes, without blur |
-| Lensing (edges bend what's behind, like a real lens) | Orbit, Deck, the lock screen clock | Needs a refraction shader in the Hyprland plugin (tools-cpp/nexa-hypr, C++, allowed since 2026-12-23) | Later, optional | No |
+| Lensing (edges bend what's behind, like a real lens) | Orbit's rail, Deck's cards (Hyprland) | Done: nexa-lens.so (tools-cpp/nexa-hypr/lens.cpp), a refraction shader on Hyprland's own blur, 14 px from the edge, plus a rim light. Not the lock screen: Hyprland doesn't blur the lock screen (it is a session-lock surface, drawn by nexa-locker itself), so its clock would need its own lens in nexa-locker | Done 2026-12-23 | No |
 
 Rules for glass:
 - **Text on glass stays readable.** If the content behind glass would drop
