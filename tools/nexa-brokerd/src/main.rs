@@ -352,6 +352,12 @@ fn exec() -> Value {
         let rights = if *w == "/" { sandbox::ALL } else { sandbox::READ_WRITE | if acc.exec { sandbox::EXECUTE } else { 0 } };
         fs.push((p.to_string_lossy().into(), rights));
     }
+    // Updating reads the boot menu on the medium, and the update running now.
+    if matches!(a, policy::Action::OsUpdate | policy::Action::OsUpdateConfirm) {
+        for p in ["/mnt/nexa-live", "/mnt/nexa-update"] {
+            fs.push((root.join(p.trim_start_matches('/')).to_string_lossy().into(), sandbox::READ));
+        }
+    }
     if root != Path::new("/") {
         fs.push((root.to_string_lossy().into(), sandbox::READ));
     }

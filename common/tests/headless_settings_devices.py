@@ -169,6 +169,93 @@ check("Overview: a Display object with the screen's size", cell is not None and 
 check("Overview: Network opens the Wi-Fi page now", SW.LivingField and __import__("nexa_settings.field", fromlist=["BY_KEY"]).BY_KEY["network"][4] == "Wi-Fi")
 pump(0.3)
 shot("settings-overview")
+# ---- Updates: NexaOS itself (a stand-in nexa-update and broker) ----
+import socket  # noqa: E402
+import threading  # noqa: E402
+from nexa_common import broker  # noqa: E402
+from nexa_settings import system_pages  # noqa: E402
+
+fake = "/tmp/fake-update"
+os.makedirs(fake, exist_ok=True)
+
+
+def answer(cmd, data):
+    with open(f"{fake}/{cmd}.json", "w") as f:
+        json.dump(data, f)
+
+
+with open(f"{fake}/nexa-update", "w") as f:
+    f.write(f'#!/bin/sh\ncat {fake}/$1.json\n')
+os.chmod(f"{fake}/nexa-update", 0o755)
+os.environ["NEXA_UPDATE_BIN"] = f"{fake}/nexa-update"
+os.environ["NEXA_UPDATE_POLL"] = "0.2"
+asked = []
+
+
+def serve(sock):
+    while True:
+        conn, _ = sock.accept()
+        asked.append(json.loads(conn.makefile().readline())["action"])
+        conn.sendall(b'{"ok": true, "result": {"done": "Downloading the update"}}\n')
+        conn.close()
+
+
+srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+srv.bind(f"{fake}/broker.sock")
+srv.listen()
+threading.Thread(target=serve, args=(srv,), daemon=True).start()
+broker.SOCKET = f"{fake}/broker.sock"
+system_pages._confirm = lambda *a, **k: True
+
+current = {"version": "3.2.0", "build": 41}
+answer("status", {"current": current, "reinstall": [], "download": None})
+answer("check", {"current": current, "available": True, "blocked": "Turn on Keep my files first.",
+                 "latest": {"version": "3.2.0", "build": 42, "date": "2026-12-23", "notes": "New lock screen.",
+                            "download": 873_000_000}, "reinstall": [], "download": None})
+win._on_nav(None, "Updates")
+up = win.updates_page
+pump(3, until=lambda: "build 41" in up.os_version.get_text())
+check("Updates says which NexaOS this is", up.os_version.get_text() == "NexaOS 3.2.0 · build 41", up.os_version.get_text())
+up._os_check()
+pump(5, until=lambda: "available" in up.os_status.get_text())
+check("a newer NexaOS is offered, with its size", "build 42" in up.os_status.get_text() and "873 MB" in up.os_status.get_text(),
+      up.os_status.get_text())
+check("...but not installable while something is in the way, which it says",
+      not up.os_install_btn.get_visible() and "Keep my files" in up.os_status.get_text(), up.os_status.get_text())
+answer("check", {"current": current, "available": True, "blocked": None,
+                 "latest": {"version": "3.2.0", "build": 42, "date": "2026-12-23", "notes": "New lock screen.",
+                            "download": 873_000_000}, "reinstall": [], "download": None})
+up._os_check()
+pump(5, until=lambda: up.os_install_btn.get_visible())
+check("with nothing in the way: Download and install", up.os_install_btn.get_visible()
+      and up.os_notes.get_text() == "New lock screen.", up.os_notes.get_text())
+shot("settings-updates-available")
+answer("status", {"current": current, "download": {"state": "downloading", "done": 300_000_000,
+                                                    "total": 873_000_000, "running": True}})
+up._os_install()
+pump(8, until=lambda: "300 MB" in up.os_status.get_text())
+check("installing asks the broker", asked == ["os_update"], str(asked))
+check("the download's progress shows", up.os_bar.get_visible() and "300 MB of 873 MB" in up.os_status.get_text()
+      and 0.3 < up.os_bar.get_fraction() < 0.4, up.os_status.get_text())
+shot("settings-updates-downloading")
+answer("status", {"current": current, "waiting_for_restart": True,
+                  "download": {"state": "ready", "message": "NexaOS 3.2.0 (build 42) is ready. Restart to finish."}})
+pump(8, until=lambda: up.restart_btn.get_visible())
+check("when it's ready: restart to finish", up.restart_btn.get_visible() and not up.os_bar.get_visible()
+      and "Restart to finish" in up.os_status.get_text(), up.os_status.get_text())
+shot("settings-updates-ready")
+up._restart()
+pump(5, until=lambda: "reboot" in asked)
+check("Restart now restarts", asked[-1] == "reboot", str(asked))
+answer("status", {"current": current, "rolled_back": True, "reinstall": ["gimp"], "download": None})
+up.restart_btn.set_visible(False)
+up.reload()
+pump(5, until=lambda: up.reinstall_row.get_visible())
+check("a failed update is explained, and lost packages offered again",
+      "went back" in up.os_status.get_text() and "gimp" in up.reinstall_label.get_text(), up.os_status.get_text())
+up._reinstall()
+pump(5, until=lambda: "install_packages" in asked)
+check("...through the broker", asked[-1] == "install_packages", str(asked))
 win.destroy()
 print(f"\n{len(failures)} failure(s)")
 sys.exit(1 if failures else 0)

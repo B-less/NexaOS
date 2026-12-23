@@ -2,6 +2,9 @@
 broker (nexa-brokerd, Rust): these pages only show what is there and ask.
 Every request runs off the GTK thread; the broker asks for the password
 itself when an action needs one (we show the prompt)."""
+import json
+import os
+import subprocess
 import threading
 import time
 
@@ -216,13 +219,34 @@ class UsersPage:
 
 # ---- Updates -----------------------------------------------------------------
 
+def _nexa_update(*args):
+    """Run tools/nexa-update (it reads and checks; installing goes through
+    the broker). Returns its JSON, or {"error": why}."""
+    try:
+        r = subprocess.run([os.environ.get("NEXA_UPDATE_BIN", "nexa-update"), *args],
+                           capture_output=True, text=True, timeout=180)
+        return json.loads(r.stdout)
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return {"error": "The updater couldn't run."}
+
+
+def _size(n):
+    return f"{n / 1e9:.1f} GB" if n >= 1e9 else f"{max(1, round(n / 1e6))} MB"
+
+
 class UpdatesPage:
+    """Two kinds of updates: NexaOS itself (signed releases, nexa-update,
+    docs/UPDATES.md) and the packages underneath (apk, through the broker)."""
+
     def __init__(self, window):
         self.window = window
         _setup_css(window)
         self.page = window._page("Updates")
-        self.page.pack_start(_label("Security fixes and new versions for NexaOS and your apps, from Alpine's "
-                                    "signed servers.", "nx-intro"), False, False, 0)
+        self._polling = False
+        self._build_nexaos()
+        self.page.pack_start(_label("Apps and system packages", "nx-card-title"), False, False, 8)
+        self.page.pack_start(_label("Security fixes and new versions of the software underneath NexaOS and of "
+                                    "your apps, from Alpine's signed servers.", "nx-intro"), False, False, 0)
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         self.check_btn = _button("Check for updates")
         self.check_btn.connect("clicked", self._check)
@@ -237,6 +261,184 @@ class UpdatesPage:
         self.page.pack_start(self.status, False, False, 0)
         self.list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.page.pack_start(self.list, False, False, 0)
+
+    # ---- NexaOS itself ----
+
+    def _build_nexaos(self):
+        self.page.pack_start(_label("NexaOS", "nx-card-title"), False, False, 0)
+        self.os_version = _label("", "nx-mono")
+        self.page.pack_start(self.os_version, False, False, 0)
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        self.os_check_btn = _button("Check for a new NexaOS")
+        self.os_check_btn.connect("clicked", self._os_check)
+        self.os_install_btn = _button("Download and install", "primary")
+        self.os_install_btn.connect("clicked", self._os_install)
+        self.restart_btn = _button("Restart now", "primary")
+        self.restart_btn.connect("clicked", self._restart)
+        self.os_spinner = Gtk.Spinner()
+        for w in (self.os_check_btn, self.os_install_btn, self.restart_btn, self.os_spinner):
+            row.pack_start(w, False, False, 0)
+        self.page.pack_start(row, False, False, 0)
+        self.os_bar = Gtk.ProgressBar()
+        self.page.pack_start(self.os_bar, False, False, 4)
+        self.os_status = _label("", "nx-card-line")
+        self.page.pack_start(self.os_status, False, False, 0)
+        self.os_notes = _label("", "nx-card-status")
+        self.page.pack_start(self.os_notes, False, False, 0)
+        extra = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        self.reinstall_label = _label("", "nx-card-line")
+        self.reinstall_btn = _button("Install again")
+        self.reinstall_btn.connect("clicked", self._reinstall)
+        extra.pack_start(self.reinstall_label, True, True, 0)
+        extra.pack_start(self.reinstall_btn, False, False, 0)
+        self.reinstall_row = extra
+        self.page.pack_start(extra, False, False, 0)
+        self.reinstall_names = []
+        for w in (self.os_install_btn, self.restart_btn, self.os_bar, self.reinstall_row):
+            w.set_visible(False)
+
+    def reload(self):
+        """What's installed and waiting (no network)."""
+        def work():
+            st = _nexa_update("status")
+            GLib.idle_add(lambda: self._show_status(st) and False)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_status(self, st):
+        cur = st.get("current") or {}
+        if cur:
+            build = f" · build {cur['build']}" if cur.get("build") else ""
+            self.os_version.set_text(f"NexaOS {cur.get('version', '?')}{build}")
+        self.reinstall_names = st.get("reinstall") or []
+        self.reinstall_row.set_visible(bool(self.reinstall_names))
+        self.reinstall_label.set_text("Installed before the NexaOS update: " + ", ".join(self.reinstall_names[:12]))
+        dl = st.get("download") or {}
+        if dl.get("running") and not self._polling:
+            self._poll()
+        elif st.get("waiting_for_restart"):
+            self.os_status.set_text("A new NexaOS is ready. Restart to finish.")
+            self.restart_btn.set_visible(True)
+        elif st.get("rolled_back"):
+            self.os_status.set_text("The last update didn't start, so NexaOS went back to the version before. "
+                                    "You can try it again.")
+
+    def _os_check(self, _b=None):
+        self.os_check_btn.set_sensitive(False)
+        self.os_spinner.start()
+        self.os_status.set_text("Checking…")
+
+        def work():
+            result = _nexa_update("check")
+            GLib.idle_add(lambda: self._os_checked(result) and False)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _os_checked(self, result):
+        self.os_spinner.stop()
+        self.os_check_btn.set_sensitive(True)
+        self._show_status(result)
+        latest = result.get("latest") or {}
+        available, blocked = result.get("available"), result.get("blocked")
+        self.os_install_btn.set_visible(bool(available and not blocked) and not result.get("waiting_for_restart"))
+        self.os_notes.set_text(latest.get("notes", "") if available else "")
+        if result.get("error"):
+            self.os_status.set_text(result["error"])
+        elif result.get("waiting_for_restart"):
+            pass  # said above
+        elif not available:
+            self.os_status.set_text(f"NexaOS is up to date · checked at {time.strftime('%H:%M')}")
+        else:
+            what = (f"NexaOS {latest.get('version')} (build {latest.get('build')}, {latest.get('date')}) "
+                    f"is available: {_size(latest.get('download', 0))} to download.")
+            self.os_status.set_text(what + (" " + blocked if blocked else " Your files and settings are kept."))
+
+    def _os_install(self, _b=None):
+        if not _confirm(self.window, "Download and install the new NexaOS?",
+                        "It downloads while you keep working, and takes over when you restart. Your files, "
+                        "settings and Wi-Fi networks are kept. If it doesn't start, NexaOS goes back to this "
+                        "version by itself.", "Download"):
+            return
+        self.os_install_btn.set_visible(False)
+        self.os_check_btn.set_sensitive(False)
+        self.os_status.set_text("Starting the download…")
+
+        def done(result, error):
+            if error is None:
+                self._poll()
+            else:
+                self.os_check_btn.set_sensitive(True)
+                self.os_install_btn.set_visible(True)
+                self.os_status.set_text(error or "Not downloaded.")
+        ask_broker(self.window, "os_update", {}, done)
+
+    def _poll(self):
+        self._polling, self._misses = True, 0
+        self.os_bar.set_visible(True)
+        self.os_check_btn.set_sensitive(False)
+        self.os_install_btn.set_visible(False)
+
+        def work():
+            while True:
+                time.sleep(float(os.environ.get("NEXA_UPDATE_POLL", "1")))
+                st = _nexa_update("status")
+                if not self._ask_idle(st):
+                    return
+        threading.Thread(target=work, daemon=True).start()
+
+    def _ask_idle(self, st):
+        """Show one step on the GTK thread; False once it has ended."""
+        answer, seen = [True], threading.Event()
+
+        def show():
+            answer[0] = self._show_progress(st)
+            seen.set()
+            return False
+        GLib.idle_add(show)
+        seen.wait(30)
+        return answer[0]
+
+    def _show_progress(self, st):
+        dl = st.get("download") or {}
+        state = dl.get("state")
+        if state in ("ready", "failed"):
+            self.os_status.set_text(dl.get("message") or ("Restart to finish." if state == "ready" else
+                                                          "The update didn't finish."))
+            self.restart_btn.set_visible(state == "ready")
+        elif dl.get("running"):
+            done, total = dl.get("done", 0), dl.get("total", 0)
+            words = {"downloading": "Downloading", "unpacking": "Unpacking"}.get(state, "Checking")
+            if total:
+                self.os_bar.set_fraction(min(1.0, done / total))
+                self.os_status.set_text(f"{words}… {_size(done)} of {_size(total)}")
+            else:
+                self.os_status.set_text(words + "…")
+            return True
+        else:
+            self._misses += 1  # not started yet, or stopped without a word
+            if self._misses < 10:
+                return True
+            self.os_status.set_text("The download stopped. Try again: it continues where it left off.")
+        self._polling = False
+        self.os_bar.set_visible(False)
+        self.os_check_btn.set_sensitive(True)
+        return False
+
+    def _restart(self, _b=None):
+        if _confirm(self.window, "Restart now?", "Save your work first.", "Restart"):
+            ask_broker(self.window, "reboot", {},
+                       lambda _r, e: self.os_status.set_text(e) if e else None)
+
+    def _reinstall(self, _b=None):
+        names = list(self.reinstall_names)
+        self.reinstall_btn.set_sensitive(False)
+
+        def done(_result, error):
+            self.reinstall_btn.set_sensitive(True)
+            if error:
+                self.os_status.set_text(f"Couldn't install them: {error}")
+            self.reload()
+        ask_broker(self.window, "install_packages", {"names": names}, done)
+
+    # ---- the packages underneath ----
 
     def _busy(self, on, text=None):
         self.check_btn.set_sensitive(not on)

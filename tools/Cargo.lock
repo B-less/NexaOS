@@ -762,6 +762,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexa-update"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "nexa-webdata"
 version = "0.1.0"
 dependencies = [

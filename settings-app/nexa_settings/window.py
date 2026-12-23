@@ -185,6 +185,8 @@ class SettingsWindow(Gtk.Window):
             self.users_page.reload()
         elif name == "Startup":
             self.startup_page.reload()
+        elif name == "Updates":
+            self.updates_page.reload()
         elif name in ("Display", "Sound", "Wi-Fi"):
             self.device_pages[name].reload()
         self.stack.set_visible_child_name(name)

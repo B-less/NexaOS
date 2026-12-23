@@ -10,8 +10,10 @@ same stick and keeps system changes and /home there instead of in RAM
 Layout of the partition:
     home/              your files; kept when a newer NexaOS is written
     system-<id>/upper  changes to the system (apps, settings, Wi-Fi...);
-    system-<id>/work   <id> identifies the NexaOS image, so a newer ISO
-                       starts with a clean system layer
+    system-<id>/work   <id> identifies the NexaOS image; a newer one starts a
+                       new layer with what you set up carried into it
+    nexaos/updates/    downloaded NexaOS updates (tools/nexa-update,
+                       docs/UPDATES.md)
 status() reads only /proc and /sys, so it works without root; create()
 needs root (Settings helper).
 """

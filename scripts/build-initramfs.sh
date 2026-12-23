@@ -62,6 +62,12 @@ if [ -x "$ROOTFS_DIR/usr/local/bin/bootsplash" ]; then
     cp "$ROOTFS_DIR/usr/local/bin/bootsplash" "$STAGE/bin/bootsplash"
 fi
 
+# Updates (tools/nexa-update): carries what was set up into a newer image's
+# layer of saved changes.
+if [ -x "$ROOTFS_DIR/usr/local/bin/nexa-update" ]; then
+    cp "$ROOTFS_DIR/usr/local/bin/nexa-update" "$STAGE/bin/nexa-update"
+fi
+
 # Boot readahead (tools/nexa-preload): reads what the boot will need from
 # nexa.img in large in-order pieces, started below as soon as the image is found.
 if [ -x "$ROOTFS_DIR/usr/local/bin/nexa-preload" ]; then
@@ -341,10 +347,53 @@ if [ -n "$LIVE_DEV" ] && [ -f /mnt/cdrom/nexa.img ]; then
                 ;;
         esac
     fi
+    # Persistent live USB: a partition labelled NEXA_PERSIST on the same
+    # stick (made by Settings > System, see nexa_common/persist.py) keeps
+    # changes instead of RAM, and NexaOS updates (tools/nexa-update).
+    PERSIST_DEV=
+    for P in /sys/class/block/*; do
+        [ -e "$P/partition" ] || continue
+        [ "$(basename "$(dirname "$(readlink -f "$P")")")" = "$LIVE_DEV" ] || continue
+        N=$(basename "$P")
+        ensure_block_node "$N"
+        if /bin/busybox blkid "/dev/$N" 2>/dev/null | grep -q 'LABEL="NEXA_PERSIST"'; then
+            PERSIST_DEV=$N
+            break
+        fi
+    done
+    # nexa.nopersist: start without the saved changes (an update's ISO is
+    # still read from there, without writing).
+    NOPERSIST=
+    grep -qw nexa.nopersist /proc/cmdline 2>/dev/null && NOPERSIST=1
+    UPDATE=$(sed -n 's/.*nexa\.update=\([A-Za-z0-9][A-Za-z0-9._-]*\).*/\1/p' /proc/cmdline 2>/dev/null)
+    [ -n "$NOPERSIST" ] && [ -z "$UPDATE" ] && PERSIST_DEV=
+    if [ -n "$PERSIST_DEV" ]; then
+        mkdir -p /mnt/persist
+        MODE=rw
+        [ -n "$NOPERSIST" ] && MODE=ro
+        if ! mount -t ext4 -o "$MODE,noatime" "/dev/$PERSIST_DEV" /mnt/persist 2>/dev/null; then
+            echo "[INIT] WARN: could not mount /dev/$PERSIST_DEV; changes will not be saved"
+            PERSIST_DEV=
+        fi
+    fi
+    # Started from an update (the boot menu read this kernel out of its ISO):
+    # the system comes from the same ISO.
+    IMG_FROM=/mnt/cdrom
+    if [ -n "$UPDATE" ] && [ -n "$PERSIST_DEV" ] && [ -f "/mnt/persist/nexaos/updates/$UPDATE" ]; then
+        mkdir -p /mnt/update
+        [ -b /dev/loop2 ] || mknod /dev/loop2 b 7 2
+        if losetup -r /dev/loop2 "/mnt/persist/nexaos/updates/$UPDATE" \
+            && mount -t iso9660 -o ro /dev/loop2 /mnt/update && [ -f /mnt/update/nexa.img ]; then
+            IMG_FROM=/mnt/update
+            echo "[INIT] Starting the update $UPDATE"
+        else
+            echo "[INIT] WARN: could not open the update $UPDATE; using what's on the disk"
+        fi
+    fi
     # Read ahead what this boot will need (recorded on a reference boot by
     # `make preload-map`), in the background while the system starts.
-    if [ -x /bin/nexa-preload ] && [ -f /mnt/cdrom/boot/nexa-preload.map ]; then
-        /bin/nexa-preload replay /mnt/cdrom/nexa.img /mnt/cdrom/boot/nexa-preload.map >/dev/null 2>&1 &
+    if [ -x /bin/nexa-preload ] && [ -f $IMG_FROM/boot/nexa-preload.map ]; then
+        /bin/nexa-preload replay $IMG_FROM/nexa.img $IMG_FROM/boot/nexa-preload.map >/dev/null 2>&1 &
     fi
     echo "[INIT] Setting up loop + overlay..."
     mkdir -p /mnt/lower /mnt/live
@@ -354,44 +403,27 @@ if [ -n "$LIVE_DEV" ] && [ -f /mnt/cdrom/nexa.img ]; then
     # so without this a dirty image would refuse to mount at all here. Safe
     # to skip replay: this filesystem is only ever the read-only lower layer
     # of the live overlay below, never written to directly.
-    if losetup /dev/loop0 /mnt/cdrom/nexa.img 2>/dev/null \
+    if losetup /dev/loop0 $IMG_FROM/nexa.img 2>/dev/null \
         && mount -t ext4 -o ro,noload /dev/loop0 /mnt/lower 2>/dev/null; then
-        # Persistent live USB: a partition labelled NEXA_PERSIST on the same
-        # stick (made by Settings > System, see nexa_common/persist.py) keeps
-        # changes instead of RAM. system-<id> holds system changes for this
-        # exact nexa.img (a newer ISO starts clean); home/ survives updates.
-        PERSIST_DEV=
-        if ! grep -qw nexa.nopersist /proc/cmdline 2>/dev/null; then
-            for P in /sys/class/block/*; do
-                [ -e "$P/partition" ] || continue
-                [ "$(basename "$(dirname "$(readlink -f "$P")")")" = "$LIVE_DEV" ] || continue
-                N=$(basename "$P")
-                ensure_block_node "$N"
-                if /bin/busybox blkid "/dev/$N" 2>/dev/null | grep -q 'LABEL="NEXA_PERSIST"'; then
-                    PERSIST_DEV=$N
-                    break
-                fi
-            done
-        fi
-        if [ -n "$PERSIST_DEV" ]; then
-            mkdir -p /mnt/persist
-            if mount -t ext4 -o rw,noatime "/dev/$PERSIST_DEV" /mnt/persist 2>/dev/null; then
-                IMG_ID=$(/bin/busybox stat -c '%s-%Y' /mnt/cdrom/nexa.img)
-                SYSDIR=/mnt/persist/system-$IMG_ID
-                for OLD in /mnt/persist/system-*; do
-                    [ -d "$OLD" ] && [ "$OLD" != "$SYSDIR" ] && rm -rf "$OLD"
-                done
-                mkdir -p "$SYSDIR/upper" "$SYSDIR/work" /mnt/persist/home
-                UPPER=$SYSDIR/upper
-                WORK=$SYSDIR/work
-                echo "[INIT] Keeping changes on /dev/$PERSIST_DEV"
-                splash 30 "Opening your saved files..."
-            else
-                echo "[INIT] WARN: could not mount /dev/$PERSIST_DEV; changes will not be saved"
-                PERSIST_DEV=
+        # system-<id> holds system changes for this exact nexa.img; a newer
+        # image starts a new one, with what was set up carried into it, and
+        # keeps the one before (to go back to). home/ is shared by all.
+        SAVE=
+        if [ -n "$PERSIST_DEV" ] && [ -z "$NOPERSIST" ]; then
+            IMG_ID=$(/bin/busybox stat -c '%s-%Y' $IMG_FROM/nexa.img)
+            SYSDIR=
+            if [ -x /bin/nexa-update ]; then
+                SYSDIR=$(/bin/nexa-update layers /mnt/persist "$IMG_ID" /mnt/lower) || SYSDIR=
             fi
+            [ -n "$SYSDIR" ] || SYSDIR=/mnt/persist/system-$IMG_ID
+            mkdir -p "$SYSDIR/upper" "$SYSDIR/work" /mnt/persist/home
+            UPPER=$SYSDIR/upper
+            WORK=$SYSDIR/work
+            SAVE=1
+            echo "[INIT] Keeping changes on /dev/$PERSIST_DEV"
+            splash 30 "Opening your saved files..."
         fi
-        if [ -z "$PERSIST_DEV" ]; then
+        if [ -z "$SAVE" ]; then
             mount -t tmpfs -o size=1G tmpfs /mnt/live
             mkdir -p /mnt/live/upper /mnt/live/work
             UPPER=/mnt/live/upper
@@ -402,7 +434,7 @@ if [ -n "$LIVE_DEV" ] && [ -f /mnt/cdrom/nexa.img ]; then
             /mnt/root 2>/dev/null; then
             echo "[INIT] Live overlay mounted"
             bootmark root-found
-            if [ -n "$PERSIST_DEV" ]; then
+            if [ -n "$SAVE" ]; then
                 # /home lives on the partition itself (not in system-<id>),
                 # seeded from the image the first time.
                 [ -n "$(ls -A /mnt/persist/home 2>/dev/null)" ] || cp -a /mnt/root/home/. /mnt/persist/home/
@@ -410,6 +442,16 @@ if [ -n "$LIVE_DEV" ] && [ -f /mnt/cdrom/nexa.img ]; then
                 mkdir -p /mnt/root/mnt/nexa-persist
                 mount -o move /mnt/persist /mnt/root/mnt/nexa-persist \
                     || echo "[INIT] WARN: could not move the persistence mount"
+            fi
+            # The update's ISO (and, with nexa.nopersist, the partition it's
+            # on) stays in view while the system runs from it.
+            if [ "$IMG_FROM" = /mnt/update ]; then
+                mkdir -p /mnt/root/mnt/nexa-update
+                mount -o move /mnt/update /mnt/root/mnt/nexa-update 2>/dev/null
+                if [ -z "$SAVE" ]; then
+                    mkdir -p /mnt/root/mnt/nexa-update-store
+                    mount -o move /mnt/persist /mnt/root/mnt/nexa-update-store 2>/dev/null
+                fi
             fi
             if [ -x /mnt/root/sbin/init ]; then
                 # Keep the medium visible after switch_root at a fixed path

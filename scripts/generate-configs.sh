@@ -1078,6 +1078,11 @@ case "$1" in
     --handover)
         # Boot timing (nexa-boottime): the desktop's first frame is up.
         [ "${NEXA_SESSION_PRIMARY:-1}" = 1 ] && nexa-boottime mark desktop-drawn 2>/dev/null
+        # Started from a NexaOS update: once the desktop has stayed up, keep
+        # it (otherwise the boot menu goes back to the one before).
+        if [ "${NEXA_SESSION_PRIMARY:-1}" = 1 ] && grep -q 'nexa\.update=' /proc/cmdline 2>/dev/null; then
+            (sleep 30; nexa-update confirm) >/dev/null 2>&1 &
+        fi
         exec bootsplash --handover ;;
     --if-no-desktop) [ -e /run/openrc/started/sway ] && exit 0 ;;
 esac

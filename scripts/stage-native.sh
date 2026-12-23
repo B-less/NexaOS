@@ -23,4 +23,22 @@ for key in "$base"/assets/keys/*.pub; do
     [ -f "$key" ] && install -m 0644 "$key" "$rootfs/etc/nexa/keys/$(basename "$key")"
 done
 chmod 0755 "$rootfs/etc/nexa/keys"
-
+# NexaOS updates (tools/nexa-update, docs/UPDATES.md): which build this is,
+# and the one key whose releases it will install. The release workflow writes
+# both into build/update/; a key committed as assets/update-key.pub wins.
+version=$(sed -n 's/^PROJECT_VERSION=//p' "$base/build.conf" | tr -d '"')
+if [ -f "$base/build/update/build.json" ]; then
+    install -D -m 0644 "$base/build/update/build.json" "$rootfs/etc/nexaos-build"
+else
+    mkdir -p "$rootfs/etc"
+    printf '{"version": "%s", "build": 0}\n' "${version:-?}" > "$rootfs/etc/nexaos-build"
+fi
+pub=$base/assets/update-key.pub
+[ -f "$pub" ] || pub=$base/build/update/update-key.pub
+rm -f "$rootfs/usr/share/nexaos/update-keys/allowed_signers"
+if [ -f "$pub" ]; then
+    mkdir -p "$rootfs/usr/share/nexaos/update-keys"
+    printf 'nexaos-update namespaces="nexaos-update" %s\n' "$(sed -n 1p "$pub" | cut -d' ' -f1,2)" \
+        > "$rootfs/usr/share/nexaos/update-keys/allowed_signers"
+    echo "staged the update key"
+fi

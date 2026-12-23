@@ -17,6 +17,22 @@ fn sh(prog: &str, args: &[&str]) -> Result<String, String> {
     if out.status.success() { Ok(text) } else { Err(text.trim().lines().last().unwrap_or("failed").to_string()) }
 }
 
+/// Start a program that outlives this worker, in a session of its own.
+fn detached(prog: &str, args: &[&str]) -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
+    let mut c = Command::new(prog);
+    c.args(args).env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    // SAFETY: setsid is async-signal-safe.
+    unsafe {
+        c.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    c.spawn().map(drop).map_err(|e| format!("couldn't start {prog}: {e}"))
+}
+
 /// Is this kernel log line about why hardware doesn't work?
 pub fn hardware_line(line: &str) -> bool {
     let l = line.to_lowercase();
@@ -294,6 +310,18 @@ pub fn perform(a: &Action, root: &Path, caller: &Caller) -> Result<Value, String
         Action::SystemUpdate => {
             sh("apk", &["upgrade", "-U", "--no-interactive"])?;
             Ok(json!({"done": "The system is up to date"}))
+        }
+        Action::OsUpdate => {
+            // On its own: a long download must not hold up the broker, which
+            // answers one request at a time. It reports to `nexa-update status`.
+            let _ = fs::remove_file(root.join("run/nexa-update/status.json"));
+            detached("/usr/local/bin/nexa-update", &["install"])?;
+            Ok(json!({"done": "Downloading the update"}))
+        }
+        Action::OsUpdateConfirm => {
+            let out = sh("/usr/local/bin/nexa-update", &["confirm"])?;
+            Ok(json!({"done": serde_json::from_str::<Value>(out.trim()).ok()
+                .and_then(|v| v["done"].as_str().map(String::from)).unwrap_or_else(|| "Kept".into())}))
         }
         Action::InstallApp { path, allow_unverified } => apps::install(&apps::Places::under(root), caller.uid, path, *allow_unverified, true),
         Action::UninstallApp(id) => apps::uninstall(&apps::Places::under(root), id),

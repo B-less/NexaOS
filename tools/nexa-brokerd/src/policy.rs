@@ -45,6 +45,10 @@ pub enum Action {
     // software
     UpdateIndex,
     SystemUpdate,
+    /// Download and set up a signed NexaOS release (tools/nexa-update).
+    OsUpdate,
+    /// The update this system started from works: keep it.
+    OsUpdateConfirm,
     InstallPackages(Vec<String>),
     RemovePackages(Vec<String>),
     InstallApp { path: String, allow_unverified: bool },
@@ -289,6 +293,8 @@ pub fn parse(action: &str, args: &Value, root: &Path) -> Result<Action, String> 
         "list_services" => Action::ListServices,
         "update_index" => Action::UpdateIndex,
         "system_update" => Action::SystemUpdate,
+        "os_update" => Action::OsUpdate,
+        "update_confirm" => Action::OsUpdateConfirm,
         "install_packages" => Action::InstallPackages(packages(args)?),
         "remove_packages" => {
             let list = packages(args)?;
@@ -360,7 +366,7 @@ impl Action {
     pub fn level(&self) -> Level {
         use Action::*;
         match self {
-            SetHostname(_) | SetTime(_) | InstallPackages(_) | RemovePackages(_) | SystemUpdate | InstallApp { .. } | UninstallApp(_)
+            SetHostname(_) | SetTime(_) | InstallPackages(_) | RemovePackages(_) | SystemUpdate | OsUpdate | InstallApp { .. } | UninstallApp(_)
             | ServiceAtBoot { .. } | ChangePassword { .. } | AddUser { .. } | RemoveUser(_) => Level::Password,
             Service { name, verb } if name == "sshd" || verb == "stop" => Level::Password,
             _ => Level::Allow,
@@ -392,6 +398,9 @@ impl Action {
             // apk writes all over the system and fetches over HTTPS.
             UpdateIndex => a(true, vec!["/var/cache/apk", "/lib/apk", "/etc/apk"], true, vec![80, 443], 300),
             SystemUpdate | InstallPackages(_) | RemovePackages(_) => a(true, vec!["/"], true, vec![80, 443], 3600),
+            // Writes only the saved-files partition; checks the release itself.
+            OsUpdate => a(true, vec!["/mnt/nexa-persist", "/run"], true, vec![443], 6 * 3600),
+            OsUpdateConfirm => a(true, vec!["/mnt/nexa-persist"], true, vec![], 30), // runs nexa-update
             // Installing an app may install its Alpine dependencies too.
             InstallApp { .. } | UninstallApp(_) => a(true, vec!["/"], true, vec![80, 443], 1800),
             VpnList => a(true, vec![], true, vec![], 15),
@@ -423,6 +432,8 @@ impl Action {
             ServiceAtBoot { name, enable } => format!("{} {name} at startup", if *enable { "Start" } else { "Don't start" }),
             UpdateIndex => "Check for new software".into(),
             SystemUpdate => "Update the system".into(),
+            OsUpdate => "Download and install a new NexaOS".into(),
+            OsUpdateConfirm => "Keep the NexaOS update".into(),
             InstallPackages(p) => format!("Install {}", p.join(", ")),
             RemovePackages(p) => format!("Remove {}", p.join(", ")),
             InstallApp { path, .. } => format!("Install the app {}", path.rsplit('/').next().unwrap_or(path)),
@@ -627,7 +638,7 @@ mod tests {
         const ACTIONS: &[&str] = &["reboot", "poweroff", "suspend", "set_governor", "set_brightness",
             "set_time", "set_timezone", "set_hostname", "bluetooth_unblock", "repair_wifi", "hardware_log",
             "write_ai_config", "start_service", "stop_service", "restart_service", "enable_service",
-            "disable_service", "list_services", "update_index", "system_update", "install_packages",
+            "disable_service", "list_services", "update_index", "system_update", "os_update", "update_confirm", "install_packages",
             "remove_packages", "install_app", "uninstall_app", "vpn_list", "vpn_import", "vpn_up", "vpn_down",
             "vpn_remove", "list_drives", "mount_drive", "unmount_drive", "eject_drive", "change_password",
             "add_user", "remove_user", "not_an_action", "", "set_brightness\u{0}"];

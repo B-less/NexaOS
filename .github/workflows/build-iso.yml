@@ -9,12 +9,26 @@ name: Build ISO
 #
 # This runs when the workflow file itself changes on the development branch
 # (so pushing this file triggers one build), or on demand from the Actions tab.
+#
+# NexaOS updates (docs/UPDATES.md): with the repository secret
+# UPDATE_SIGNING_KEY (an ssh-ed25519 private key used for nothing else), the
+# image trusts that key, and "Run workflow" with "publish" ticked signs the
+# build and publishes it as a release that installed systems update to.
 
 on:
   push:
     branches: [claude/gpu-drivers-9a1hjs]
     paths: ['.github/workflows/build-iso.yml']
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish as an update for installed NexaOS systems"
+        type: boolean
+        default: false
+      notes:
+        description: "What's new (shown in Settings > Updates)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -65,6 +79,35 @@ jobs:
           key: iso-deps-${{ hashFiles('build.conf', 'tools/Cargo.lock') }}
           restore-keys: iso-deps-
 
+      # What this build is, and the only key whose updates it will install
+      # (scripts/stage-native.sh). Only the public half leaves this step.
+      - name: Build number and update key
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -eu
+          mkdir -p build/update
+          version=$(sed -n 's/^PROJECT_VERSION=//p' build.conf)
+          printf '{"version": "%s", "build": %s, "commit": "%s"}\n' "$version" "$GITHUB_RUN_NUMBER" "$GITHUB_SHA" \
+            > build/update/build.json
+          if [ -n "$UPDATE_SIGNING_KEY" ]; then
+            umask 077
+            key=$(mktemp)
+            printf '%s\n' "$UPDATE_SIGNING_KEY" | tr -d '\r' > "$key"
+            ssh-keygen -y -P "" -f "$key" > build/update/update-key.pub
+            rm -f "$key"
+            chmod 644 build/update/update-key.pub
+            if [ -f assets/update-key.pub ] && \
+               [ "$(cut -d' ' -f1,2 assets/update-key.pub)" != "$(cut -d' ' -f1,2 build/update/update-key.pub)" ]; then
+              echo "::error::UPDATE_SIGNING_KEY doesn't match assets/update-key.pub"; exit 1
+            fi
+          elif [ "$PUBLISH" = true ]; then
+            echo "::error::Publishing needs the UPDATE_SIGNING_KEY secret (docs/UPDATES.md)"; exit 1
+          else
+            echo "::warning::No UPDATE_SIGNING_KEY secret: this image can't update itself"
+          fi
+
       - name: Fetch and configure the kernel
         run: |
           set -eu
@@ -99,6 +142,12 @@ jobs:
           xz -T0 -6 -k -c "$iso" > "dist/NexaOS-3.2.0.iso.xz"
           ( cd dist && sha256sum "NexaOS-3.2.0.iso.xz" >> SHA256SUMS )
           ls -lh dist/NexaOS-3.2.0.iso.xz
+          version=$(sed -n 's/^PROJECT_VERSION=//p' build.conf)
+          build/native/nexa-update release --version "$version" --build "$GITHUB_RUN_NUMBER" \
+            --date "$(date -u +%F)" --tag "v$version-build.$GITHUB_RUN_NUMBER" --notes "$NOTES" \
+            --iso "$iso" --xz dist/NexaOS-3.2.0.iso.xz > dist/manifest.json
+        env:
+          NOTES: ${{ inputs.notes }}
 
       - name: Upload ISO artifact
         uses: actions/upload-artifact@v4
@@ -107,5 +156,40 @@ jobs:
           path: |
             dist/NexaOS-3.2.0.iso.xz
             dist/SHA256SUMS
+            dist/manifest.json
           retention-days: 14
           compression-level: 0
+
+  publish:
+    name: Sign and publish the update
+    needs: iso
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: NexaOS-3.2.0-iso
+          path: release
+
+      - name: Sign and release
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          set -eu
+          umask 077
+          key=$(mktemp)
+          printf '%s\n' "$UPDATE_SIGNING_KEY" | tr -d '\r' > "$key"
+          ssh-keygen -q -Y sign -f "$key" -n nexaos-update release/manifest.json
+          # Check it the way NexaOS will before anything is published.
+          printf 'nexaos-update namespaces="nexaos-update" %s\n' "$(ssh-keygen -y -P "" -f "$key" | cut -d' ' -f1,2)" > signers
+          rm -f "$key"
+          ssh-keygen -Y verify -f signers -I nexaos-update -n nexaos-update \
+            -s release/manifest.json.sig < release/manifest.json
+          tag=$(python3 -c 'import json; print(json.load(open("release/manifest.json"))["tag"])')
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "NexaOS ${tag#v}" --notes "${NOTES:-NexaOS update}" \
+            release/NexaOS-3.2.0.iso.xz release/manifest.json release/manifest.json.sig release/SHA256SUMS

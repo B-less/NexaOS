@@ -137,6 +137,39 @@ function nexa_initrd {
         initrd /boot/initramfs-core.cpio.gz /boot/initramfs-iwlwifi.cpio /boot/initramfs-sof.cpio
     fi
 }
+# NexaOS updates itself (tools/nexa-update, docs/UPDATES.md): a newer ISO
+# kept on the saved-files partition (partition 3 of the disk this menu came
+# from) is started from inside it. Its state, in grubenv: new -> try1 ->
+# try2 -> failed (two starts that never reached the desktop: back to the one
+# before), or good once the desktop came up. $nexa_args is set when this is
+# already the menu inside an update. This GRUB stays the installed one, so
+# later menus may only use the modules it was built with.
+set nexa_iso=
+set nexa_prev=
+set nexa_state=
+if [ -z "$nexa_args" ]; then
+    regexp --set=1:nexa_disk '^([^,]+)' "$root"
+    set nexa_env="($nexa_disk,msdos3)/nexaos/updates/grubenv"
+    if [ -s "$nexa_env" ]; then
+        load_env --skip-sig -f "$nexa_env" nexa_iso nexa_prev nexa_state
+    fi
+    export nexa_disk nexa_iso nexa_prev
+fi
+function nexa_start_update {
+    if [ -s "($nexa_disk,msdos3)/nexaos/updates/$1" ]; then
+        set nexa_medium="$root"
+        if loopback nexaupd "($nexa_disk,msdos3)/nexaos/updates/$1"; then
+            set nexa_args="nexa.update=$1"
+            export nexa_args
+            set root=nexaupd
+            configfile /boot/grub/grub.cfg
+            # Still here: it didn't start. Carry on with what's on the disk.
+            set root="$nexa_medium"
+            set nexa_args=
+            loopback -d nexaupd
+        fi
+    fi
+}
 # Boot straight away, no menu and no waiting (the boot animation takes the
 # screen next); hold Shift for the menu. If the firmware can't report keys,
 # Esc within 1 s shows it instead.
@@ -147,7 +180,26 @@ else
     if sleep --interruptible 1; then set nexa_menu=; else set nexa_menu=1; fi
 fi
 if [ -z "$nexa_menu" ]; then
-    linux /boot/vmlinuz nexa.live mac80211_hwsim.radios=0 usb-storage.delay_use=200ms quiet splash loglevel=3 vt.global_cursor_default=0 console=ttyS0 console=tty0
+    if [ -n "$nexa_iso" ]; then
+        set nexa_pick="$nexa_iso"
+        if [ "$nexa_state" = new ]; then
+            set nexa_state=try1
+            save_env -f "$nexa_env" nexa_state
+        elif [ "$nexa_state" = try1 ]; then
+            set nexa_state=try2
+            save_env -f "$nexa_env" nexa_state
+        elif [ "$nexa_state" = try2 ]; then
+            set nexa_state=failed
+            save_env -f "$nexa_env" nexa_state
+            set nexa_pick="$nexa_prev"
+        elif [ "$nexa_state" = failed ]; then
+            set nexa_pick="$nexa_prev"
+        fi
+        if [ -n "$nexa_pick" ]; then
+            nexa_start_update "$nexa_pick"
+        fi
+    fi
+    linux /boot/vmlinuz nexa.live mac80211_hwsim.radios=0 usb-storage.delay_use=200ms quiet splash loglevel=3 vt.global_cursor_default=0 console=ttyS0 console=tty0 $nexa_args
     nexa_initrd
     boot
 fi
@@ -158,26 +210,36 @@ set color_highlight=black/light-gray
 set menu_color_normal=white/blue
 set menu_color_highlight=black/light-gray
 
+if [ -n "$nexa_iso" ]; then
+    menuentry "NexaOS (newest update)" {
+        nexa_start_update "$nexa_iso"
+    }
+fi
+if [ -n "$nexa_prev" ]; then
+    menuentry "NexaOS (the update before)" {
+        nexa_start_update "$nexa_prev"
+    }
+fi
 menuentry "NexaOS (live)" {
-    linux /boot/vmlinuz nexa.live mac80211_hwsim.radios=0 usb-storage.delay_use=200ms quiet splash loglevel=3 vt.global_cursor_default=0 console=ttyS0 console=tty0
+    linux /boot/vmlinuz nexa.live mac80211_hwsim.radios=0 usb-storage.delay_use=200ms quiet splash loglevel=3 vt.global_cursor_default=0 console=ttyS0 console=tty0 $nexa_args
     nexa_initrd
 }
 # Persistent live USB: start once without the files and settings kept on
 # the stick (e.g. if a saved change stops the desktop from starting).
 menuentry "NexaOS (live, don't load saved changes)" {
-    linux /boot/vmlinuz nexa.live nexa.nopersist mac80211_hwsim.radios=0 usb-storage.delay_use=200ms quiet splash loglevel=3 vt.global_cursor_default=0 console=ttyS0 console=tty0
+    linux /boot/vmlinuz nexa.live nexa.nopersist mac80211_hwsim.radios=0 usb-storage.delay_use=200ms quiet splash loglevel=3 vt.global_cursor_default=0 console=ttyS0 console=tty0 $nexa_args
     nexa_initrd
 }
 # The GPU drivers (modules) decline to start: stays on the firmware framebuffer.
 menuentry "NexaOS (live, safe graphics)" {
-    linux /boot/vmlinuz nexa.live mac80211_hwsim.radios=0 usb-storage.delay_use=200ms nomodeset quiet splash loglevel=3 vt.global_cursor_default=0 console=ttyS0 console=tty0
+    linux /boot/vmlinuz nexa.live mac80211_hwsim.radios=0 usb-storage.delay_use=200ms nomodeset quiet splash loglevel=3 vt.global_cursor_default=0 console=ttyS0 console=tty0 $nexa_args
     nexa_initrd
 }
 # Kernel messages on screen from the first instant (EFI framebuffer
 # earlycon), nothing filtered, and a panic stays on screen.
 menuentry "NexaOS (live, debug: show all boot messages)" {
     echo "Loading kernel..."
-    linux /boot/vmlinuz nexa.live mac80211_hwsim.radios=0 usb-storage.delay_use=200ms earlycon=efifb keep_bootcon ignore_loglevel panic=0 console=ttyS0 console=tty0
+    linux /boot/vmlinuz nexa.live mac80211_hwsim.radios=0 usb-storage.delay_use=200ms earlycon=efifb keep_bootcon ignore_loglevel panic=0 console=ttyS0 console=tty0 $nexa_args
     echo "Loading initramfs..."
     nexa_initrd
     echo "Starting kernel..."
@@ -251,6 +313,7 @@ GV_PUBKEY_ARG=""
 # with --pubkey. Harmless to include the modules even when not enforcing.
 grub-mkimage -O x86_64-efi -o "$STAGE/grub.efi" -p /boot/grub -c "$STAGE/embedded.cfg" --sbat "$STAGE/sbat.csv" $GV_PUBKEY_ARG \
     normal linux echo test regexp search search_fs_file configfile iso9660 fat exfat ntfs part_gpt part_msdos \
+    loopback ext2 loadenv \
     all_video efi_gop efi_uga video_bochs video_cirrus gzio ls reboot halt efifwsetup sleep smbios keystatus \
     pgp gcry_rsa gcry_sha256 gcry_sha512
 rm "$STAGE/embedded.cfg" "$STAGE/sbat.csv"
