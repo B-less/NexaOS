@@ -529,6 +529,9 @@ class NotificationsPage(_Page):
         self.add(_row("Pop-ups stay", _combo(times, self.p["timeout"], lambda v: self.set(timeout=int(v)))))
         self.add(_row("Where pop-ups appear", _combo(list(notifyconf.POSITIONS.items()), self.p["position"],
                                                      lambda v: self.set(position=v))))
+        self.add(_row("On the lock screen", _combo(list(notifyconf.LOCK_SCREEN.items()), self.p["lock_screen"],
+                                                   lambda v: self.set(lock_screen=v)),
+                      "What anyone can see while this computer is locked"))
         self.add(Gtk.Separator(), 6)
         self.heading("Apps")
         self.add(_label("Switch an app off to hide its pop-ups.", dim=True))

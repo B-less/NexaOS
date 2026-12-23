@@ -12,6 +12,7 @@
 //!   invoke {id, action}       an action (or "default": a click on it)
 //!   dismiss {id} | dismiss_all
 //!   list | history            makoctl's JSON shape
+//!   glance {since}            for the lock screen (as much as Settings allows)
 //!   mode | set_quiet {on}
 //!   reload                    Settings > Notifications changed
 
@@ -223,6 +224,11 @@ fn handle(sh: &Arc<Shared>, req: &Value, out: &mut UnixStream) -> bool {
             let r = if cmd == "list" { Store::mako_json(st.active.iter()) } else { Store::mako_json(st.history.iter()) };
             json!({"ok": true, "result": r})
         }
+        ("glance", _, _) => {
+            changed = false;
+            let since = req.get("since").and_then(Value::as_u64).unwrap_or(0);
+            sh.store.lock().unwrap().glance(since)
+        }
         ("mode", _, _) => {
             changed = false;
             json!({"ok": true, "quiet": sh.store.lock().unwrap().quiet})
@@ -281,6 +287,9 @@ fn confine() {
     rules.push(("/dev/null".into(), READ | WRITE_FILE));
     // Settings' file only; it never writes anything.
     if let Some(dir) = nexa_signald::prefs_path().parent() {
+        // It must exist now: a folder made later couldn't be let in, and
+        // Settings' choices (what the lock screen shows) would be ignored.
+        std::fs::create_dir_all(dir).ok();
         rules.push((dir.to_string_lossy().into_owned(), READ));
     }
     if let Err(e) = sandbox::restrict(&sandbox::Rules { fs: rules, connect_ports: vec![], any_network: false }) {

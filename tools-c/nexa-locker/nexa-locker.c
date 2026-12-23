@@ -31,7 +31,7 @@
  * global.json) skips both.
  *
  *   nexa-locker [--daemonize] [--boot] [--switch-to NAME]
- *   nexa-locker --preview W H FILE.png [idle|typing|checking|wrong|caps|live|boot|people|depart:P|arrive:P]
+ *   nexa-locker --preview W H FILE.png [idle|typing|checking|wrong|caps|live|boot|people|signals|signals-full|solid|depart:P|arrive:P]
  *
  * --daemonize returns once the screen is locked (exit 0) or couldn't be
  * locked (exit 2), so callers can suspend right after. Theme colours come
@@ -77,18 +77,26 @@
 #include "ext-session-lock-v1-client-protocol.h"
 #include "wlr-screencopy-unstable-v1-client-protocol.h"
 
+#include "glass.h"        /* the springs (../nexa-frost) */
+#include "thick-glass.h"
+#include "waiting.h"
+
 #define MAX_PW 256
 #define LOG_LINES 5
 #define MAX_RIPPLES 10
 #define MAX_PEOPLE 6
 #define DEPART_S 1.3
 #define ARRIVE_S 1.2
+#define CORE_R 200.0       /* the clock's hexagon, in units */
+#define UNLOCK_S 0.45
 
 typedef struct { double r, g, b; } rgb;
 
 struct theme {
     rgb bg, surface, text, muted, accent, accent2, crit, ok, warn;
     char wallpaper[512];
+    double opacity;            /* 1: Reduce transparency */
+    int reduce_motion;
 };
 
 struct telemetry {
@@ -128,6 +136,7 @@ struct output {
     struct buffer buf[2];
     cairo_surface_t *bg;
     int bg_w, bg_h;
+    cairo_surface_t *glass;   /* the clock's thick glass, drawn once per size */
     struct rect power[3];
     struct rect people[MAX_PEOPLE];
     cairo_surface_t *scene;   /* the lock screen, drawn here first during a transition */
@@ -198,7 +207,10 @@ static struct app {
     char tr_name[64], tr_display[64], switch_to[64], sw_error[120];
     int sw_fd, sig_fd;
     pid_t sw_pid;
-} A = {.ready_fd = -1, .watch_fd = -1, .pam_fd = -1, .hover = -1, .armed = -1, .timer_fd = -1, .repeat_fd = -1,
+    /* what arrived while locked */
+    struct waiting waiting;
+    time_t since;
+} A = {.waiting = {.fd = -1}, .ready_fd = -1, .watch_fd = -1, .pam_fd = -1, .hover = -1, .armed = -1, .timer_fd = -1, .repeat_fd = -1,
        .focus = -1, .sw_fd = -1, .sig_fd = -1};
 
 /* ---------- small helpers ---------- */
@@ -275,6 +287,7 @@ static void load_theme(void) {
     t->ok = hex_rgb("#5ee6a8", t->ok);
     t->warn = hex_rgb("#ffb547", t->warn);
     snprintf(t->wallpaper, sizeof t->wallpaper, "/usr/share/backgrounds/nexaos/wallpaper.png");
+    t->opacity = 0.9;
 
     const char *home = getenv("HOME");
     char path[512];
@@ -300,6 +313,8 @@ static void load_theme(void) {
         else if (!strcmp(k, "ok")) t->ok = hex_rgb(v, t->ok);
         else if (!strcmp(k, "warn")) t->warn = hex_rgb(v, t->warn);
         else if (!strcmp(k, "wallpaper") && *v) snprintf(t->wallpaper, sizeof t->wallpaper, "%s", v);
+        else if (!strcmp(k, "opacity") && *v) t->opacity = atof(v);
+        else if (!strcmp(k, "reduce_motion")) t->reduce_motion = !strcmp(v, "1");
     }
     fclose(f);
 }
@@ -585,6 +600,53 @@ static cairo_surface_t *make_background(int BW, int BH, int scale) {
     return out;
 }
 
+/* The wallpaper as it shows through the clock's glass: less blurred and
+ * brighter than behind it, in a square of side n centred on (cx, cy) of a
+ * BW x BH screen. */
+static cairo_surface_t *make_glass(int BW, int BH, double cx, double cy, double r, int n, double U) {
+    const struct theme *t = &A.th;
+    cairo_surface_t *back = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, n, n);
+    cairo_t *cr = cairo_create(back);
+    cairo_translate(cr, n / 2.0 - cx, n / 2.0 - cy);  /* screen coordinates from here */
+    cairo_pattern_t *lin = cairo_pattern_create_linear(0, 0, BW, BH);
+    cairo_pattern_add_color_stop_rgb(lin, 0, t->bg.r, t->bg.g, t->bg.b);
+    rgb mid = mix(t->bg, t->surface, 0.9);
+    cairo_pattern_add_color_stop_rgb(lin, 1, mid.r, mid.g, mid.b);
+    cairo_set_source(cr, lin);
+    cairo_paint(cr);
+    cairo_pattern_destroy(lin);
+    cairo_surface_t *wp = cairo_image_surface_create_from_png(t->wallpaper);
+    if (cairo_surface_status(wp) == CAIRO_STATUS_SUCCESS) {
+        int sw = BW / 4 + 1, sh = BH / 4 + 1;
+        int ww = cairo_image_surface_get_width(wp), wh = cairo_image_surface_get_height(wp);
+        cairo_surface_t *small = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, sw, sh);
+        cairo_t *c2 = cairo_create(small);
+        double sc = fmax((double)sw / ww, (double)sh / wh);
+        cairo_translate(c2, (sw - ww * sc) / 2, (sh - wh * sc) / 2);
+        cairo_scale(c2, sc, sc);
+        cairo_set_source_surface(c2, wp, 0, 0);
+        cairo_pattern_set_filter(cairo_get_source(c2), CAIRO_FILTER_GOOD);
+        cairo_paint(c2);
+        cairo_destroy(c2);
+        box_blur(small, 2, 2);
+        cairo_save(cr);
+        cairo_scale(cr, (double)BW / sw, (double)BH / sh);
+        cairo_set_source_surface(cr, small, 0, 0);
+        cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
+        cairo_pattern_set_extend(cairo_get_source(cr), CAIRO_EXTEND_PAD);
+        cairo_paint(cr);
+        cairo_restore(cr);
+        cairo_surface_destroy(small);
+    }
+    cairo_surface_destroy(wp);
+    set_rgb(cr, t->bg, 0.18);
+    cairo_paint(cr);
+    cairo_destroy(cr);
+    cairo_surface_t *bent = thick_glass(back, r, 34 * U, 0.9, 60);
+    cairo_surface_destroy(back);
+    return bent;
+}
+
 /* ---------- people and switching ---------- */
 
 /* One request to nexa-sessiond; its reply in out. -1 if it isn't there. */
@@ -665,6 +727,7 @@ static void draw_avatar(cairo_t *cr, const char *name, const char *display, doub
 
 /* Interface DNA's "motion": "none" means no transitions here either. */
 static int reduce_motion(void) {
+    if (A.th.reduce_motion) return 1;  /* Settings > Accessibility */
     char path[512], buf[4096];
     const char *cfg = getenv("XDG_CONFIG_HOME"), *home = getenv("HOME");
     if (cfg && *cfg) snprintf(path, sizeof path, "%s/nexa/interface/global.json", cfg);
@@ -799,13 +862,127 @@ static int animating(void) {
         return 1;
     for (int i = 0; i < MAX_RIPPLES; i++)
         if (A.ripples[i].t0 > 0 && t - A.ripples[i].t0 < 1.5) return 1;
+    for (int i = 0; i < A.waiting.n; i++)
+        if (t - A.waiting.app[i].shown_at < 0.7) return 1;
     return 0;
+}
+
+/* Text cut with an ellipsis at max_w, centred vertically on y. */
+static void text_fit(cairo_t *cr, const char *font, double px, const char *s, double x, double y,
+                     double max_w, rgb c, double alpha) {
+    PangoLayout *l = pango_cairo_create_layout(cr);
+    PangoFontDescription *d = pango_font_description_from_string(font);
+    pango_font_description_set_absolute_size(d, px * PANGO_SCALE);
+    pango_layout_set_font_description(l, d);
+    pango_layout_set_width(l, (int)(max_w * PANGO_SCALE));
+    pango_layout_set_ellipsize(l, PANGO_ELLIPSIZE_END);
+    pango_layout_set_single_paragraph_mode(l, TRUE);
+    pango_layout_set_text(l, s, -1);
+    int w, h;
+    pango_layout_get_pixel_size(l, &w, &h);
+    set_rgb(cr, c, alpha);
+    cairo_move_to(cr, x, y - h / 2.0);
+    pango_cairo_show_layout(cr, l);
+    pango_font_description_free(d);
+    g_object_unref(l);
+}
+
+/* A tab: a box with its left corners cut, as Signals' tabs are. */
+static void tab_path(cairo_t *cr, double x, double y, double w, double h, double c) {
+    cairo_new_sub_path(cr);
+    cairo_move_to(cr, x + c, y);
+    cairo_line_to(cr, x + w, y);
+    cairo_line_to(cr, x + w, y + h);
+    cairo_line_to(cr, x + c, y + h);
+    cairo_line_to(cr, x, y + h - c);
+    cairo_line_to(cr, x, y + c);
+    cairo_close_path(cr);
+}
+
+/* What arrived while locked: a tab for each app beside the clock, sliding
+ * in as it comes; on a narrow screen, one line above the clock. */
+static void draw_waiting(cairo_t *cr, double W, double cx, double cy, double R, double U, double leaving) {
+    const struct waiting *w = &A.waiting;
+    const struct theme *th = &A.th;
+    if (!w->n || !w->total) return;
+    double t = now_s();
+    double tw = 300 * U, x = cx + R * sqrt(3) / 2 + 44 * U;
+    int still = reduce_motion();
+    char buf[200];
+
+    if (x + tw > W - 20 * U) {
+        int n = snprintf(buf, sizeof buf, "%d waiting  \xc2\xb7  %s", w->total, w->app[0].app);
+        for (int i = 1; i < w->n && n > 0 && n < (int)sizeof buf; i++)
+            n += snprintf(buf + n, sizeof buf - (size_t)n, ", %s", w->app[i].app);
+        double cw = fmin(W - 40 * U, 420 * U), ch = 34 * U, y = cy - R - 30 * U;
+        rounded_rect(cr, cx - cw / 2, y - ch / 2, cw, ch, ch / 2);
+        set_rgb(cr, th->surface, th->opacity >= 0.995 ? 1 : 0.7);
+        cairo_fill_preserve(cr);
+        set_rgb(cr, th->accent, 0.45);
+        cairo_set_line_width(cr, 1.2 * U);
+        cairo_stroke(cr);
+        PangoLayout *l = pango_cairo_create_layout(cr);  /* to centre the cut text */
+        PangoFontDescription *d = pango_font_description_from_string("Inter");
+        pango_font_description_set_absolute_size(d, 13 * U * PANGO_SCALE);
+        pango_layout_set_font_description(l, d);
+        pango_layout_set_text(l, buf, -1);
+        int lw, lh;
+        pango_layout_get_pixel_size(l, &lw, &lh);
+        pango_font_description_free(d);
+        g_object_unref(l);
+        double tx = lw < cw - 28 * U ? cx - lw / 2.0 : cx - cw / 2 + 14 * U;
+        text_fit(cr, "Inter", 13 * U, buf, tx, y, cw - 28 * U, th->text, 0.95);
+        return;
+    }
+
+    int full = 0;
+    for (int i = 0; i < w->n; i++) full |= w->app[i].summary[0] != 0;
+    double h = (full ? 76 : 54) * U, gap = 10 * U;
+    int more = w->apps - w->n;
+    double total_h = w->n * h + (w->n - 1) * gap + (more > 0 ? 26 * U : 0);
+    double y = cy - total_h / 2;
+    text(cr, "JetBrains Mono Bold", 9.5 * U, 3 * U, "WHILE YOU WERE AWAY", x, y - 18 * U, 0, th->muted, 0.75);
+    for (int i = 0; i < w->n; i++, y += h + gap) {
+        const struct waiting_app *a = &w->app[i];
+        double k = still ? 1 : nexa_spring_curve(t - a->shown_at, NEXA_SPRING_SMOOTH, 0);
+        double alpha = clampd(k, 0, 1) * (1 - leaving);
+        if (alpha <= 0.01) continue;
+        double bx = x + (1 - k) * 70 * U + leaving * 120 * U;
+        rgb edge = a->critical ? th->crit : th->accent;
+        tab_path(cr, bx, y, tw, h, 12 * U);
+        set_rgb(cr, th->surface, (th->opacity >= 0.995 ? 1 : 0.66) * alpha);
+        cairo_fill_preserve(cr);
+        set_rgb(cr, edge, (a->critical ? 0.85 : 0.32) * alpha);
+        cairo_set_line_width(cr, 1.2 * U);
+        cairo_stroke(cr);
+        draw_avatar(cr, a->app, a->app, bx + 30 * U, y + (full ? 26 * U : h / 2), 17 * U, alpha);
+        double tx = bx + 56 * U, top = y + (full ? 20 * U : h / 2);
+        text_fit(cr, "Inter Semi-Bold", 14 * U, a->app[0] ? a->app : "An app", tx, top, tw - 112 * U, th->text, alpha);
+        if (a->count > 1) {
+            snprintf(buf, sizeof buf, "%d", a->count);
+            double px = bx + tw - 28 * U;
+            hex_path(cr, px, top, 13 * U);
+            set_rgb(cr, edge, 0.22 * alpha);
+            cairo_fill_preserve(cr);
+            set_rgb(cr, edge, 0.8 * alpha);
+            cairo_stroke(cr);
+            text(cr, "JetBrains Mono Bold", 10.5 * U, 0, buf, px, top, 1, th->text, alpha);
+        }
+        if (full) {
+            text_fit(cr, "Inter", 12.5 * U, a->summary, tx, y + 42 * U, tw - 68 * U, th->text, 0.9 * alpha);
+            if (a->body[0]) text_fit(cr, "Inter", 11.5 * U, a->body, tx, y + 60 * U, tw - 68 * U, th->muted, 0.95 * alpha);
+        }
+    }
+    if (more > 0) {
+        snprintf(buf, sizeof buf, "and %d more app%s", more, more == 1 ? "" : "s");
+        text(cr, "Inter", 12 * U, 0, buf, x + 2 * U, y + 6 * U, 0, th->muted, 0.9 * (1 - leaving));
+    }
 }
 
 static void draw_scene(cairo_t *cr, struct output *o, double W, double H) {
     const struct theme *th = &A.th;
     double U = unit_for(H), t = now_s();
-    double cx = W / 2, cy = H * 0.42, R = 170 * U;
+    double cx = W / 2, cy = H * 0.42, R = CORE_R * U;
     double diag = hypot(W, H);
     char buf[160];
 
@@ -839,14 +1016,49 @@ static void draw_scene(cairo_t *cr, struct output *o, double W, double H) {
         cairo_stroke(cr);
     }
 
-    /* The core: a glass hexagon, the seconds running round its edge. */
+    /* The core: a thick glass hexagon, the seconds running round its edge.
+     * It springs into place when the screen locks and out when it unlocks. */
     double shake = 0;
     if (t - A.wrong_at < 0.6) shake = sin((t - A.wrong_at) * 46) * exp(-(t - A.wrong_at) * 6) * 14 * U;
-    hex_path(cr, cx, cy + 6 * U, R);
-    set_rgb(cr, (rgb){0, 0, 0}, 0.25);
+    int still = reduce_motion();
+    double leaving = 0, grow = 1;
+    if (!still && A.unlock_at > 0) {
+        leaving = clampd(nexa_spring_curve(t - (A.unlock_at - UNLOCK_S), NEXA_SPRING_SNAPPY, 0), 0, 1.1);
+        grow = 1 + 0.16 * leaving;
+    } else if (!still && !A.preview && t - A.start_at < 1.2) {
+        grow = 0.9 + 0.1 * nexa_spring_curve(t - A.start_at, NEXA_SPRING_SMOOTH, 0);
+    }
+    cairo_matrix_t ctm;
+    cairo_get_matrix(cr, &ctm);
+    double px = ctm.xx;  /* buffer pixels per unit of W */
+    cairo_save(cr);    /* until the date is drawn: the core moves as one */
+    cairo_translate(cr, cx, cy);
+    cairo_scale(cr, grow, grow);
+    cairo_translate(cr, -cx, -cy);
+    hex_path(cr, cx, cy + 8 * U, R * 1.02);
+    set_rgb(cr, (rgb){0, 0, 0}, 0.28);
     cairo_fill(cr);
+    int solid = th->opacity >= 0.995;  /* Reduce transparency */
+    if (!solid) {
+        static cairo_surface_t *preview_glass;
+        cairo_surface_t **glass = o ? &o->glass : &preview_glass;
+        int n = (int)ceil(2 * R * px) + 4;
+        if (*glass && cairo_image_surface_get_width(*glass) != n) {
+            cairo_surface_destroy(*glass);
+            *glass = NULL;
+        }
+        if (!*glass) *glass = make_glass((int)(W * px), (int)(H * px), cx * px, cy * px, R * px, n, U * px);
+        cairo_save(cr);
+        hex_path(cr, cx, cy, R);
+        cairo_clip(cr);
+        cairo_translate(cr, cx - n / px / 2, cy - n / px / 2);
+        cairo_scale(cr, 1 / px, 1 / px);
+        cairo_set_source_surface(cr, *glass, 0, 0);
+        cairo_paint(cr);
+        cairo_restore(cr);
+    }
     hex_path(cr, cx, cy, R);
-    set_rgb(cr, th->surface, 0.62);
+    set_rgb(cr, th->surface, solid ? 1 : 0.34);
     cairo_fill_preserve(cr);
     set_rgb(cr, th->accent, 0.35);
     cairo_set_line_width(cr, 1.5 * U);
@@ -859,8 +1071,8 @@ static void draw_scene(cairo_t *cr, struct output *o, double W, double H) {
     cairo_move_to(cr, cx + R * cos(-M_PI * 5 / 6), cy + R * sin(-M_PI * 5 / 6));
     cairo_line_to(cr, cx, cy - R);
     cairo_line_to(cr, cx + R * cos(-M_PI / 6), cy + R * sin(-M_PI / 6));
-    set_rgb(cr, th->text, 0.22);
-    cairo_set_line_width(cr, 1.2 * U);
+    set_rgb(cr, th->text, 0.3);
+    cairo_set_line_width(cr, 1.4 * U);
     cairo_stroke(cr);
 
     time_t wall = time(NULL);
@@ -901,17 +1113,20 @@ static void draw_scene(cairo_t *cr, struct output *o, double W, double H) {
     cairo_pattern_destroy(glow);
 
     const char *tag = A.unlock_at > 0 ? "ACCESS GRANTED" : A.boot ? "WELCOME" : "SESSION LOCKED";
-    text(cr, "JetBrains Mono Bold", 11 * U, 4 * U, tag, cx, cy - R * 0.42, 1,
+    text(cr, "JetBrains Mono Bold", 11 * U, 4 * U, tag, cx, cy - R * 0.55, 1,
          A.unlock_at > 0 ? th->ok : th->accent, 0.95);
-    strftime(buf, sizeof buf, "%H:%M", &tmv);
-    text(cr, "Inter Light", 92 * U, 0, buf, cx, cy - R * 0.06, 1, th->text, 1);
     strftime(buf, sizeof buf, "%A %e %B", &tmv);
     char *p = buf;
     while (*p == ' ') p++;
     for (char *q = p; *q; q++) if (q[0] == ' ' && q[1] == ' ') memmove(q, q + 1, strlen(q));
-    text(cr, "Inter", 17 * U, 0, p, cx, cy + R * 0.30, 1, th->muted, 1);
+    text(cr, "Inter Display Medium", 19 * U, 0, p, cx, cy - R * 0.34, 1, th->text, 0.9);
+    strftime(buf, sizeof buf, "%H:%M", &tmv);
+    text(cr, "Inter Display Light", 118 * U, -1, buf, cx, cy + R * 0.06, 1, th->text, 1);
     snprintf(buf, sizeof buf, "%02d", tmv.tm_sec);
-    text(cr, "JetBrains Mono", 11 * U, 2 * U, buf, cx, cy + R * 0.52, 1, th->muted, 0.7);
+    text(cr, "JetBrains Mono", 11 * U, 2 * U, buf, cx, cy + R * 0.55, 1, th->muted, 0.85);
+    cairo_restore(cr);
+
+    draw_waiting(cr, W, cx, cy, R, U, fmin(leaving, 1));
 
     /* Who, and the password field. */
     double fy = cy + R + 34 * U;
@@ -1087,7 +1302,7 @@ static void draw_scene(cairo_t *cr, struct output *o, double W, double H) {
 
     /* The unlock: everything washes out into the theme colour. */
     if (A.unlock_at > 0) {
-        double k = clampd((t - (A.unlock_at - 0.45)) / 0.45, 0, 1);
+        double k = clampd((t - (A.unlock_at - UNLOCK_S)) / UNLOCK_S, 0, 1);
         set_rgb(cr, th->bg, k * 0.85);
         cairo_paint(cr);
     }
@@ -1210,7 +1425,7 @@ static void draw_transition(cairo_t *cr, cairo_surface_t *src, int BW, int BH, i
      * growing from one to the other as the honeycomb comes back. */
     if (!depart && p > 0.36 && p < 0.95) {
         double g = smooth((p - 0.36) / 0.5);
-        hex_path(cr, cx, cy, 56 * U + g * (170 - 56) * U);
+        hex_path(cr, cx, cy, 56 * U + g * (CORE_R - 56) * U);
         set_rgb(cr, th->accent, 0.9 * (1 - g));
         cairo_set_line_width(cr, 2.5 * U);
         cairo_stroke(cr);
@@ -1290,6 +1505,8 @@ static void render_output(struct output *o) {
     if (!b) return;  /* both on screen still: the next tick draws */
     if ((b->w != BW || b->h != BH) && make_buffer(b, BW, BH) < 0) return;
     if (!o->bg || o->bg_w != BW || o->bg_h != BH) {
+        if (o->glass) cairo_surface_destroy(o->glass);
+        o->glass = NULL;
         if (o->bg) cairo_surface_destroy(o->bg);
         o->bg = make_background(BW, BH, s);
         o->bg_w = BW;
@@ -1434,6 +1651,7 @@ static void destroy_output(struct output *o) {
     if (o->surface) wl_surface_destroy(o->surface);
     for (int i = 0; i < 2; i++) free_buffer(&o->buf[i]);
     if (o->bg) cairo_surface_destroy(o->bg);
+    if (o->glass) cairo_surface_destroy(o->glass);
     if (o->scene) cairo_surface_destroy(o->scene);
     if (o->snap) cairo_surface_destroy(o->snap);
     if (o->frame) zwlr_screencopy_frame_v1_destroy(o->frame);
@@ -1525,7 +1743,7 @@ static void pam_done(void) {
     if (c == 'y') {
         add_log("auth: accepted, unlocking");
         add_ripple(RP_GOOD);
-        A.unlock_at = t + 0.45;
+        A.unlock_at = t + UNLOCK_S;
         return;
     }
     A.fails++;
@@ -1828,6 +2046,7 @@ static const struct wl_registry_listener registry_listener = {.global = reg_glob
 
 static void lock_locked(void *d, struct ext_session_lock_v1 *l) {
     A.locked = 1;
+    waiting_ask(&A.waiting, A.since, now_s());
     add_log(A.boot ? "session started, locked" : "session locked (ext-session-lock-v1)");
     if (A.switch_to[0]) A.tr_at = now_s();     /* the hand-over starts now */
     else if (A.boot) start_arrival(0);
@@ -1903,6 +2122,21 @@ static int preview(int argc, char **argv) {
         A.people[1] = (struct person){"kofi", "Kofi", 0};
         if (!strcmp(state, "people")) A.focus = 0;
     }
+    if (!strncmp(state, "signals", 7) || !strcmp(state, "solid")) {
+        /* as nexa-signald answers: "signals" names only, "signals-full" the words too */
+        int full = !strcmp(state, "signals-full");
+        char line[1024];
+        snprintf(line, sizeof line,
+                 "{\"ok\": 1, \"total\": 7, \"apps\": 5, \"items\": ["
+                 "{\"app\": \"Mail\", \"count\": 3%s},"
+                 "{\"app\": \"Battery\", \"count\": 1, \"critical\": true%s},"
+                 "{\"app\": \"Chat\", \"count\": 2%s}]}",
+                 full ? ", \"summary\": \"Ama: Are we still on for lunch?\", \"body\": \"I booked the table by the window for one o'clock\"" : "",
+                 full ? ", \"summary\": \"Battery low\", \"body\": \"12% left\"" : "",
+                 full ? ", \"summary\": \"Kofi sent a photo\"" : "");
+        waiting_apply(&A.waiting, line, A.preview_now - 5);
+        if (!strcmp(state, "solid")) A.th.opacity = 1;
+    }
     if (!strncmp(state, "depart:", 7)) {
         begin_departure("ama", "Ama Mensah");
         A.tr_at = A.preview_now - atof(state + 7) * DEPART_S;
@@ -1973,6 +2207,7 @@ static int run_locker(void) {
     A.sig_fd = signalfd(-1, &usr2, SFD_CLOEXEC | SFD_NONBLOCK);
 
     load_people();
+    A.since = time(NULL);  /* what arrives from now is "while you were away" */
     if (A.switch_to[0]) {
         snapshot_desktop();
         const char *display = A.switch_to;
@@ -2000,15 +2235,16 @@ static int run_locker(void) {
         while (wl_display_prepare_read(A.display) != 0) wl_display_dispatch_pending(A.display);
         wl_display_flush(A.display);
         arm_tick();
-        struct pollfd fds[6] = {
+        struct pollfd fds[7] = {
             {.fd = wl_display_get_fd(A.display), .events = POLLIN},
             {.fd = A.timer_fd, .events = POLLIN},
             {.fd = A.repeat_fd, .events = POLLIN},
             {.fd = A.sig_fd, .events = POLLIN},
             {.fd = A.sw_fd, .events = POLLIN},
             {.fd = A.pam_fd, .events = POLLIN},
+            {.fd = A.waiting.fd, .events = POLLIN},
         };
-        int n = poll(fds, 6, -1);  /* fds of -1 are skipped */
+        int n = poll(fds, 7, -1);  /* fds of -1 are skipped */
         if (n < 0 && errno != EINTR) { wl_display_cancel_read(A.display); break; }
         if (n > 0 && (fds[0].revents & POLLIN)) {
             if (wl_display_read_events(A.display) < 0) break;
@@ -2034,6 +2270,8 @@ static int run_locker(void) {
             if (A.tr == TR_AWAY || A.tr == TR_NONE) start_arrival(1);
         }
         if (n > 0 && A.sw_fd >= 0 && (fds[4].revents & (POLLIN | POLLHUP))) switch_done();
+        if (n > 0 && A.waiting.fd >= 0 && (fds[6].revents & (POLLIN | POLLHUP)) &&
+            waiting_read(&A.waiting, now_s())) A.redraw = 1;
         if (A.tr == TR_DEPART && now_s() - A.tr_at >= DEPART_S && A.sw_pid <= 0) {
             render_all();
             send_switch();
@@ -2044,7 +2282,15 @@ static int run_locker(void) {
         while (waitpid(-1, NULL, WNOHANG) > 0) {}
 
         time_t s = time(NULL);
-        if (s != last_sec) { last_sec = s; read_telemetry(); A.redraw = 1; }
+        if (s != last_sec) {
+            last_sec = s;
+            read_telemetry();
+            A.redraw = 1;
+            /* every other second, unless the last question is still open
+             * (one that never answers is dropped) */
+            if (A.waiting.fd >= 0 && now_s() - A.waiting.asked_at > 3) waiting_close(&A.waiting);
+            if (A.locked && (s & 1) == 0) waiting_ask(&A.waiting, A.since, now_s());
+        }
         if (A.unlock_at > 0 && now_s() >= A.unlock_at) {
             render_all();
             ext_session_lock_v1_unlock_and_destroy(A.lock);

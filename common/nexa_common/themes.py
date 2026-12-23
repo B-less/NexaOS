@@ -297,7 +297,7 @@ text-wrong-color={c(t['crit'])}
 """
 
 
-def lock_conf(t, opacity=None, icon_theme=None):
+def lock_conf(t, opacity=None, icon_theme=None, reduce_motion=False):
     """~/.config/nexa/lock.conf: the theme for the C programs (nexa-locker,
     nexa-living, nexa-orbit), key=#rrggbb; Orbit also reads the window
     opacity and the icon set. Programs skip keys they don't know."""
@@ -310,6 +310,8 @@ def lock_conf(t, opacity=None, icon_theme=None):
         lines.append(f"opacity={clamp_opacity(opacity):.2f}")
     if icon_theme:
         lines.append(f"icon_theme={icon_theme}")
+    if reduce_motion:
+        lines.append("reduce_motion=1")
     return "\n".join(lines) + "\n"
 
 
@@ -749,7 +751,7 @@ def apply(name=None, opacity=None, home=None, reload=True, glass=None, icon_styl
     _write(os.path.join(cfg, "hypr", "nexa-theme.conf"), hypr_conf(t))
     _write(os.path.join(cfg, "hypr", "nexa-glass.conf"), hypr_glass_conf(t, shown_glass, glass_tint))
     _write(os.path.join(cfg, "swaylock", "config"), swaylock_conf(t))
-    _write(os.path.join(cfg, "nexa", "lock.conf"), lock_conf(t, shown_opacity, icon_theme))
+    _write(os.path.join(cfg, "nexa", "lock.conf"), lock_conf(t, shown_opacity, icon_theme, access["reduce_motion"]))
     _write(os.path.join(_data_dir(home), "gtksourceview-4", "styles", "nexa.xml"), sourceview_scheme(t))
     _write(settings_path(home), json.dumps({"theme": name, "opacity": round(opacity, 2), "glass": glass,
                                             "icon_style": icon_style, "glass_tint": glass_tint}) + "\n")

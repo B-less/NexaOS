@@ -21,16 +21,44 @@ pub enum Reason {
     Closed = 3,
 }
 
+/// How much of a Signal the lock screen may show (Settings > Notifications).
+/// The lock screen gets no more than this: the choice is applied here, not
+/// by whoever draws it.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum LockScreen {
+    /// nothing, not even how many
+    Hidden,
+    /// which apps, and how many each
+    #[default]
+    Apps,
+    /// also the newest one's title and text
+    Full,
+}
+
+impl LockScreen {
+    pub fn name(self) -> &'static str {
+        match self {
+            LockScreen::Hidden => "hidden",
+            LockScreen::Apps => "apps",
+            LockScreen::Full => "full",
+        }
+    }
+}
+
+/// Apps the lock screen lists (the rest are counted).
+pub const LOCK_APPS: usize = 4;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Prefs {
     /// seconds; 0 = until dismissed
     pub timeout_s: u32,
     pub muted: Vec<String>,
+    pub lock_screen: LockScreen,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { timeout_s: 6, muted: vec![] }
+        Prefs { timeout_s: 6, muted: vec![], lock_screen: LockScreen::Apps }
     }
 }
 
@@ -43,6 +71,12 @@ impl Prefs {
         if let Some(list) = v.get("muted_apps").and_then(Value::as_array) {
             p.muted = list.iter().filter_map(Value::as_str).take(100).map(String::from).collect();
         }
+        // Anything unreadable: the careful middle, never "full".
+        p.lock_screen = match v.get("lock_screen").and_then(Value::as_str) {
+            Some("hidden") => LockScreen::Hidden,
+            Some("full") => LockScreen::Full,
+            _ => LockScreen::Apps,
+        };
         p
     }
 }
@@ -260,6 +294,42 @@ impl Store {
         json!({"event": "state", "quiet": self.quiet, "held": self.held, "signals": signals})
     }
 
+    /// For the lock screen: what arrived since it locked (`since`, seconds
+    /// since 1970), by app, newest first; a critical one still showing
+    /// counts whenever it came. Muted apps are left out. Only as much as
+    /// Settings allows.
+    pub fn glance(&self, since: u64) -> Value {
+        let level = self.prefs.lock_screen;
+        let mut apps: Vec<(&Signal, usize, bool)> = vec![];
+        let mut total = 0;
+        let waiting = |s: &Signal| s.at >= since || (s.critical && self.active.iter().any(|a| a.id == s.id));
+        if level != LockScreen::Hidden {
+            for s in self.history.iter().filter(|s| waiting(s)) {
+                if !s.critical && self.prefs.muted.iter().any(|m| *m == s.app) {
+                    continue;
+                }
+                total += 1;
+                match apps.iter_mut().find(|a| a.0.app == s.app) {
+                    Some(a) => {
+                        a.1 += 1;
+                        a.2 |= s.critical;
+                    }
+                    None => apps.push((s, 1, s.critical)),
+                }
+            }
+        }
+        let count = apps.len();
+        let items: Vec<Value> = apps.into_iter().take(LOCK_APPS).map(|(s, n, critical)| {
+            let mut v = json!({"app": s.app, "count": n, "critical": critical});
+            if level == LockScreen::Full {
+                v["summary"] = json!(s.summary);
+                v["body"] = json!(s.body);
+            }
+            v
+        }).collect();
+        json!({"ok": true, "level": level.name(), "total": total, "apps": count, "items": items})
+    }
+
     /// makoctl's shape, so Deck, the bar and Settings read it unchanged.
     pub fn mako_json<'a>(list: impl Iterator<Item = &'a Signal>) -> Value {
         let items: Vec<Value> = list.map(|s| json!({
@@ -303,7 +373,7 @@ mod tests {
     #[test]
     fn timeouts_and_holds() {
         let t = Instant::now();
-        let mut s = Store::new(Prefs { timeout_s: 6, muted: vec![] });
+        let mut s = Store::new(Prefs { timeout_s: 6, ..Default::default() });
         let (def, _) = s.notify(n("A", "default"), t);
         let (own, _) = s.notify(Incoming { timeout_ms: 2000, ..n("A", "own") }, t);
         let (never, _) = s.notify(Incoming { timeout_ms: 0, ..n("A", "never") }, t);
@@ -318,7 +388,7 @@ mod tests {
         let ids: Vec<u32> = s.active.iter().map(|x| x.id).collect();
         assert!(ids.contains(&never) && ids.contains(&crit), "timeout 0 and critical stay");
         assert_eq!(s.next_deadline(), None);
-        let mut z = Store::new(Prefs { timeout_s: 0, muted: vec![] });
+        let mut z = Store::new(Prefs { timeout_s: 0, ..Default::default() });
         z.notify(n("A", "b"), t);
         assert_eq!(z.next_deadline(), None, "Settings' 0: until dismissed");
         let mut h = Store::new(Prefs::default());
@@ -351,7 +421,7 @@ mod tests {
     #[test]
     fn quiet_muted_critical() {
         let t = Instant::now();
-        let mut s = Store::new(Prefs { timeout_s: 6, muted: vec!["Chat".into()] });
+        let mut s = Store::new(Prefs { timeout_s: 6, muted: vec!["Chat".into()], ..Default::default() });
         s.notify(n("Files", "shown"), t);
         s.notify(n("Chat", "muted"), t);
         let st = s.state(t);
@@ -368,7 +438,7 @@ mod tests {
         assert_eq!(shown[0]["left_ms"], Value::Null);
         s.set_quiet(false);
         assert_eq!(s.state(t)["quiet"], false);
-        s.set_prefs(Prefs { timeout_s: 6, muted: vec!["Files".into(), "Battery".into()] });
+        s.set_prefs(Prefs { timeout_s: 6, muted: vec!["Files".into(), "Battery".into()], ..Default::default() });
         assert_eq!(s.state(t)["signals"].as_array().unwrap().len(), 1, "muting later hides it, but never a critical one");
     }
 
@@ -390,6 +460,46 @@ mod tests {
     }
 
     #[test]
+    fn the_lock_screen_gets_only_what_is_allowed() {
+        let t = Instant::now();
+        let mut s = Store::new(Prefs { muted: vec!["Ads".into()], ..Default::default() });
+        s.notify(n("Chat", "lunch?"), t);
+        s.notify(Incoming { body: "the code is 4321".into(), ..n("Chat", "secret") }, t);
+        s.notify(n("Ads", "buy"), t);
+        s.notify(n("Files", "copied"), t);
+        let g = s.glance(0);
+        assert_eq!((g["level"].as_str(), g["total"].as_u64(), g["apps"].as_u64()), (Some("apps"), Some(3), Some(2)));
+        assert_eq!(g["items"][0]["app"], "Files", "newest first");
+        assert_eq!((g["items"][1]["app"].as_str(), g["items"][1]["count"].as_u64()), (Some("Chat"), Some(2)));
+        let text = g.to_string();
+        assert!(!text.contains("4321") && !text.contains("secret") && !text.contains("lunch"), "no words from a Signal: {text}");
+
+        s.prefs.lock_screen = LockScreen::Full;
+        let g = s.glance(0);
+        assert_eq!((g["items"][1]["summary"].as_str(), g["items"][1]["body"].as_str()), (Some("secret"), Some("the code is 4321")));
+
+        s.prefs.lock_screen = LockScreen::Hidden;
+        let g = s.glance(0);
+        assert_eq!((g["total"].as_u64(), g["items"].as_array().unwrap().len()), (Some(0), 0), "not even how many");
+
+        s.prefs.lock_screen = LockScreen::Apps;
+        let later = s.history[0].at + 100;
+        assert_eq!(s.glance(later)["total"], 0, "only what came since it locked");
+        s.notify(Incoming { urgency: 2, ..n("Battery", "5%") }, t);
+        assert_eq!(s.glance(later)["items"][0]["critical"], true, "a critical one still showing counts");
+        for i in 0..9 {
+            s.notify(n(&format!("App{i}"), "x"), t);
+        }
+        let g = s.glance(0);
+        assert_eq!(g["items"].as_array().unwrap().len(), LOCK_APPS);
+        assert!(g["apps"].as_u64().unwrap() > LOCK_APPS as u64);
+
+        assert_eq!(Prefs::from_json(&json!({"lock_screen": "full"})).lock_screen, LockScreen::Full);
+        assert_eq!(Prefs::from_json(&json!({"lock_screen": "hidden"})).lock_screen, LockScreen::Hidden);
+        assert_eq!(Prefs::from_json(&json!({"lock_screen": 7})).lock_screen, LockScreen::Apps, "unreadable: never full");
+    }
+
+    #[test]
     fn cleaned_and_shaped() {
         let t = Instant::now();
         let mut s = Store::new(Prefs::default());
@@ -401,6 +511,6 @@ mod tests {
         assert_eq!(m["data"][0][0]["id"]["data"], 1);
         assert_eq!(s.dismiss_all(), vec![(1, Reason::Dismissed)]);
         let p = Prefs::from_json(&json!({"timeout": 99, "muted_apps": ["A", 3]}));
-        assert_eq!(p, Prefs { timeout_s: 6, muted: vec!["A".into()] });
+        assert_eq!(p, Prefs { timeout_s: 6, muted: vec!["A".into()], ..Default::default() });
     }
 }

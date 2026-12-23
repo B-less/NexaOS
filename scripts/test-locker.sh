@@ -9,6 +9,9 @@
 # unknown person locks nothing. Typing goes through the
 # compositor (wtype, a virtual keyboard), as real keys would. Enter goes in
 # the typed text: wtype -k Return alone never reached any client here.
+# Notifications (the real nexa-signald): names and counts by default, the
+# words only with "Everything", nothing with "Nothing", and a service that
+# never answers can't stop anyone unlocking.
 # Usage: sh scripts/test-locker.sh [OUT_DIR]   (screenshots; default dist/locker-test)
 set -eu
 
@@ -21,7 +24,7 @@ docker image inspect "$image" >/dev/null 2>&1 || { echo "build $image first: sh 
 out=${1:-$repo/dist/locker-test}
 mkdir -p "$out"
 docker run --rm --cap-add SYS_NICE -v "$repo:/src:ro" -v "$(cd "$out" && pwd):/out" "$image" sh -c '
-missing=$(for p in wtype grim swaylock-effects linux-pam font-inter font-jetbrains-mono socat; do apk info -e $p >/dev/null || echo $p; done)
+missing=$(for p in wtype grim swaylock-effects linux-pam font-inter font-jetbrains-mono socat dbus glib; do apk info -e $p >/dev/null || echo $p; done)
 [ -z "$missing" ] || apk add --no-cache -q $missing >/dev/null || { echo "couldn'"'"'t install: $missing"; exit 1; }
 cp /src/lockscreen/nexa-lock.pam /etc/pam.d/nexa-lock
 echo "root:Nexa-test-1" | chpasswd >/dev/null
@@ -120,6 +123,43 @@ grep -qx "switch ama" /tmp/requests.log && pass "on the lock screen, Tab then En
 pkill -USR2 -x nexa-locker; sleep 2
 unlock || fail "couldn'"'"'t unlock after Tab+Enter"
 unset NEXA_SESSION_SOCKET
+
+# What arrived while locked: the real nexa-signald, on a bus of its own.
+DBUS_SESSION_BUS_ADDRESS=$(dbus-daemon --session --fork --print-address | head -1); export DBUS_SESSION_BUS_ADDRESS
+install -m 0755 /src/build/native/nexa-signald /usr/local/bin/nexa-signald
+nexa-signald >/tmp/signald.log 2>&1 &
+sig=$!
+for i in $(seq 30); do [ -S $XDG_RUNTIME_DIR/nexa-signals.sock ] && break; sleep 0.1; done
+ask() { printf "{\"cmd\": \"%s\", \"since\": 0}\n" "$1" | socat -t2 - UNIX-CONNECT:$XDG_RUNTIME_DIR/nexa-signals.sock; }
+send() { gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications --method org.freedesktop.Notifications.Notify "$1" 0 "" "$2" "$3" "@as []" "@a{sv} {}" 5000 >/dev/null; }
+prefs() { mkdir -p /root/.config/nexa; printf "{\"lock_screen\": \"%s\"}\n" "$1" > /root/.config/nexa/notifications.json; ask reload >/dev/null; }
+$L --daemonize || fail "couldn'"'"'t lock for the notification test"
+sleep 1.5
+send Mail "Ama: lunch at one" "the code is 4321"
+send Mail "Second" "more"
+send Chat "Kofi sent a photo" ""
+sleep 3.5
+grim /out/waiting.png 2>/dev/null || true
+a=$(ask glance)
+echo "$a" | grep -q "\"total\":3" && ! echo "$a" | grep -q 4321 && pass "the lock screen is told names and counts, no words (the default)" || fail "glance: $a"
+prefs full; sleep 2.5; grim /out/waiting-full.png 2>/dev/null || true
+ask glance | grep -q "Kofi sent a photo" && pass "\"Everything\": the newest words too" || fail "full: $(ask glance)"
+prefs hidden; sleep 2.5; grim /out/waiting-hidden.png 2>/dev/null || true
+ask glance | grep -q "\"total\":0" && pass "\"Nothing\": not even a count" || fail "hidden: $(ask glance)"
+cmp -s /out/waiting-full.png /out/waiting-hidden.png && fail "the lock screen looks the same with and without notifications" || pass "the lock screen draws what it is told"
+p=$(pgrep -n -x nexa-locker); t0=$(awk "{print \$14+\$15}" /proc/$p/stat); sleep 5; t1=$(awk "{print \$14+\$15}" /proc/$p/stat)
+cpu=$(( (t1 - t0) * 100 / (5 * $(getconf CLK_TCK)) ))
+[ $cpu -le 10 ] && pass "idle CPU with notifications ${cpu}% of one core" || fail "idle CPU ${cpu}% of one core"
+unlock && pass "it unlocks with notifications showing" || fail "couldn'"'"'t unlock with notifications showing"
+# A notification service that accepts and never answers must not freeze it.
+kill $sig; sleep 0.3; rm -f $XDG_RUNTIME_DIR/nexa-signals.sock
+socat UNIX-LISTEN:$XDG_RUNTIME_DIR/nexa-signals.sock,fork EXEC:"sleep 600" >/dev/null 2>&1 &
+stuck=$!
+sleep 0.3
+$L --daemonize || fail "couldn'"'"'t lock with a stuck notification service"
+sleep 4
+unlock && pass "a stuck notification service can'"'"'t stop anyone unlocking" || fail "a stuck notification service blocked unlocking"
+kill $stuck 2>/dev/null; rm -f $XDG_RUNTIME_DIR/nexa-signals.sock
 timeout 5 $L --daemonize || fail "couldn'"'"'t lock for the crash test"
 
 # A crash while locked: the watchdog hands the lock to swaylock.

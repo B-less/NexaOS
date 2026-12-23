@@ -293,8 +293,15 @@ current choice, with its choices at the end of its description
 - **Next:** Files, then Pulse.
 
 ### P4: the surfaces themselves
-- **Lock screen:** a large clock in Inter Display, a thick glass panel, and
-  a spring unlock.
+- **Lock screen (done 2026-12-23):** a large clock in Inter Display on a
+  thick glass hexagon (the wallpaper bends at its edges, the lens plugin's
+  maths drawn by `nexa-locker` itself, since Hyprland can't blur a lock
+  screen), springs in on lock and out on unlock, and a "While you were
+  away" column of tabs, one per app (`nexa-signald`'s `glance`). Settings >
+  Notifications > On the lock screen: app names and counts (default),
+  everything, or nothing; the service applies it, so the lock screen never
+  receives words it mustn't show. Reduce transparency makes the glass
+  solid; Reduce motion stops the springs. `sh scripts/test-locker.sh`.
 - **Orbit:** glass rail; icons scale with a spring on hover; activity rings
   stay.
 - **Deck:** cards slide out with a spring and expand in place; sliders you

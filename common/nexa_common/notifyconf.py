@@ -10,7 +10,9 @@ import subprocess
 
 POSITIONS = {"top-right": "Top right", "top-center": "Top middle", "top-left": "Top left",
              "bottom-right": "Bottom right", "bottom-center": "Bottom middle", "bottom-left": "Bottom left"}
-DEFAULTS = {"timeout": 6, "position": "top-right", "muted_apps": []}
+# How much the lock screen shows; nexa-signald applies it.
+LOCK_SCREEN = {"apps": "App names and counts", "full": "Everything", "hidden": "Nothing"}
+DEFAULTS = {"timeout": 6, "position": "top-right", "muted_apps": [], "lock_screen": "apps"}
 _APP_RE = re.compile(r"^[^\[\]\"\n\\]{1,80}$")
 
 
@@ -25,12 +27,15 @@ def prefs_path(home=None):
 
 
 def clean(p):
-    out = {"timeout": DEFAULTS["timeout"], "position": DEFAULTS["position"], "muted_apps": []}
+    out = {"timeout": DEFAULTS["timeout"], "position": DEFAULTS["position"], "muted_apps": [],
+           "lock_screen": DEFAULTS["lock_screen"]}
     p = p if isinstance(p, dict) else {}
     if isinstance(p.get("timeout"), int) and not isinstance(p["timeout"], bool) and 0 <= p["timeout"] <= 60:
         out["timeout"] = p["timeout"]
     if p.get("position") in POSITIONS:
         out["position"] = p["position"]
+    if isinstance(p.get("lock_screen"), str) and p["lock_screen"] in LOCK_SCREEN:
+        out["lock_screen"] = p["lock_screen"]
     if isinstance(p.get("muted_apps"), list):
         out["muted_apps"] = sorted({a for a in p["muted_apps"] if isinstance(a, str) and _APP_RE.match(a)})[:100]
     return out

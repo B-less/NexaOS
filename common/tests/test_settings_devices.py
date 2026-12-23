@@ -90,12 +90,16 @@ check("load reads the saved choices", inputconf.load()["left_handed"] is True)
 
 # ---- Notifications ----
 n = notifyconf.clean({"timeout": 99, "position": "middle", "muted_apps": ["Chat", 'bad"name', "Chat", "Mail"]})
-check("notification settings checked", n == {"timeout": 6, "position": "top-right", "muted_apps": ["Chat", "Mail"]}, str(n))
+check("notification settings checked", n == {"timeout": 6, "position": "top-right", "muted_apps": ["Chat", "Mail"],
+                                            "lock_screen": "apps"}, str(n))
+check("the lock screen shows names only, unless chosen otherwise",
+      [notifyconf.clean({"lock_screen": v})["lock_screen"] for v in ("full", "hidden", "everything", ["full"])]
+      == ["full", "hidden", "apps", "apps"])
 os.makedirs(os.path.join(HOME, ".config", "nexa"), exist_ok=True)
 with open(notifyconf.prefs_path(), "w") as f:
     json.dump({"timeout": 0, "position": "bottom-left", "muted_apps": ["Chat"]}, f)
 check("the saved choices load back for Signals (timeout 0 = until dismissed)",
-      notifyconf.load() == {"timeout": 0, "position": "bottom-left", "muted_apps": ["Chat"]}, str(notifyconf.load()))
+      notifyconf.load() == {"timeout": 0, "position": "bottom-left", "muted_apps": ["Chat"], "lock_screen": "apps"}, str(notifyconf.load()))
 
 # ---- Accessibility ----
 a = accessconf.clean({"text_scale": 1.3, "cursor_size": 48, "reduce_motion": True, "high_contrast": "yes"})

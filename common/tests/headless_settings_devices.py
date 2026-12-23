@@ -122,7 +122,9 @@ nt.set(position="bottom-right", timeout=10)
 nt.mute("Chat", True)
 saved = json.loads(conf("nexa", "notifications.json"))
 check("notifications: position, time and a muted app are saved for Signals",
-      saved == {"timeout": 10, "position": "bottom-right", "muted_apps": ["Chat"]}, str(saved))
+      saved == {"timeout": 10, "position": "bottom-right", "muted_apps": ["Chat"], "lock_screen": "apps"}, str(saved))
+nt.set(lock_screen="hidden")
+check("...and what the lock screen may show", json.loads(conf("nexa", "notifications.json"))["lock_screen"] == "hidden")
 pump(0.3)
 shot("settings-notifications")
 
