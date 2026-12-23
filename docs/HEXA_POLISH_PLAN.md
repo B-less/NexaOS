@@ -1,0 +1,191 @@
+# Hexa 2: Apple-level polish in NexaOS's own look (plan, 2026-12-23)
+
+The goal is to make NexaOS feel as smooth and finished as iOS and macOS do,
+without copying them. What makes those systems feel good is the craft, not
+the layout:
+
+- frosted glass with depth
+- motion that follows the finger and settles like a spring
+- a strict type scale and spacing grid
+- soft, even rounded corners
+- quiet colours with one clear accent
+- the same details everywhere
+
+We take that craft and keep our own shapes: Orbit, Deck, Signals, Strata,
+Constellation, hexagon window buttons and the Living backgrounds.
+
+Decisions (2026-12-23, by the owner):
+
+- **Look:** Apple-quality, own identity. AGENTS.md stays as it is ("don't
+  copy macOS, Windows or GNOME layouts, icons or wording"). There is no top
+  menu bar clone, no magnifying dock and no "Control Centre".
+- **Language:** Rust, C and Python as now. Swift on Linux has no SwiftUI,
+  AppKit or UIKit, so it would not change how anything looks. The look
+  comes from the theme, the toolkit and the compositor.
+- **Not usable:** Apple's fonts (SF Pro) and symbols (SF Symbols) are
+  licensed for Apple platforms only, so they never ship. We keep Inter (SIL
+  Open Font License), which already sits close to the same reading
+  comfort.
+
+## Where we start (measured 2026-12-23)
+
+| Part | Today | Limits |
+|---|---|---|
+| Compositor, GPU machines | Hyprland 0.54, with blur, 12 px rounding, shadows and `nexa` bezier animations | Animations are bezier only; blur is not tuned per surface |
+| Compositor, CPU / VMs | Sway 1.12, pixman renderer | No blur, no rounded corners, no shadows. SwayFX is not in Alpine 3.24, and its effects need GLES, so they wouldn't run on pixman anyway |
+| Apps | About 120 Python GTK3 windows, plus NexaLang apps (generated C, GTK3) | GTK3 CSS has no transforms and no springs, and it draws on the CPU |
+| Screen-edge parts | About 17,000 lines of C (Orbit, Deck, Signals, Strata, Living, lock screen…), GTK3 with gtk-layer-shell | Motion is hand-written per tool |
+| Tokens | `common/nexa_common/design.py`: Inter 10 pt, radius 6/10/16, one ease-out curve, 160/240/320 ms | Small type scale, no materials, no elevation scale |
+| Icons | Font Awesome plus our own hexagon frames | Mixed stroke weights; Font Awesome isn't ours |
+
+Available in Alpine 3.24: `gtk4.0` 4.22, `gtk4-layer-shell` 1.3,
+`libadwaita` 1.9 and `font-inter` 4.1, which has the Inter Display optical
+size.
+
+## The design: what Hexa 2 adds
+
+1. **Materials.** Three glass levels: thin (Signals, menus), regular (Deck,
+   Orbit, the bar) and thick (sheets, the lock screen panel).
+   - Each level is a translucent fill, compositor blur behind it, a 1 px
+     inner highlight on the top edge, and a soft shadow.
+   - On Sway/pixman, the 2 GB profile, or with the new **Reduce
+     transparency** setting on, each level falls back to a solid colour
+     that still looks intentional.
+   - For Sway, panels paint a pre-blurred copy of the wallpaper behind
+     themselves. That gives the glass look at almost no cost. The copy is
+     refreshed when the wallpaper or the Living background changes.
+2. **Type.**
+   - The scale: display 26, large title 20, title 15 semibold, headline
+     12 semibold, body 11, caption 9.
+   - Inter Display from 20 pt up, with slightly tighter letter spacing on
+     large titles.
+   - Tabular numbers in Pulse, clocks and tables.
+3. **Shape.**
+   - Radii of 8, 12, 18 and 26 px.
+   - The concentric rule: an inner corner equals the outer corner minus the
+     padding, so nested cards never look pinched.
+   - An 8 px spacing grid with 4 px half-steps.
+4. **Elevation.** Four shadow levels, from resting to floating, each with a
+   wide soft shadow plus a tight contact shadow. In dark themes elevation
+   shows as a lighter surface instead of a stronger shadow.
+5. **Motion.**
+   - Springs instead of fixed curves. There will be one small spring solver
+     (`tools-c/common/nexa-spring.h`, also used from Rust) with three
+     presets: snappy (state), smooth (panels), gentle (pages).
+   - Gestures hand their speed to the spring, so a flick keeps its
+     momentum.
+   - Hyprland gets bezier curves that match the springs.
+   - Reduce motion still turns every motion into a short fade.
+6. **Colour.**
+   - Calmer neutrals and one accent per theme. Semantic colours stay:
+     success, warning, danger, info.
+   - Text contrast stays at 4.5:1 at least, checked by the existing theme
+     tests.
+7. **Icons.** One line-icon set with one stroke weight and two sizes, in
+   our hexagon frames for apps.
+   - Option A: start from an openly licensed set (Lucide, ISC licence, or
+     Phosphor, MIT), vendored as SVG, and redraw where it looks generic.
+   - Option B: draw our own.
+   - Font Awesome goes.
+   - The cursor gets our own theme in place of Adwaita.
+
+## Phases
+
+Each phase ships on its own and is checked with screenshots (both themes),
+memory and CPU before and after, and on the 2 GB profile.
+
+### P1: tokens and a GTK3 CSS refresh (fast, visible)
+- Hexa 2 tokens in `design.py` and `themes.py`: type scale, radii,
+  elevation, materials, spring presets, and a Reduce transparency flag.
+- Restyle the shared CSS: buttons, entries, switches, sliders, lists as
+  inset grouped cards, popovers, scrollbars that thin out when idle, and
+  focus rings.
+- Settings → Appearance: add Reduce transparency. Glass strength stays in
+  the theme.
+- This changes every Python app at once, without touching app code.
+
+### P2: compositor and glass
+- **Hyprland:** blur per surface with layer rules (Orbit, Deck, Signals,
+  bar, Nexus); tuned blur passes, vibrancy and noise; 14 px window
+  rounding; softer shadows; open and close from where the window was
+  launched; three-finger workspace swipe with momentum.
+- **Sway:** the pre-blurred wallpaper backing for panels, and solid
+  rounded cards inside windows. Measure whether packaging SwayFX is worth
+  it for GPU machines that can't run Hyprland; it isn't for pixman.
+- The C layer-shell tools draw the new materials and use `nexa-spring.h`.
+
+### P3: GTK4, surface by surface
+GTK4 draws on the GPU, which gives smooth 60 fps transitions, kinetic
+scrolling and better popovers. It also has `gtk4-layer-shell` for the
+screen-edge tools.
+
+- **Order:**
+  1. shared code (`titlebar.py`, themes)
+  2. Settings
+  3. Files
+  4. Pulse
+  5. Nexus
+  6. the other apps
+  7. the C tools
+  8. NexaLang's generated code (the `ui` and `web` modules move to GTK4
+     and webkitgtk-6.0)
+- **No libadwaita look:** it is GNOME's style. Use plain GTK4 with our CSS.
+  We may borrow only libadwaita's spring animation class, if that is
+  simpler than our own.
+- **Risk:** on CPU-only machines GTK4 falls back to software drawing.
+  Measure the frame time and memory of Settings under pixman, with
+  `GSK_RENDERER=cairo`, before moving more apps. If it is worse than GTK3,
+  CPU machines keep the GTK3 versions until it isn't.
+- Each app keeps working on GTK3 until its GTK4 version passes its tests
+  and screenshots.
+
+### P4: the surfaces themselves
+- **Lock screen:** a large clock in Inter Display, a thick glass panel, and
+  a spring unlock.
+- **Orbit:** glass rail; icons scale with a spring on hover; activity rings
+  stay.
+- **Deck:** cards slide out with a spring and expand in place; sliders you
+  can drag across the card's whole width.
+- **Signals:** thin glass capsules that drop into the bar's edge, with
+  swipe to dismiss.
+- **Nexus:** a search field first, a grid of hexagon app icons, and a
+  spring open from the Nexus button.
+- **Settings:**
+  - a sidebar with large page titles
+  - inset grouped rows
+  - search across every setting
+  - changes animate in place, with no page reloads
+- **Windows and dialogs:** hexagon buttons stay. Dialogs become sheets that
+  slide down from the title bar. Context menus get thin glass and spring
+  in.
+- **Touch (tablet profile, see `docs/MOBILE_PLAN.md`):** 44 px touch
+  targets, edge swipes, kinetic scrolling everywhere, and the on-screen
+  keyboard in the same glass.
+
+### P5: the last few details
+- Empty states, loading skeletons in place of spinners, and progress that
+  never jumps backwards.
+- Every transition checked for layout jumps.
+- The Nexa sound set from `TODOnexa_identity.md`, phase 4, tuned to the
+  springs.
+- App icons redrawn in the new icon set.
+
+## How it is checked
+
+- **Screenshots:** every surface in light and dark, before and after,
+  through `scripts/test-app-headless.sh`. Kept in `docs/screens/hexa2/`.
+- **Smoothness:** GTK4 apps log frame times from the frame clock during a
+  scripted page change. The aim is 60 fps on the GTX 970 and no dropped
+  frames above 33 ms under pixman.
+- **Cost:** memory and CPU of each changed part, before and after, written
+  into this file. No phase may push the 2 GB profile past its budget.
+- **Accessibility:** contrast tests in `common/tests`, reduce motion and
+  reduce transparency on and off, and keyboard-only use of every surface.
+
+## Rough size
+
+- **P1:** about a week, and it brings most of the visible change.
+- **P2:** one to two weeks.
+- **P3:** the big one, about 1–2 days per app over about 120 windows, plus
+  the C tools. Done gradually.
+- **P4 and P5:** run alongside P3, as each surface moves.
