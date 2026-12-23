@@ -257,7 +257,8 @@ disk: initramfs
 # ============================================================================
 
 # Native (Rust) tools under tools/: nexa-pack, and the services to come.
-# Static binaries in build/native, staged into the image by stage-native.sh.
+# Static binaries in build/native (and the C++ Hyprland plugin in
+# build/native-lib), staged into the image by stage-native.sh.
 # NexaOS's own .nexa apps (apps/*), signed when the release key is here.
 nexa-apps:
 	@sh scripts/build-apps.sh
@@ -265,6 +266,7 @@ nexa-apps:
 native:
 	@sh scripts/build-native.sh
 	@sh scripts/build-c-tools.sh
+	@sh scripts/build-cpp-tools.sh
 
 # The native tools' own tests (cargo test) and nexa-pack end to end
 # (templates, signing, tampering), in a clean Alpine container.

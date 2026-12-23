@@ -103,7 +103,7 @@ further.
 | Edge light | Every glass edge | A thin highlight on the top and left edges, brighter where the pointer is near; drawn by our own C/GTK code | Yes | Yes (cheap) |
 | Grain | All glass | Hyprland blur `noise`, so large glass doesn't band | Yes | Baked into the copy |
 | Glass that changes shape | Deck cards growing from the bar, Signals merging into a stack, the Nexus button opening into Nexus | Springs drive size and corner radius together, so glass stretches instead of popping | Yes | Yes, without blur |
-| Lensing (edges bend what's behind, like a real lens) | Orbit, Deck, the lock screen clock | Needs a Hyprland plugin with a refraction shader. Plugins are C++, so this needs an owner decision (AGENTS.md says Rust or C) | Later, optional | No |
+| Lensing (edges bend what's behind, like a real lens) | Orbit, Deck, the lock screen clock | Needs a refraction shader in the Hyprland plugin (tools-cpp/nexa-hypr, C++, allowed since 2026-12-23) | Later, optional | No |
 
 Rules for glass:
 - **Text on glass stays readable.** If the content behind glass would drop
@@ -196,8 +196,18 @@ memory and CPU before and after, and on the 2 GB profile.
   slides: about 1 ms a frame). Each panel holds the frost image, 0.25 MB
   at 1280×800 and 0.5 MB at 1920×1080, on Sway only. Nothing changes on
   Hyprland but its settings.
-- **Not done:** windows opening from where they were launched (Hyprland
-  has no such option; it would need a plugin, which is C++); rounded
+- **Windows open from where they were launched** (added after P2, once C++
+  was allowed): `tools-cpp/nexa-hypr`, a Hyprland plugin. Orbit says where
+  the icon was clicked (`nexalaunchfrom`), and the app's next window pops
+  in from there with Hyprland's own curve. It hooks one function
+  (`animationPopin`) and changes nothing if it isn't there; it refuses a
+  Hyprland it wasn't built for; `nexa-hypr-plugin` loads it after start-up
+  and keeps it off for a Hyprland version it crashed. Checked: built
+  against Alpine's Hyprland 0.54.3, every symbol it needs is exported by
+  that Hyprland, the launch logic's unit tests, the loader in 7 cases,
+  Orbit's command through a stand-in socket. Not yet run inside Hyprland:
+  that needs a GPU (this build machine has none).
+- **Not done:** rounded
   corners on Sway (Sway 1.12 can't round windows; SwayFX, which can, isn't
   in Alpine 3.24, so it wasn't measured); the frost on a second screen of a
   different size is right for the panels but the bar uses the first

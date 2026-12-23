@@ -1372,6 +1372,8 @@ exec-once = pipewire-pulse
 exec-once = wireplumber
 exec-once = swaybg -i /usr/share/backgrounds/nexaos/wallpaper.png -m fill
 exec-once = nexa-bar
+# NexaOS's plugin (C++): windows open from where they were launched.
+exec-once = nexa-hypr-plugin
 exec-once = nexa-signald
 exec-once = nexa-signals
 exec-once = nexa-parts
@@ -1649,6 +1651,8 @@ case "$choice" in
 esac
 
 mkdir -p "$HOME/.cache"
+# A new login: the plugin's crash check starts over (nexa-hypr-plugin).
+rm -f "${XDG_RUNTIME_DIR:-/tmp}/nexa-hypr-plugin.loaded"
 started=$(date +%s)
 start-hyprland -- -c /etc/hypr/hyprland.conf >"$HOME/.cache/nexa-hyprland.log" 2>&1
 # Exiting within seconds means Hyprland couldn't use this GPU: fall back.
@@ -1750,6 +1754,33 @@ WAYBAR_CONFIG_EOF
     # The top bar, as Settings > Personalization > Top bar says: always
     # shown (it keeps its space), or hidden until the pointer rests on the
     # top edge of the screen (nexa-barhide, C), drawn over the windows then.
+    # NexaOS's Hyprland plugin (tools-cpp/nexa-hypr, C++): windows open from
+    # where they were launched. Loaded once Hyprland is up (exec-once).
+    cat > "$MNT_DIR/usr/local/bin/nexa-hypr-plugin" << 'HYPRPLUGIN_EOF'
+#!/bin/sh
+# Not loaded when ~/.config/nexa/hypr-plugin says "off", or when a Hyprland
+# with it loaded died earlier in this login: start-hyprland then starts
+# Hyprland again (in safe mode), this runs again, and the plugin is turned
+# off for this Hyprland version (a Hyprland update turns it back on).
+# nexa-desktop clears the note at each login.
+so=/usr/local/lib/nexa/nexa-hypr.so
+[ -f "$so" ] && [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] || exit 0
+[ "$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/nexa/hypr-plugin" 2>/dev/null)" = off ] && exit 0
+ver=$(Hyprland --version 2>/dev/null | head -n 1)
+crashed=${XDG_CACHE_HOME:-$HOME/.cache}/nexa/hypr-plugin-crashed
+loaded=${XDG_RUNTIME_DIR:-/tmp}/nexa-hypr-plugin.loaded
+[ "$(cat "$crashed" 2>/dev/null)" = "$ver" ] && exit 0
+if [ -f "$loaded" ] && [ "$(cat "$loaded")" != "$HYPRLAND_INSTANCE_SIGNATURE" ]; then
+    mkdir -p "${crashed%/*}"
+    printf '%s\n' "$ver" > "$crashed"
+    echo "nexa-hypr-plugin: Hyprland stopped with the plugin loaded; it stays off for $ver" >&2
+    exit 0
+fi
+printf '%s\n' "$HYPRLAND_INSTANCE_SIGNATURE" > "$loaded"
+exec hyprctl plugin load "$so"
+HYPRPLUGIN_EOF
+    chmod +x "$MNT_DIR/usr/local/bin/nexa-hypr-plugin"
+
     cat > "$MNT_DIR/usr/local/bin/nexa-bar" << 'NEXABAR_EOF'
 #!/bin/sh
 mode=$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/nexa/topbar" 2>/dev/null)

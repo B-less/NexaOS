@@ -37,4 +37,8 @@ int wm_event_read(int fd);
 int wm_workspace(void);
 int wm_workspace_go(int num);
 int wm_workspace_carry(int num);
+/* Hyprland with NexaOS's plugin (tools-cpp/nexa-hypr): the next window of
+ * this app (class; NULL for any) pops in from (x, y) on the layer surface
+ * `layer`. Does nothing elsewhere, or without the plugin. */
+void wm_launch_from(double x, double y, const char *layer, const char *cls);
 #endif

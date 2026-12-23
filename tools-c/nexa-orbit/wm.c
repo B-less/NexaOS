@@ -1,6 +1,7 @@
 #include "wm.h"
 
 #include <ctype.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -431,4 +432,21 @@ int wm_workspace_carry(int num)
         return hypr_ok(cmd);
     }
     return -1;
+}
+
+void wm_launch_from(double x, double y, const char *layer, const char *cls)
+{
+    if (wm_kind() != WM_HYPRLAND || !layer || !isfinite(x) || !isfinite(y)) return;
+    char c[128] = "", l[64];
+    size_t k = 0;
+    for (const char *p = cls ? cls : ""; *p && k + 1 < sizeof c; p++)  /* one word: the socket splits on spaces */
+        if (isalnum((unsigned char)*p) || *p == '.' || *p == '_' || *p == '-') c[k++] = *p;
+    c[k] = 0;
+    k = 0;
+    for (const char *p = layer; *p && k + 1 < sizeof l; p++)
+        if (isalnum((unsigned char)*p) || *p == '-' || *p == '_') l[k++] = *p;
+    l[k] = 0;
+    char cmd[320];
+    snprintf(cmd, sizeof cmd, "dispatch nexalaunchfrom %.1f %.1f layer=%s%s%s", x, y, l, *c ? " class=" : "", c);
+    free(hypr_request(cmd));  /* "Invalid dispatcher" without the plugin: fine */
 }

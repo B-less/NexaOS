@@ -167,7 +167,7 @@ and for the compiler itself.
 | Decision | Why | Rejected alternative |
 |---|---|---|
 | **Compile to C, then gcc/clang** | Fits the app rules (C with hardened flags) with no new runtime; gets gcc's optimiser and every CPU Alpine supports; GTK and GStreamer are C, so interop is direct later | Own VM/interpreter (slow, a second runtime to secure); LLVM (huge dependency) |
-| **Compiler in Rust, std only** | AGENTS.md: OS work is Rust/C; no crates means offline, reproducible builds | Python (not allowed for system tools) |
+| **Compiler in Rust, std only** | Fast and memory-safe; no crates means offline, reproducible builds | Python (slower, and needs a runtime) |
 | **Statements end at the newline** (Go's rule) | No `;` noise, and the rule is proven; inside `( )` and `[ ]` lines can be split freely | Significant indentation; mandatory `;` |
 | **`let` can't change, `var` can** | Most values never change; the compiler catches accidental changes. Parameters are `let` | Everything mutable |
 | **No shadowing** | A common source of "wrong variable" bugs | Rust-style shadowing |

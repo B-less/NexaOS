@@ -11,6 +11,13 @@ for bin in "$base"/build/native/*; do
     install -D -m 0755 "$bin" "$rootfs/usr/local/bin/$(basename "$bin")"
     echo "staged $(basename "$bin")"
 done
+# Shared libraries: the Hyprland plugin (tools-cpp/nexa-hypr), loaded by
+# nexa-hypr-plugin once Hyprland is up.
+for lib in "$base"/build/native-lib/*.so; do
+    [ -f "$lib" ] || continue
+    install -D -m 0644 "$lib" "$rootfs/usr/local/lib/nexa/$(basename "$lib")"
+    echo "staged $(basename "$lib")"
+done
 mkdir -p "$rootfs/etc/nexa/keys"
 for key in "$base"/assets/keys/*.pub; do
     [ -f "$key" ] && install -m 0644 "$key" "$rootfs/etc/nexa/keys/$(basename "$key")"

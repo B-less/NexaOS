@@ -609,6 +609,8 @@ static void child_done(GPid pid, gint status, gpointer data)
 
 static void own_session(gpointer d) { setsid(); }
 
+static double item_y(int i);
+
 static void launch(struct item *it)
 {
     if (!it->info) return;
@@ -618,6 +620,11 @@ static void launch(struct item *it)
     if (!exec || exec_strip(exec, clean, sizeof clean) < 0 || !g_shell_parse_argv(clean, NULL, &argv, NULL)) {
         g_free((gpointer)exec);
         return;
+    }
+    /* With NexaOS's Hyprland plugin the window pops in from this icon. */
+    if (O.fold_t < 0.5) {
+        const char *wmc = g_desktop_app_info_get_startup_wm_class(it->info);
+        wm_launch_from(EDGE + RAIL_W / 2, item_y((int)(it - O.it)), "nexa-orbit", wmc && *wmc ? wmc : it->id);
     }
     gchar *dir = g_desktop_app_info_get_string(it->info, "Path");
     GPid pid;

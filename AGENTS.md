@@ -6,12 +6,13 @@ steps: `BUILDING.md`. How it fits together: `ARCHITECTURE.md`.
 
 ## Rules that apply to all work here
 
-- **New OS work is written in Rust or C.** Python is only a thin user
-  interface over Rust/C code; it never runs as root and never does the
-  real work.
+- **Languages:** use what fits the job: Rust, C, C++ (Hyprland plugins
+  are C++), Python or another language. Say why in the commit when it's a
+  new one for the repo.
 - **Root:** nothing runs as root except through the system broker
   (`nexa-brokerd`, `docs/SYSTEM_BROKER.md`). Don't add doas rules or new
-  root helpers; add a checked broker action instead.
+  root helpers; add a checked broker action instead. Python user
+  interfaces never run as root.
 - **Apps** are `.nexa` packages: follow `docs/WRITING_NEXA_APPS.md`
   exactly (language, permissions, Hexa design, testing).
 - **Secrets:** never commit, print or package `*.key` files. The release
