@@ -16,7 +16,7 @@ docker run --rm -v "$repo:/src" -e OWNER="$(id -u):$(id -g)" "nexa-rust-apps:${v
 set -e
 cd /src/tools-c/nexa-constellation
 make -s test | grep -v "^PASS"
-rm -f /src/tools-c/nexa-constellation/chart-test
+rm -f /src/tools-c/nexa-constellation/chart-test /src/tools-c/nexa-constellation/thumbs-test
 for t in nexa-orbit nexa-constellation; do
     make -s -C /src/tools-c/$t $t
     install -m 0755 /src/tools-c/$t/$t /src/build/test/$t

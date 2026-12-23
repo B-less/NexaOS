@@ -112,3 +112,7 @@ attic/
 /apps/*.zip
 /assets/iconset/forge/target/
 nexalang/tests/highlight/node_modules/
+
+# test binaries built in place
+tools-c/*/*-test
+!tools-c/*/*-test.c
