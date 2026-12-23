@@ -13,6 +13,7 @@
 #include <cctype>
 #include <cmath>
 #include <optional>
+#include <map>
 #include <sstream>
 #include <string>
 
@@ -67,6 +68,11 @@ inline std::optional<Launch> parseLaunch(const std::string& args, double now) {
     return l;
 }
 
+// The last dotted part of a class ("org.gnome.Nautilus" -> "nautilus").
+inline std::string classTail(const std::string& s) {
+    return s.substr(s.find_last_of('.') + 1);
+}
+
 // Does a window of this class take the launch point? Classes differ in how
 // much they say ("org.gnome.Nautilus" for "nautilus"), so a match on the
 // last dotted part counts too.
@@ -80,8 +86,7 @@ inline bool matches(const Launch& l, const std::string& windowClass, const std::
             continue;
         if (c == l.cls)
             return true;
-        const auto tail = [](const std::string& s) { return s.substr(s.find_last_of('.') + 1); };
-        if (tail(c) == tail(l.cls))
+        if (classTail(c) == classTail(l.cls))
             return true;
     }
     return false;
@@ -99,6 +104,68 @@ inline void startBox(Vec goalSize, double minPerc, Vec point, Vec monPos, Vec mo
         pos.x = std::clamp(pos.x, monPos.x, std::max(monPos.x, monPos.x + monSize.x - size.x));
         pos.y = std::clamp(pos.y, monPos.y, std::max(monPos.y, monPos.y + monSize.y - size.y));
     }
+}
+
+// Orbit's icons, for minimising into them and closing toward them:
+//   hyprctl dispatch nexaicons layer=nexa-orbit CLASS:X:Y CLASS:X:Y ...
+// X Y in the layer's coordinates. An empty list (Orbit folded away) means
+// no icons: windows minimise and close as usual.
+struct Icons {
+    std::string                layer;
+    std::map<std::string, Vec> at;  // lowercase class -> icon centre
+};
+
+inline std::optional<Icons> parseIcons(const std::string& args) {
+    std::istringstream in(args);
+    std::string        word;
+    Icons              icons;
+    while (in >> word) {
+        if (word.starts_with("layer=")) {
+            icons.layer = word.substr(6);
+            continue;
+        }
+        const auto b = word.rfind(':'), a = b == std::string::npos || b == 0 ? std::string::npos : word.rfind(':', b - 1);
+        if (a == std::string::npos || a == 0)
+            return std::nullopt;
+        try {
+            size_t used = 0;
+            Vec    v;
+            const auto xs = word.substr(a + 1, b - a - 1), ys = word.substr(b + 1);
+            v.x = std::stod(xs, &used);
+            if (used != xs.size())
+                return std::nullopt;
+            v.y = std::stod(ys, &used);
+            if (used != ys.size() || !std::isfinite(v.x) || !std::isfinite(v.y) || std::abs(v.x) > 1e6 || std::abs(v.y) > 1e6)
+                return std::nullopt;
+            icons.at[lower(word.substr(0, a))] = v;
+        } catch (...) { return std::nullopt; }
+    }
+    if (icons.layer.empty() && !icons.at.empty())
+        return std::nullopt;
+    return icons;
+}
+
+inline std::optional<Vec> findIcon(const Icons& icons, const std::string& windowClass, const std::string& initialClass) {
+    for (const auto& c : {lower(windowClass), lower(initialClass)}) {
+        if (c.empty())
+            continue;
+        if (auto it = icons.at.find(c); it != icons.at.end())
+            return it->second;
+        for (const auto& [k, v] : icons.at)
+            if (classTail(k) == classTail(c))
+                return v;
+    }
+    return std::nullopt;
+}
+
+// The box a window shrinks into at an icon: its own shape, ICON_PX across
+// at the longest side, centred on the icon.
+constexpr double ICON_PX = 40;
+inline void iconBox(Vec goalSize, Vec icon, Vec& pos, Vec& size) {
+    const double longest = std::max({goalSize.x, goalSize.y, 1.0});
+    const double s       = std::min(1.0, ICON_PX / longest);
+    size                 = {std::max(1.0, goalSize.x * s), std::max(1.0, goalSize.y * s)};
+    pos                  = {icon.x - size.x / 2, icon.y - size.y / 2};
 }
 
 } // namespace nexa

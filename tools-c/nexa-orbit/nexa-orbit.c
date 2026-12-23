@@ -98,6 +98,7 @@ static struct {
 } O = {.hover = -1, .kfocus = -1, .ev_fd = -1};
 
 static void refresh(void);
+static void publish_icons(void);
 static void relayout(void);
 static void start_anim(void);
 
@@ -463,6 +464,7 @@ static void refresh(void)
     start_anim();
     if (O.area) gtk_widget_queue_draw(O.area);
     write_state();
+    publish_icons();
 }
 
 static gboolean refresh_later_cb(gpointer d)
@@ -700,6 +702,26 @@ static double item_y(int i)
     double y = 3 + POINT + END_PAD + i * CELL + CELL / 2;
     if (i > O.npinned_shown) y += DIVIDER;
     return y;
+}
+
+/* Where each app's icon is, for NexaOS's Hyprland plugin: windows
+ * minimise into it and close toward it. None while folded away. */
+static void publish_icons(void)
+{
+    const char *cls[MAX_ITEMS];
+    double x[MAX_ITEMS], y[MAX_ITEMS];
+    int n = 0;
+    if (!O.fold_target)
+        for (int i = 0; i < O.n && n < MAX_ITEMS; i++) {
+            struct item *it = &O.it[i];
+            if (!it->id[0]) continue;  /* the mark */
+            const char *wmc = it->info ? g_desktop_app_info_get_startup_wm_class(it->info) : NULL;
+            cls[n] = wmc && *wmc ? wmc : it->id;
+            x[n] = EDGE + RAIL_W / 2;
+            y[n] = item_y(i);
+            n++;
+        }
+    wm_set_icons("nexa-orbit", n, cls, x, y);
 }
 
 static int item_at(double x, double y)
@@ -1026,6 +1048,7 @@ static void set_folded(int folded)
     O.fold_target = O.conf.fold && folded ? 1 : 0;
     start_anim();
     write_state();
+    publish_icons();
 }
 
 static gboolean fold_later(gpointer d)

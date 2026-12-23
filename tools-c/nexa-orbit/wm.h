@@ -41,4 +41,8 @@ int wm_workspace_carry(int num);
  * this app (class; NULL for any) pops in from (x, y) on the layer surface
  * `layer`. Does nothing elsewhere, or without the plugin. */
 void wm_launch_from(double x, double y, const char *layer, const char *cls);
+/* Tells NexaOS's Hyprland plugin where each app's icon is (n = 0: none,
+ * e.g. folded away), so windows minimise into it and close toward it.
+ * Sent only when it changed; nothing on Sway or without the plugin. */
+void wm_set_icons(const char *layer, int n, const char *const *cls, const double *x, const double *y);
 #endif

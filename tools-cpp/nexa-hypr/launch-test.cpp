@@ -42,6 +42,26 @@ int main() {
     startBox({3, 3}, 0.5, {10, 10}, {0, 0}, {100, 100}, pos, size);
     CHECK(size.x == 3 && size.y == 3, "a tiny window isn't made bigger");
 
+    auto ic = parseIcons("layer=nexa-orbit org.gnome.Nautilus:38:120 foot:38:180.5 nexa-files:38:240");
+    CHECK(ic && ic->layer == "nexa-orbit" && ic->at.size() == 3, "reads Orbit's icons");
+    CHECK(ic && ic->at["foot"].y == 180.5, "...with their places");
+    CHECK(ic && findIcon(*ic, "org.gnome.Nautilus", "") && findIcon(*ic, "org.gnome.Nautilus", "")->y == 120, "finds an icon by class");
+    CHECK(ic && findIcon(*ic, "Nautilus", "") && findIcon(*ic, "nautilus", "")->y == 120, "...or by the last part, any case");
+    CHECK(ic && findIcon(*ic, "", "nexa-files"), "...or by the initial class");
+    CHECK(ic && !findIcon(*ic, "firefox", "firefox"), "no icon for an app that isn't in Orbit");
+    auto empty = parseIcons("");
+    CHECK(empty && empty->at.empty(), "an empty list: no icons (Orbit folded away)");
+    CHECK(!parseIcons("foot:1:2"), "icons without their layer: refused");
+    CHECK(!parseIcons("layer=x foot:1"), "a broken entry: refused");
+    CHECK(!parseIcons("layer=x foot:a:2") && !parseIcons("layer=x :1:2") && !parseIcons("layer=x foot:nan:2"), "bad numbers or no class: refused");
+    auto colon = parseIcons("layer=x my:app:5:6");
+    CHECK(colon && colon->at.count("my:app") && colon->at["my:app"].x == 5, "a class with a colon in it");
+
+    iconBox({800, 600}, {38, 120}, pos, size);
+    CHECK(size.x == 40 && size.y == 30 && pos.x == 18 && pos.y == 105, "shrinks to 40 px, its own shape, on the icon");
+    iconBox({20, 10}, {0, 0}, pos, size);
+    CHECK(size.x == 20 && size.y == 10, "a window smaller than an icon isn't grown");
+
     std::printf("\n%d failure(s)\n", fails);
     return fails != 0;
 }

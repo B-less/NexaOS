@@ -207,6 +207,13 @@ memory and CPU before and after, and on the 2 GB profile.
   that Hyprland, the launch logic's unit tests, the loader in 7 cases,
   Orbit's command through a stand-in socket. Not yet run inside Hyprland:
   that needs a GPU (this build machine has none).
+- **Minimise into Orbit, close toward the icon** (same plugin): Orbit keeps
+  it told where each app's icon is (`nexaicons`). Minimising (any app's
+  title bar, Orbit, Constellation: all `movetoworkspacesilent
+  special:minimized`) shrinks the window into its icon before it goes;
+  bringing it back grows it out of the icon; an app's last window closes
+  toward its icon. Apps without an icon, Orbit folded away, and Reduce
+  motion keep Hyprland's own animations. Same checks and the same caveat.
 - **Not done:** rounded
   corners on Sway (Sway 1.12 can't round windows; SwayFX, which can, isn't
   in Alpine 3.24, so it wasn't measured); the frost on a second screen of a

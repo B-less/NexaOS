@@ -434,18 +434,50 @@ int wm_workspace_carry(int num)
     return -1;
 }
 
+/* One word for the plugin: the socket splits on spaces. */
+static void plugin_word(char *out, size_t cap, const char *in, int dots)
+{
+    size_t k = 0;
+    for (const char *p = in ? in : ""; *p && k + 1 < cap; p++)
+        if (isalnum((unsigned char)*p) || *p == '_' || *p == '-' || (dots && *p == '.')) out[k++] = *p;
+    out[k] = 0;
+}
+
+void wm_set_icons(const char *layer, int n, const char *const *cls, const double *x, const double *y)
+{
+    static char *last;
+    if (wm_kind() != WM_HYPRLAND || !layer || n < 0) return;
+    char l[64];
+    plugin_word(l, sizeof l, layer, 0);
+    size_t cap = 64 + (size_t)n * 180, len;
+    char *cmd = malloc(cap);
+    if (!cmd) return;
+    len = (size_t)snprintf(cmd, cap, "dispatch nexaicons layer=%s", l);
+    for (int i = 0; i < n; i++) {
+        char c[128];
+        plugin_word(c, sizeof c, cls[i], 1);
+        if (!*c || !isfinite(x[i]) || !isfinite(y[i])) continue;
+        len += (size_t)snprintf(cmd + len, cap - len, " %s:%.1f:%.1f", c, x[i], y[i]);
+    }
+    if (last && !strcmp(last, cmd)) {
+        free(cmd);
+        return;
+    }
+    char *r = hypr_request(cmd);
+    if (r && !strcmp(r, "ok")) {  /* else no plugin (yet): try again next time */
+        free(last);
+        last = cmd;
+    } else
+        free(cmd);
+    free(r);
+}
+
 void wm_launch_from(double x, double y, const char *layer, const char *cls)
 {
     if (wm_kind() != WM_HYPRLAND || !layer || !isfinite(x) || !isfinite(y)) return;
-    char c[128] = "", l[64];
-    size_t k = 0;
-    for (const char *p = cls ? cls : ""; *p && k + 1 < sizeof c; p++)  /* one word: the socket splits on spaces */
-        if (isalnum((unsigned char)*p) || *p == '.' || *p == '_' || *p == '-') c[k++] = *p;
-    c[k] = 0;
-    k = 0;
-    for (const char *p = layer; *p && k + 1 < sizeof l; p++)
-        if (isalnum((unsigned char)*p) || *p == '-' || *p == '_') l[k++] = *p;
-    l[k] = 0;
+    char c[128], l[64];
+    plugin_word(c, sizeof c, cls, 1);
+    plugin_word(l, sizeof l, layer, 0);
     char cmd[320];
     snprintf(cmd, sizeof cmd, "dispatch nexalaunchfrom %.1f %.1f layer=%s%s%s", x, y, l, *c ? " class=" : "", c);
     free(hypr_request(cmd));  /* "Invalid dispatcher" without the plugin: fine */
