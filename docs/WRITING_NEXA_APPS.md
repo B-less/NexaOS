@@ -170,13 +170,25 @@ not** hard-code other colours, except inside media (a video frame, a photo).
 
 | Token | Value |
 |---|---|
-| Type | **Inter** for the interface, **JetBrains Mono** for code, numbers that update, terminals. Sizes (pt): caption 8.5, body 10, title 12, heading 15, display 22 |
-| Corners | 6 px small (fields), 10 px medium (buttons, rows), 16 px large (cards) |
+| Type | **Inter** for the interface (**Inter Display** from 17 pt up), **JetBrains Mono** for code, numbers that update, terminals. Sizes (pt): caption 8.5, footnote 9, body 10, headline 10.5 semibold, title 12, heading 15, large title 17, display 22 |
+| Corners | 8 px small (fields, buttons), 12 px medium (rows, cards), 18 px large (panels), 26 px extra large (sheets). Nested shapes: inner corner = outer corner minus the padding |
 | Spacing | 4, 8, 12, 16, 24, 32 px only |
 | Motion | 160 ms (state), 240 ms (panels), 320 ms (pages); ease-out `cubic-bezier(0.22, 1, 0.36, 1)`. Nothing loops or bounces |
 | Shape | the **pointy-top hexagon** is the NexaOS mark: badges, the main action button (for example a play button), app icons. Use it for one or two things per screen, not everything |
 | Buttons | one primary action per view: `@nexa_accent` background, `@nexa_on_accent` text, bold. Danger actions use `@nexa_crit` |
 
+- **Nexa apps written in Python** that use `nexa_common.titlebar` get the
+  Hexa 2 base style for every stock control (buttons, switches, sliders,
+  lists, tabs, menus) without extra CSS, and these classes: `nexa-display`,
+  `nexa-large-title`, `nexa-title`, `nexa-headline`, `nexa-subtitle`,
+  `nexa-caption`, `nexa-numeric` (labels); `nexa-group` (a list of rows
+  as one rounded card), `nexa-card`, `nexa-sidebar`. See them all with
+  `python3 -m nexa_common.gallery`.
+- **Glass and Reduce transparency:** don't paint your own see-through
+  backgrounds. Use `@nexa_bg`/`@nexa_surface` (the theme makes them glass
+  where it can) and `@nexa_material_thin`/`_regular`/`_thick` for menus,
+  panels and sheets. Settings > Accessibility > Reduce transparency makes
+  them all solid. Never put glass on glass.
 - Dark first. Text **must** stay readable: at least 4.5:1 contrast for
   body text (the tokens already meet this).
 - Every view **should** have a friendly empty state ("No videos yet. Put
@@ -229,7 +241,7 @@ actually looked at.
 - [ ] Works when installed (confined by nexa-run): checked with `nexa-run --explain <id>` and a real run
 - [ ] Runs as the user; system changes only via the broker; data in XDG folders
 - [ ] Never touches secrets or files outside what it declared
-- [ ] Hexa: `@nexa_*` colours with the fallback block, Inter, 6/10/16 radii, hexagon mark, one primary action
+- [ ] Hexa: `@nexa_*` colours with the fallback block, Inter, 8/12/18/26 radii, hexagon mark, one primary action
 - [ ] Empty states, keyboard shortcuts, plain words, no copied look
 - [ ] Builds clean, verifies, reproducible, runs from the extracted package
 - [ ] Screenshots looked at; hostile input tested

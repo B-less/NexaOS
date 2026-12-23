@@ -629,6 +629,8 @@ class AccessibilityPage(_Page):
                       "White on black with yellow highlights"))
         self.add(_row("Reduce motion", _switch(a["reduce_motion"], lambda v: self.set(reduce_motion=v)),
                       "No animations; living backgrounds stand still"))
+        self.add(_row("Reduce transparency", _switch(a["reduce_transparency"], lambda v: self.set(reduce_transparency=v)),
+                      "Glass windows, panels and menus become solid"))
         self.add(_label("Apps already open take the new text size when they open again.", dim=True))
         self.add(self.status)
 

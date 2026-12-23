@@ -6,7 +6,7 @@ import gi
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gio, GLib, Gtk, Gdk
 
-from . import compositor, design, magic, themes
+from . import accessconf, compositor, design, magic, themes
 
 CSS = b"""
 headerbar.nexa-titlebar { background-image: none; background-color: @nexa_titlebar; color: @nexa_text; border: none;
@@ -20,8 +20,11 @@ headerbar.nexa-titlebar button.nexa-hexbtn:active { background-image: none; back
 
 _provider = None
 _palette = None
+_base = None            # Hexa 2: stock controls in the theme (below the apps' CSS)
+_global = None          # type, motion and fields (above the apps' CSS)
 _monitor = None
 _magic_monitor = None
+_access_monitor = None
 _living = False  # this app has a living background (nexa-living) right now
 _colors = {}            # the theme's colours as RGB tuples, for drawing
 _hex_buttons = []       # drawing areas to repaint when the theme changes
@@ -36,6 +39,7 @@ def _load_palette(*_args):
     """(Re)define the @nexa_* colours from the saved theme. Called again when
     the theme changes, which restyles every open window of this app."""
     settings = themes.load_settings()
+    access = accessconf.load()
     glass = glass_alpha(settings["glass_tint"]) if settings["glass"] else None
     # A living background (nexa-living) shows through this app's glass, so
     # an app that has one gets glass, at least as clear as the setting says.
@@ -44,13 +48,25 @@ def _load_palette(*_args):
     _living = living is not None
     if living is not None:
         glass = living if glass is None else min(glass, living)
+    if access["reduce_transparency"]:
+        glass = None    # Settings > Accessibility: every surface solid
     t = themes.THEMES[settings["theme"]]
-    _palette.load_from_data(themes.app_palette_css(t, glass, settings["glass_tint"]).encode())
+    blurred = compositor.which() == "hyprland"
+    _palette.load_from_data(themes.app_palette_css(t, glass, settings["glass_tint"], blurred).encode())
+    # Motion follows Reduce motion live, like the colours.
+    if _base is not None and _global is not None:
+        _base.load_from_data(design.base_css(access["reduce_motion"]).encode())
+        _global.load_from_data(_global_css(access["reduce_motion"]))
     themes.follow_icon_theme()  # the icons shift with the colours (NexaHexa-<theme>)
     pal = themes.app_palette(t)
     _colors.update({k: _rgb(pal[k]) for k in ("accent", "crit", "muted", "on_accent", "text")})
     for area in list(_hex_buttons):
         area.queue_draw()
+
+
+def _global_css(reduce_motion):
+    return ("window.background { background-color: @nexa_glass; }\n"
+            + design.global_css(reduce_motion)).encode()
 
 
 def glass_alpha(tint=themes.DEFAULT_GLASS_TINT):
@@ -59,10 +75,17 @@ def glass_alpha(tint=themes.DEFAULT_GLASS_TINT):
 
 
 def _ensure_css():
-    global _provider, _palette, _monitor
+    global _provider, _palette, _monitor, _base, _global
     if _provider is not None:
         return
     screen = Gdk.Screen.get_default()
+    reduce_motion = accessconf.load()["reduce_motion"]
+    # Hexa 2 (design.base_css): every stock control in the theme's colours,
+    # just *below* the apps' own stylesheets, so an app that styles a
+    # widget itself keeps its look.
+    _base = Gtk.CssProvider()
+    _base.load_from_data(design.base_css(reduce_motion).encode())
+    Gtk.StyleContext.add_provider_for_screen(screen, _base, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION - 10)
     # The palette only defines the @nexa_* colour names that the apps'
     # stylesheets use. GTK takes a name from the highest-priority provider
     # that defines it, and ~/.config/gtk-3.0/gtk.css (read once, when the app
@@ -78,10 +101,9 @@ def _ensure_css():
     # Each toplevel paints the window colour once. One level above the apps'
     # own stylesheets: GTK only weighs selector specificity inside a single
     # stylesheet, so their plain `window { ... }` rules would otherwise win.
-    glass = Gtk.CssProvider()
-    glass.load_from_data(("window.background { background-color: @nexa_glass; }\n"
-                          + design.global_css()).encode())
-    Gtk.StyleContext.add_provider_for_screen(screen, glass, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+    _global = Gtk.CssProvider()
+    _global.load_from_data(_global_css(reduce_motion))
+    Gtk.StyleContext.add_provider_for_screen(screen, _global, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
     # Follow theme changes made in Settings while the app is open.
     _monitor = Gio.File.new_for_path(themes.settings_path()).monitor_file(Gio.FileMonitorFlags.NONE, None)
     _monitor.connect("changed", _load_palette)
@@ -89,6 +111,10 @@ def _ensure_css():
     global _magic_monitor
     _magic_monitor = Gio.File.new_for_path(magic.path()).monitor_file(Gio.FileMonitorFlags.NONE, None)
     _magic_monitor.connect("changed", _load_palette)
+    # ...and Settings > Accessibility (reduce motion, reduce transparency).
+    global _access_monitor
+    _access_monitor = Gio.File.new_for_path(accessconf.prefs_path()).monitor_file(Gio.FileMonitorFlags.NONE, None)
+    _access_monitor.connect("changed", _load_palette)
 
 
 def _hex_button(role, tooltip):

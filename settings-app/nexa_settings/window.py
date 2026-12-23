@@ -22,12 +22,12 @@ from .system_pages import StartupPage, UpdatesPage, UsersPage, ask_broker
 from .layers_page import LayersPage
 from .device_pages import (AccessibilityPage, DefaultAppsPage, DisplayPage, InputPage, NotificationsPage, SoundPage,
                            WifiPage)
-from nexa_common import actionui, compositor, mind, persist, sysconf, themes
+from nexa_common import accessconf, actionui, compositor, mind, persist, sysconf, themes
 from nexa_common.titlebar import attach_titlebar
 
 CSS = b"""
 window { background-image: none; background-color: @nexa_bg; }
-#sidebar { background-image: none; background-color: @nexa_surface; }
+#sidebar { background-image: none; background-color: @nexa_surface; padding: 10px; }
 #navbtn { background-image: none; background-color: transparent; color: @nexa_muted; border-radius: 6px; padding: 8px 14px; }
 #navbtn:hover { background-image: none; background-color: @nexa_surface_hi; }
 #navbtn.active { background-image: none; background-color: @nexa_selected; color: @nexa_selected_text; }
@@ -113,7 +113,9 @@ class SettingsWindow(Gtk.Window):
 
         sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         sidebar.set_name("sidebar")
-        sidebar.set_border_width(10)
+        # Padding (in CSS), not a border width: GTK leaves a border area
+        # unpainted in a scrolled viewport, which showed as a black frame
+        # around the sidebar whenever the window was solid.
         sidebar.set_size_request(180, -1)
         self.nav_buttons = {}
         for name in PAGES:
@@ -299,6 +301,12 @@ class SettingsWindow(Gtk.Window):
         self._glass.connect("notify::active", lambda sw, _p: self._glass_tint.set_sensitive(sw.get_active()))
         glass_look.pack_start(self._glass_tint, False, False, 0)
         page.pack_start(glass_look, False, False, 0)
+        if accessconf.load()["reduce_transparency"]:
+            note = self._field_label("Reduce transparency is on (Accessibility), so glass and see-through "
+                                     "panels are solid for now. Your choices here come back when it is off.")
+            note.set_line_wrap(True)
+            note.get_style_context().add_class("nexa-caption")
+            page.pack_start(note, False, False, 0)
 
         # App icons: full colour, dark, or tinted in the theme's accent
         # (NexaHexa icons; they also follow the theme).

@@ -1,11 +1,13 @@
-"""Settings > Accessibility: text size, pointer size, reduce motion, high
-contrast. Kept in ~/.config/nexa/accessibility.json.
+"""Settings > Accessibility: text size, pointer size, reduce motion, reduce
+transparency, high contrast. Kept in ~/.config/nexa/accessibility.json.
 
 themes.py reads it when it writes GTK's settings (font size, pointer size,
 animations) and GSettings (text-scaling-factor, cursor-size); this module
 writes the compositor side: Sway ~/.config/sway/config.d/31-nexa-access.conf
 and Hyprland ~/.config/hypr/nexa-access.conf (pointer size, animations off),
-and turns the Living backgrounds' reduced motion on with it."""
+and turns the Living backgrounds' reduced motion on with it. Reduce
+transparency makes every glass surface solid (themes.py, titlebar.py) and
+turns Hyprland's blur off."""
 import json
 import os
 
@@ -13,7 +15,8 @@ from . import compositor
 
 TEXT_SCALES = (1.0, 1.15, 1.3, 1.5)
 CURSOR_SIZES = (24, 32, 48, 64)
-DEFAULTS = {"text_scale": 1.0, "cursor_size": 24, "reduce_motion": False, "high_contrast": False,
+DEFAULTS = {"text_scale": 1.0, "cursor_size": 24, "reduce_motion": False, "reduce_transparency": False,
+            "high_contrast": False,
             "theme_before_contrast": None}
 
 
@@ -34,7 +37,7 @@ def clean(p):
         out["text_scale"] = p["text_scale"]
     if p.get("cursor_size") in CURSOR_SIZES:
         out["cursor_size"] = p["cursor_size"]
-    for k in ("reduce_motion", "high_contrast"):
+    for k in ("reduce_motion", "reduce_transparency", "high_contrast"):
         if isinstance(p.get(k), bool):
             out[k] = p[k]
     if isinstance(p.get("theme_before_contrast"), str):
@@ -59,7 +62,8 @@ def hypr_conf(p):
     return ("# Written by Settings > Accessibility; changes there replace this file.\n"
             f"env = XCURSOR_SIZE,{p['cursor_size']}\n"
             f"exec = hyprctl setcursor Adwaita {p['cursor_size']}\n"
-            f"animations {{\n    enabled = {'false' if p['reduce_motion'] else 'true'}\n}}\n")
+            f"animations {{\n    enabled = {'false' if p['reduce_motion'] else 'true'}\n}}\n"
+            + ("decoration {\n    blur {\n        enabled = false\n    }\n}\n" if p["reduce_transparency"] else ""))
 
 
 def _write(path, text):

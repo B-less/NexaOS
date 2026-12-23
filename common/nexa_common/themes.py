@@ -368,11 +368,13 @@ def glass_alpha(compositor_name, tint=DEFAULT_GLASS_TINT):
     return 0.84 if blurred else 0.94
 
 
-def app_palette(t, glass=None, tint=DEFAULT_GLASS_TINT):
+def app_palette(t, glass=None, tint=DEFAULT_GLASS_TINT, blurred=False):
     """Named colour roles every Nexa app's stylesheet refers to (as
     @nexa_<role>), so the apps follow the theme instead of fixed greys.
     glass (0..1, e.g. 0.84) is how solid app windows are, so the desktop
-    shows through; text, fields and buttons stay solid."""
+    shows through; text, fields and buttons stay solid. Without glass
+    (glass windows off, or Reduce transparency) the materials are solid too.
+    blurred: the compositor blurs behind see-through surfaces (Hyprland)."""
     dark = t["dark"]
     bg, surface, text = _hex(t["bg"]), _hex(t["surface"]), t["text"]
     lift = "#ffffff" if dark else "#000000"
@@ -415,11 +417,19 @@ def app_palette(t, glass=None, tint=DEFAULT_GLASS_TINT):
         pal["bg"] = rgba(pal["bg"], 0)
         pal["surface"] = rgba(pal["surface"], 0.45 if tint == "clear" else 0.6)
         pal["edge"] = f"rgba(255, 255, 255, {EDGE_LIGHT.get(tint, EDGE_LIGHT[DEFAULT_GLASS_TINT]):.2f})"
+    # Hexa 2 materials (design.MATERIALS): the colour of menus, popovers,
+    # tooltips (thin), panels (regular) and sheets (thick).
+    from . import design
+    base = _mix(_hex(t["surface"]), lift, 0.06)
+    for level in design.MATERIALS:
+        alpha = design.material_alpha(level, blurred, reduce_transparency=not glass)
+        r, g, b = _rgb_of(base)
+        pal[f"material_{level}"] = base if alpha >= 1 else f"rgba({r}, {g}, {b}, {alpha:.2f})"
     return pal
 
 
-def app_palette_css(t, glass=None, tint=DEFAULT_GLASS_TINT):
-    return "".join(f"@define-color nexa_{k} {v};\n" for k, v in app_palette(t, glass, tint).items())
+def app_palette_css(t, glass=None, tint=DEFAULT_GLASS_TINT, blurred=False):
+    return "".join(f"@define-color nexa_{k} {v};\n" for k, v in app_palette(t, glass, tint, blurred).items())
 
 
 def hypr_glass_conf(t, glass, tint):
@@ -677,16 +687,22 @@ def apply(name=None, opacity=None, home=None, reload=True, glass=None, icon_styl
     glass_tint = glass_tint if glass_tint in GLASS_TINTS else current["glass_tint"]
     t = THEMES[name]
     cfg = _config_dir(home)
-    _write(os.path.join(cfg, "waybar", "style.css"), waybar_css(t, opacity))
+    from . import accessconf
+    access = accessconf.load(home)
+    # Reduce transparency (Settings > Accessibility) wins over the theme's
+    # glass and opacity; the saved choices stay for when it is turned off.
+    solid = access["reduce_transparency"]
+    shown_opacity = 1.0 if solid else opacity
+    shown_glass = glass and not solid
+    _write(os.path.join(cfg, "waybar", "style.css"), waybar_css(t, shown_opacity))
     # The terminal is see-through enough for its living background, if it has one.
     from . import magic
     foot_alpha = magic.window_alpha("foot", home)
-    _write(os.path.join(cfg, "foot", "foot.ini"), foot_ini(t, opacity if foot_alpha is None else min(opacity, foot_alpha)))
+    _write(os.path.join(cfg, "foot", "foot.ini"),
+           foot_ini(t, shown_opacity if foot_alpha is None or solid else min(shown_opacity, foot_alpha)))
     _write(os.path.join(cfg, "sway", "config.d", "20-nexa-theme.conf"), sway_conf(t))
     icon_theme = icon_theme_for(name, home, icon_style)
     _write(os.path.join(cfg, "gtk-3.0", "settings.ini"), gtk_settings(t, icon_theme, home))
-    from . import accessconf
-    access = accessconf.load(home)
     gsettings_keyfile(os.path.join(cfg, GSETTINGS_KEYFILE),
                       {"icon-theme": f"'{icon_theme}'", "color-scheme": "'prefer-dark'" if t["dark"] else "'default'",
                        "text-scaling-factor": f"{access['text_scale']:g}", "cursor-size": str(access["cursor_size"]),
@@ -697,11 +713,11 @@ def apply(name=None, opacity=None, home=None, reload=True, glass=None, icon_styl
             existing = f.read()
     except OSError:
         existing = ""
-    _write(css_path, merge_gtk_css(existing, gtk_css_block(t, EDGE_LIGHT[glass_tint] if glass else None)))
+    _write(css_path, merge_gtk_css(existing, gtk_css_block(t, EDGE_LIGHT[glass_tint] if shown_glass else None)))
     _write(os.path.join(cfg, "hypr", "nexa-theme.conf"), hypr_conf(t))
-    _write(os.path.join(cfg, "hypr", "nexa-glass.conf"), hypr_glass_conf(t, glass, glass_tint))
+    _write(os.path.join(cfg, "hypr", "nexa-glass.conf"), hypr_glass_conf(t, shown_glass, glass_tint))
     _write(os.path.join(cfg, "swaylock", "config"), swaylock_conf(t))
-    _write(os.path.join(cfg, "nexa", "lock.conf"), lock_conf(t, opacity, icon_theme))
+    _write(os.path.join(cfg, "nexa", "lock.conf"), lock_conf(t, shown_opacity, icon_theme))
     _write(os.path.join(_data_dir(home), "gtksourceview-4", "styles", "nexa.xml"), sourceview_scheme(t))
     _write(settings_path(home), json.dumps({"theme": name, "opacity": round(opacity, 2), "glass": glass,
                                             "icon_style": icon_style, "glass_tint": glass_tint}) + "\n")

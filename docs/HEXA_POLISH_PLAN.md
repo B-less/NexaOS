@@ -119,15 +119,44 @@ Rules for glass:
 Each phase ships on its own and is checked with screenshots (both themes),
 memory and CPU before and after, and on the 2 GB profile.
 
-### P1: tokens and a GTK3 CSS refresh (fast, visible)
-- Hexa 2 tokens in `design.py` and `themes.py`: type scale, radii,
-  elevation, materials, spring presets, and a Reduce transparency flag.
-- Restyle the shared CSS: buttons, entries, switches, sliders, lists as
-  inset grouped cards, popovers, scrollbars that thin out when idle, and
-  focus rings.
-- Settings → Appearance: add Reduce transparency. Glass strength stays in
-  the theme.
-- This changes every Python app at once, without touching app code.
+### P1: tokens and a GTK3 CSS refresh (fast, visible), done 2026-12-23
+- [x] Hexa 2 tokens in `design.py`: type scale (body stays 10 pt, because
+  layouts are sized for it; Inter Display for large type), radii 8/12/18/26
+  with the concentric rule, four elevation levels, three materials, spring
+  presets with a spring solver, and `material_alpha()`. `themes.py` adds
+  `@nexa_material_thin`/`_regular`/`_thick`, which are solid without glass.
+- [x] `design.base_css()`: every stock control in the theme's colours.
+  - Covers buttons, pill switches, thin sliders and progress, checks and
+    radios, lists, inset grouped cards (`nexa-group`), sidebars, tree views,
+    segmented tabs, number fields, thin-glass menus, popovers and tooltips,
+    hairline separators, thin scrollbars and focus rings.
+  - Loaded just below the apps' own CSS, so an app that styles a widget
+    keeps its look.
+  - Gives type classes from `nexa-display` to `nexa-caption`.
+  - Follows Reduce motion live.
+- [x] **Reduce transparency**, in Settings → Accessibility (next to Reduce
+  motion, where people look for it).
+  - It makes app glass, Waybar, the terminal, Orbit, Deck and Signals solid
+    (via `lock.conf`'s opacity), and turns Hyprland's blur off.
+  - The person's own glass and opacity choices are kept for when it's off.
+  - Appearance says when it is on.
+- [x] Fixed on the way: Settings showed a black frame round its sidebar
+  whenever the window was solid. This was an old bug, since glass off with
+  living backgrounds off did it too.
+- [x] `python3 -m nexa_common.gallery`: every control in one window, for
+  before/after screenshots.
+- **Checked:**
+  - `common/tests/test_hexa2.py` (tokens, springs, materials, contrast
+    4.5:1 for button, selected and caption text in all six themes, Reduce
+    transparency end to end, GTK parses the sheet in every theme).
+  - The whole Python suite in the Alpine container.
+  - Screenshots of the gallery (Horizon, Daybreak), Settings, Files, Pulse
+    and Notes, before and after.
+- **Cost:** Settings 91.8 → 92.5 MB RSS (+0.6 MB, 3 runs each), start-up
+  to first frame 0.57 → 0.47 s (no slower; within noise).
+- **Not yet:** apps that style their own controls (Settings' nav buttons,
+  Files' toolbar) keep their older look until each moves to the classes in
+  P3/P4.
 
 ### P2: compositor and glass
 - **Hyprland:** blur per surface with layer rules (Orbit, Deck, Signals,
