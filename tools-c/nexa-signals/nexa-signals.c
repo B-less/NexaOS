@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "glass.h"
 #include "json.h"
 
 #define TAB_W 340
@@ -57,6 +58,7 @@ static struct {
     int nsig;
     char expanded[80];  /* the app whose Signals are all shown */
     struct { rgb surface, text, muted, accent, warn; double opacity; } col;
+    nexa_glass glass;  /* Hexa 2: frosted tabs (glass.h) */
     GSocketConnection *conn;
     GDataInputStream *in;
     GOutputStream *out;
@@ -200,9 +202,25 @@ static gboolean draw_tab(GtkWidget *w, cairo_t *cr, gpointer data)
 {
     struct tab *t = data;
     double W = gtk_widget_get_allocated_width(w), H = gtk_widget_get_allocated_height(w);
+    /* Where the tab is on the screen, for the frost behind it: the window
+     * hangs from the bar (or sits on the bottom edge), 16 px from the side. */
+    GdkWindow *gw = gtk_widget_get_window(S.win);
+    GdkMonitor *mon = gw ? gdk_display_get_monitor_at_window(gdk_window_get_display(gw), gw) : NULL;
+    GdkRectangle m = {0, 0, 0, 0};
+    if (mon) gdk_monitor_get_geometry(mon, &m);
+    nexa_glass_update(&S.glass, m.width, m.height, S.col.opacity);
+    int tx = 0, ty = 0, ww = gtk_widget_get_allocated_width(S.win), wh = gtk_widget_get_allocated_height(S.win);
+    gtk_widget_translate_coordinates(w, S.win, 0, 0, &tx, &ty);
+    double ox = g_str_has_suffix(S.position, "-left") ? 16 : g_str_has_suffix(S.position, "-center") ? (m.width - ww) / 2.0 : m.width - ww - 16;
+    double oy = S.bottom ? m.height - wh : nexa_glass_top_inset();
     tab_path(cr, W, H);
-    cairo_set_source_rgba(cr, S.col.surface.r, S.col.surface.g, S.col.surface.b, fmax(S.col.opacity, 0.92));
-    cairo_fill_preserve(cr);
+    nexa_glass_fill(&S.glass, cr, ox + tx, oy + ty, nexa_glass_alpha(&S.glass, S.col.opacity, 0.72, 0.92),
+                    S.col.surface.r, S.col.surface.g, S.col.surface.b);
+    {
+        double c = fmin(CHAMFER, H / 2);
+        nexa_glass_edge(&S.glass, cr, c + 2, W - c - 2, 1, S.col.surface.r + S.col.surface.g + S.col.surface.b < 1.5);
+    }
+    tab_path(cr, W, H);
     rgb edge = t->s.critical ? S.col.warn : S.col.accent;
     cairo_set_source_rgba(cr, edge.r, edge.g, edge.b, t->s.critical ? 0.9 : 0.25);
     cairo_set_line_width(cr, t->s.critical ? 2 : 1);

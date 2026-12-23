@@ -158,15 +158,51 @@ memory and CPU before and after, and on the 2 GB profile.
   Files' toolbar) keep their older look until each moves to the classes in
   P3/P4.
 
-### P2: compositor and glass
-- **Hyprland:** blur per surface with layer rules (Orbit, Deck, Signals,
-  bar, Nexus); tuned blur passes, vibrancy and noise; 14 px window
-  rounding; softer shadows; open and close from where the window was
-  launched; three-finger workspace swipe with momentum.
-- **Sway:** the pre-blurred wallpaper backing for panels, and solid
-  rounded cards inside windows. Measure whether packaging SwayFX is worth
-  it for GPU machines that can't run Hyprland; it isn't for pixman.
-- The C layer-shell tools draw the new materials and use `nexa-spring.h`.
+### P2: compositor and glass, done 2026-12-23
+- **Hyprland** (`scripts/generate-configs.sh`, `themes.hypr_glass_conf`):
+  continuous corners (14 px, `rounding_power 2.6`); blur size 10, 3
+  passes, vibrancy 0.2, noise 0.02, on menus and pop-ups too; a wider,
+  softer shadow (range 30, offset 6 px down), lighter on windows in the
+  background; inactive windows at 0.97. Blur per surface: the bar, Orbit,
+  Deck, Signals, Nexus, the assistant and their pop-up menus; Nexus opens
+  forward from the middle. A quick three-finger flick is enough to change
+  layer (`workspace_swipe_min_speed_to_force`).
+- **Motion:** Hyprland only takes Bézier curves, so `design.spring_bezier()`
+  fits one to each spring (within 4 %); its speeds are the springs' settle
+  times (snappy 321 ms, smooth 383 ms, gentle 675 ms). Opening uses
+  snappy, closing is quicker, layers slide with gentle.
+  `common/tests/test_hexa2_motion.py` keeps the curves in step.
+- **Springs in C** (`tools-c/nexa-frost/glass.h`): the same presets and
+  maths as design.py, solved exactly each frame (any frame time gives the
+  same path, and a change of target mid-way keeps the speed). Orbit's fold
+  slides with it in place of a fixed step.
+- **Sway:** `nexa-frost` (C) writes a blurred, slightly more colourful copy
+  of the wallpaper per screen size to `~/.cache/nexa` (a quarter size,
+  14–22 KB; a few ms, and nothing is redone until the wallpaper changes).
+  It runs at login and when Settings changes the wallpaper. Orbit, Deck and
+  Signals paint it where they sit on the screen, under their tint at the
+  material's alpha (`glass.h`), with a thin edge light; the bar does the
+  same through a stylesheet nexa-frost writes (`waybar-frost.css`), and
+  nexa-bar uses it on Sway. Before nexa-frost has run they stay as solid as
+  before. Reduce transparency makes all of it solid.
+- **Checked:** `scripts/test-hypr-config.sh` (Hyprland's own
+  `--verify-config` on the generated config, glass on/off × Reduce
+  transparency × Reduce motion: 8/8); `make -C tools-c/nexa-frost test`
+  (springs against the exact curve and design.py, glass alpha, the blur);
+  the Deck (30), Signals (25) and Orbit (60) headless tests, now with the
+  frost made first, as at login; the bar in a headless Sway with waybar.
+- **Cost:** drawing the frost behind a 420×100 card takes about 0.1 ms
+  more on the processor (Deck redraws its cards each frame while it
+  slides: about 1 ms a frame). Each panel holds the frost image, 0.25 MB
+  at 1280×800 and 0.5 MB at 1920×1080, on Sway only. Nothing changes on
+  Hyprland but its settings.
+- **Not done:** windows opening from where they were launched (Hyprland
+  has no such option; it would need a plugin, which is C++); rounded
+  corners on Sway (Sway 1.12 can't round windows; SwayFX, which can, isn't
+  in Alpine 3.24, so it wasn't measured); the frost on a second screen of a
+  different size is right for the panels but the bar uses the first
+  screen's; apps' windows on Sway stay see-through without the frost (P3
+  draws their backgrounds).
 
 ### P3: GTK4, surface by surface
 GTK4 draws on the GPU, which gives smooth 60 fps transitions, kinetic

@@ -112,6 +112,32 @@ check("Hyprland's blur turns off with it", "enabled = false" in accessconf.hypr_
 check("...and stays on without it", "blur" not in accessconf.hypr_conf(accessconf.clean({})))
 check("a bad value falls back to off", accessconf.clean({"reduce_transparency": "yes"})["reduce_transparency"] is False)
 
+# --- the bar's glass on Sway (nexa-frost's waybar-frost.css uses this tint)
+import re as _re
+bar = themes.waybar_css(themes.THEMES["horizon"], 0.84)
+m = _re.search(r"@define-color nexa_bar_glass rgba\((\d+), (\d+), (\d+), ([\d.]+)\);", bar)
+check("the bar's style names its glass tint", m is not None, bar[:160])
+check("...regular glass over the frost (0.72)", m and abs(float(m[4]) - 0.72) < 0.005, m and m[4])
+solid = _re.search(r"nexa_bar_glass rgba\([^)]*, ([\d.]+)\)", themes.waybar_css(themes.THEMES["horizon"], 1.0))
+check("...solid with Reduce transparency", solid and float(solid[1]) == 1.0, solid and solid[1])
+clear = _re.search(r"nexa_bar_glass rgba\([^)]*, ([\d.]+)\)", themes.waybar_css(themes.THEMES["horizon"], 0.62))
+check("...the clear glass, if the theme's is clearer", clear and abs(float(clear[1]) - 0.62) < 0.005, clear and clear[1])
+
+# --- a new wallpaper on Sway makes the frost again
+from nexa_common import compositor
+calls = []
+_saved = (compositor.which, compositor._sway, compositor.subprocess.Popen, compositor.shutil.which)
+compositor.which = lambda: "sway"
+compositor._sway = lambda cmd: calls.append(("sway", cmd)) or True
+compositor.subprocess.Popen = lambda argv, **kw: calls.append(("run", argv))
+compositor.shutil.which = lambda name: "/usr/local/bin/" + name
+try:
+    ok = compositor.set_wallpaper("/usr/share/backgrounds/nexaos/wallpaper.png")
+finally:
+    compositor.which, compositor._sway, compositor.subprocess.Popen, compositor.shutil.which = _saved
+check("set_wallpaper on Sway runs nexa-frost for the new wallpaper",
+      ok and ("run", ["nexa-frost", "--quiet", "--wallpaper", "/usr/share/backgrounds/nexaos/wallpaper.png"]) in calls, calls)
+
 # --- GTK accepts the stylesheet in every theme (where GTK is installed;
 # GTK rejects the whole sheet on one bad property, so this matters)
 try:

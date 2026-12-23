@@ -6,6 +6,7 @@ anywhere; callers fall back to plain GTK where that makes sense.
 """
 import json
 import os
+import shutil
 import subprocess
 
 MINIMIZED = "special:minimized"   # Hyprland's stand-in for sway's scratchpad
@@ -236,7 +237,13 @@ def apply_wallpaper(src):
 def set_wallpaper(path):
     wm = which()
     if wm == "sway":
-        return _sway(f"output * bg {path} fill")
+        ok = _sway(f"output * bg {path} fill")
+        # The glass on Sway shows a blurred copy of the wallpaper (nexa-frost):
+        # make it again for the new one. In the background; a few ms.
+        if ok and shutil.which("nexa-frost"):
+            subprocess.Popen(["nexa-frost", "--quiet", "--wallpaper", path], start_new_session=True,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return ok
     if wm == "hyprland":
         # swaybg draws the wallpaper here; restart it on the new image.
         _call(["pkill", "-u", str(os.getuid()), "-x", "swaybg"])

@@ -23,6 +23,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include "glass.h"
 #include "model.h"
 
 #define CARD_W 360
@@ -57,6 +58,7 @@ static struct {
     GtkWidget *win, *column, *scroller;
     struct card c[NCARDS];
     struct { rgb bg, surface, text, muted, accent, warn; double opacity; } col;
+    nexa_glass glass;  /* Hexa 2: frosted cards (glass.h) */
     int animations, closing, wanted;
     guint tick;
     GDBusConnection *sys, *ses;
@@ -288,9 +290,21 @@ static gboolean draw_card(GtkWidget *w, cairo_t *cr, gpointer data)
 {
     struct card *c = data;
     double W = gtk_widget_get_allocated_width(w), H = gtk_widget_get_allocated_height(w);
+    /* Where the card is on the screen, for the frost behind it: Deck fills
+     * the screen below the bar, so its window ends at the screen's edges. */
+    GdkWindow *gw = gtk_widget_get_window(D.win);
+    GdkMonitor *mon = gw ? gdk_display_get_monitor_at_window(gdk_window_get_display(gw), gw) : NULL;
+    GdkRectangle m = {0, 0, 0, 0};
+    if (mon) gdk_monitor_get_geometry(mon, &m);
+    int wx = 0, wy = 0;
+    gtk_widget_translate_coordinates(w, D.win, 0, 0, &wx, &wy);
+    nexa_glass_update(&D.glass, m.width, m.height, D.col.opacity);
+    double sx = wx + m.width - gtk_widget_get_allocated_width(D.win), sy = wy + m.height - gtk_widget_get_allocated_height(D.win);
     card_path(cr, W, H);
-    cairo_set_source_rgba(cr, D.col.surface.r, D.col.surface.g, D.col.surface.b, fmax(D.col.opacity, 0.88));
-    cairo_fill_preserve(cr);
+    nexa_glass_fill(&D.glass, cr, sx, sy, nexa_glass_alpha(&D.glass, D.col.opacity, 0.72, 0.88),
+                    D.col.surface.r, D.col.surface.g, D.col.surface.b);
+    nexa_glass_edge(&D.glass, cr, fmin(CHAMFER, H / 2) + 2, W - 12, 1, D.col.bg.r + D.col.bg.g + D.col.bg.b < 1.5);
+    card_path(cr, W, H);
     cairo_set_source_rgba(cr, D.col.accent.r, D.col.accent.g, D.col.accent.b, 0.22);
     cairo_set_line_width(cr, 1);
     cairo_stroke(cr);

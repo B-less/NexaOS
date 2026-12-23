@@ -98,6 +98,46 @@ def settle_ms(response, damping, tolerance=0.002):
     return int(round((last_out + step) * 1000))
 
 
+def _bezier_y_at(x, x1, y1, x2, y2):
+    """y of a CSS-style cubic-bezier(x1, y1, x2, y2) at progress x."""
+    t = x
+    for _ in range(12):  # Newton on x(t) = x
+        xt = 3 * (1 - t) ** 2 * t * x1 + 3 * (1 - t) * t * t * x2 + t ** 3
+        dx = 3 * (1 - t) ** 2 * x1 + 6 * (1 - t) * t * (x2 - x1) + 3 * t * t * (1 - x2)
+        if abs(dx) < 1e-6:
+            break
+        t = min(1.0, max(0.0, t - (xt - x) / dx))
+    return 3 * (1 - t) ** 2 * t * y1 + 3 * (1 - t) * t * t * y2 + t ** 3
+
+
+def spring_bezier(name):
+    """The cubic-bezier (x1, y1, x2, y2) and duration (ms) closest to the
+    spring preset `name`, for places that only take curves (Hyprland, GTK
+    CSS). Fitted by least squares over the settle time."""
+    sp = SPRINGS[name]
+    ms = settle_ms(**sp)
+    samples = [(i / 60, spring(i / 60 * ms / 1000, **sp)) for i in range(61)]
+
+    def err(c):
+        return sum((_bezier_y_at(x, *c) - y) ** 2 for x, y in samples)
+    best, step = [0.2, 0.8, 0.3, 1.0], 0.2
+    e = err(best)
+    while step > 0.002:
+        improved = False
+        for i in range(4):
+            for d in (step, -step):
+                c = list(best)
+                c[i] += d
+                if i in (0, 2):
+                    c[i] = min(1.0, max(0.0, c[i]))
+                ce = err(c)
+                if ce < e:
+                    best, e, improved = c, ce, True
+        if not improved:
+            step /= 2
+    return tuple(round(v, 3) for v in best), ms
+
+
 # Window buttons: hexagons, pointy-top.
 HEX_BUTTON_RADIUS = 7.0
 HEX_BUTTON_SIZE = (30, 28)

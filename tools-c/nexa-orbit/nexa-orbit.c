@@ -33,6 +33,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "glass.h"
 #include "hud.h"
 #include "sky.h"
 #include "model.h"
@@ -85,6 +86,9 @@ static struct {
     int animations;
     int hover, kfocus, keyboard, menu_open, pointer_in;
     double fold_t, fold_target;  /* 0 = open, 1 = folded */
+    nexa_spring fold;            /* fold_t follows it (glass.h: Hexa 2 springs) */
+    double fold_at;              /* when the fold last moved */
+    nexa_glass glass;            /* Hexa 2: the frosted rail */
     guint anim_id, refresh_id, fold_id, key_idle_id;
     int ev_fd;
     guint ev_watch;
@@ -922,9 +926,18 @@ static gboolean draw(GtkWidget *w, cairo_t *cr, gpointer d)
     cairo_translate(cr, -slide, 0);
     cairo_push_group(cr);
 
+    /* Where the rail is on the screen, for the frost behind it: on the left
+     * edge, centred in the space below the bar. */
+    GdkWindow *gw = gtk_widget_get_window(O.win);
+    GdkMonitor *mon = gw ? gdk_display_get_monitor_at_window(gdk_window_get_display(gw), gw) : NULL;
+    GdkRectangle m = {0, 0, 0, 0};
+    if (mon) gdk_monitor_get_geometry(mon, &m);
+    nexa_glass_update(&O.glass, m.width, m.height, O.c.opacity);
+    int inset = O.glass.frost ? nexa_glass_top_inset() : 0;
+    double oy = inset + (m.height - inset - gtk_widget_get_allocated_height(O.win)) / 2.0;
     rail_path(cr, EDGE, 3, RAIL_W, H);
-    set_rgb(cr, O.c.bg, fmax(O.c.opacity, 0.6));
-    cairo_fill_preserve(cr);
+    nexa_glass_fill(&O.glass, cr, -slide, oy, nexa_glass_alpha(&O.glass, O.c.opacity, 0.58, 0.6),
+                    O.c.bg.r, O.c.bg.g, O.c.bg.b);
     set_rgb(cr, O.c.accent, 0.35);
     cairo_set_line_width(cr, 1);
     cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
@@ -973,9 +986,12 @@ static int animating(void)
 static gboolean anim_tick(gpointer d)
 {
     int was = animating();
-    if (!O.animations) O.fold_t = O.fold_target;
-    else if (O.fold_t < O.fold_target) O.fold_t = fmin(O.fold_target, O.fold_t + 0.09);
-    else if (O.fold_t > O.fold_target) O.fold_t = fmax(O.fold_target, O.fold_t - 0.09);
+    double now_t = now_s(), dt = O.fold_at > 0 ? now_t - O.fold_at : 1.0 / 60;
+    O.fold_at = now_t;
+    nexa_spring_set(&O.fold, O.fold_target);
+    if (!O.animations) nexa_spring_snap(&O.fold);
+    else nexa_spring_step(&O.fold, dt);  /* slides with a spring: a quick flick in or out */
+    O.fold_t = fmin(1, fmax(0, O.fold.value));
     for (int i = 1; i < O.n; i++) O.it[i].cpu_shown += (O.it[i].cpu - O.it[i].cpu_shown) * 0.18;
     set_input_region();
     gtk_widget_queue_draw(O.area);
@@ -994,6 +1010,7 @@ static gboolean anim_tick(gpointer d)
 static void start_anim(void)
 {
     int a = animating();
+    if (!O.anim_id && a) O.fold_at = 0;  /* a fresh start: no long first step */
     if (!O.anim_id && a) O.anim_id = g_timeout_add(a == 2 ? 16 : 50, anim_tick, NULL);
 }
 
@@ -1380,6 +1397,7 @@ int main(int argc, char **argv)
     gtk_container_add(GTK_CONTAINER(O.win), O.area);
 
     O.fold_t = O.fold_target = O.conf.fold ? 1 : 0;
+    nexa_spring_init(&O.fold, NEXA_SPRING_SMOOTH, O.fold_t);
     connect_wm();
     hud_set_current(wm_workspace());  /* noted, not shown */
     refresh();

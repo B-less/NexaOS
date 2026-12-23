@@ -1207,7 +1207,12 @@ exec wireplumber
 # Sway starts (nexa-desktop), so these read it straight away. Applying it
 # again here with a `swaymsg reload` only restarted the wallpaper (decoded
 # twice; it flashed before the lock screen).
-exec nexa-bar
+# Hexa 2 glass on Sway: Sway can't blur, so nexa-frost (C) makes a blurred
+# copy of the wallpaper for each screen size (~/.cache/nexa; a few ms, then
+# kept until the wallpaper changes), and the bar, Orbit, Deck and Signals
+# paint it behind their tint. Hyprland blurs for real and doesn't need it.
+# The bar starts once the frost is there (its style uses it).
+exec sh -c 'nexa-frost --quiet; exec nexa-bar'
 # Signals: notifications. nexa-signald (Rust) owns the notification service
 # and nexa-signals (C) draws them as tabs under the bar. (mako stays
 # installed but no longer runs.)
@@ -1386,38 +1391,58 @@ general {
 }
 
 decoration {
-    rounding = 12
+    # Hexa 2: soft, continuous corners (a little squarer than a circle arc).
+    rounding = 14
+    rounding_power = 2.6
     active_opacity = 1.0
     inactive_opacity = 0.97
     blur {
         enabled = true
-        size = 8
+        size = 10
         passes = 3
-        vibrancy = 0.17
+        noise = 0.02
+        vibrancy = 0.2
+        vibrancy_darkness = 0.2
+        new_optimizations = true
+        # Menus and pop-ups get glass too (thin glass, design.MATERIALS).
+        popups = true
+        popups_ignorealpha = 0.2
     }
+    # Depth: a wide soft shadow, lighter on windows in the background.
     shadow {
         enabled = true
-        range = 24
+        range = 30
         render_power = 3
-        color = rgba(00000073)
+        offset = 0 6
+        color = rgba(0000004d)
+        color_inactive = rgba(0000002e)
     }
 }
 
-# macOS-like motion: fast start, long soft landing.
+# Hexa 2 motion: curves fitted to the springs in design.py (spring_bezier;
+# common/tests/test_hexa2_motion.py keeps them in step). Speeds are in
+# tenths of a second: each spring's settle time. Closing is quicker.
 animations {
     enabled = true
-    bezier = nexa, 0.22, 1, 0.36, 1
+    bezier = nexaSnappy, 0.359, 0.7, 0.134, 1.072
+    bezier = nexaSmooth, 0.334, 0.409, 0.206, 0.997
+    bezier = nexaGentle, 0.347, 0.691, 0.163, 0.994
     bezier = nexaOut, 0.55, 0, 1, 0.45
-    animation = windowsIn, 1, 5, nexa, popin 80%
-    animation = windowsOut, 1, 4, nexaOut, popin 80%
-    animation = windowsMove, 1, 5, nexa
-    animation = fade, 1, 5, nexa
-    animation = border, 1, 8, nexa
+    animation = windowsIn, 1, 3.2, nexaSnappy, popin 87%
+    animation = windowsOut, 1, 2.4, nexaOut, popin 90%
+    animation = windowsMove, 1, 3.8, nexaSmooth
+    animation = fadeIn, 1, 3.2, nexaSnappy
+    animation = fadeOut, 1, 2.4, nexaOut
+    animation = fadeSwitch, 1, 3.8, nexaSmooth
+    animation = fadeShadow, 1, 3.8, nexaSmooth
+    animation = fadeDim, 1, 3.8, nexaSmooth
+    animation = border, 1, 8, nexaSmooth
     # Strata: layers lie one behind the other, so a workspace change slides
     # up or down with a fade, not sideways.
-    animation = workspaces, 1, 6, nexa, slidefadevert 20%
-    animation = specialWorkspace, 1, 5, nexa, slidevert
-    animation = layers, 1, 4, nexa, fade
+    animation = workspaces, 1, 6.8, nexaGentle, slidefadevert 20%
+    animation = specialWorkspace, 1, 3.8, nexaSmooth, slidevert
+    animation = layersIn, 1, 3.2, nexaSnappy, fade
+    animation = layersOut, 1, 2.4, nexaOut, fade
 }
 
 input {
@@ -1439,8 +1464,15 @@ input {
     }
 }
 
-# Three fingers up or down move through Strata's layers (workspaces).
+# Three fingers up or down move through Strata's layers (workspaces). A
+# quick flick is enough: its speed carries the swipe on (min_speed_to_force).
 gesture = 3, vertical, workspace
+gestures {
+    workspace_swipe_distance = 300
+    workspace_swipe_cancel_ratio = 0.2
+    workspace_swipe_min_speed_to_force = 15
+    workspace_swipe_create_new = false
+}
 
 # The pointer stays where you put it: focusing a window (the Dock bringing
 # one back) used to jump it there, onto whatever window was on top.
@@ -1470,10 +1502,13 @@ misc {
 windowrule = float on, match:class .*
 windowrule = center on, match:class .*
 
-# Frosted glass behind the bar, the Dock and the panels; the panels animate
-# themselves, so Hyprland's own layer animation is off for them.
-layerrule = blur on, match:namespace ^(waybar|nexa-.*)$
-layerrule = ignore_alpha 0.1, match:namespace ^(waybar|nexa-.*)$
+# Frosted glass behind the bar, Orbit and the panels, and behind their pop-up
+# menus; the panels animate themselves, so Hyprland's own layer animation is
+# off for them. Nexus opens from the middle, like a sheet coming forward.
+layerrule = blur on, match:namespace ^(waybar|nexa-.*|assistant-presence)$
+layerrule = blur_popups on, match:namespace ^(waybar|nexa-.*)$
+layerrule = ignore_alpha 0.1, match:namespace ^(waybar|nexa-.*|assistant-presence)$
+layerrule = animation popin 92%, match:namespace ^(nexa-nexus)$
 layerrule = no_anim on, match:namespace ^(nexa-panel|nexa-deck|nexa-signals|nexa-strata|nexa-constellation|waybar|barhide-ghost)$
 
 bind = SUPER, Return, exec, foot
@@ -1724,6 +1759,14 @@ else
     base=/etc/xdg/waybar/config
 fi
 pkill -u "$(id -u)" -x nexa-barhide 2>/dev/null
+# Hexa 2 glass on Sway: the bar's style with a blurred copy of the wallpaper
+# under its tint (nexa-frost writes it), once there is one.
+frost_css=${XDG_CACHE_HOME:-$HOME/.cache}/nexa/waybar-frost.css
+if [ -z "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] && [ -s "$frost_css" ]; then
+    set -- -s "$frost_css"
+else
+    set --
+fi
 # Settings > Date & Time: a 12-hour clock ("2:05 PM") instead of 14:05.
 clock=$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/nexa/clock" 2>/dev/null)
 autohide=
@@ -1738,9 +1781,9 @@ if [ -n "$autohide" ] || [ "$clock" = 12h ]; then
         height=$(sed -n 's/.*"height": *\([0-9]*\).*/\1/p' "$base" | head -n 1)
         nexa-barhide "${height:-38}" &
     fi
-    exec waybar -c "$dir/config"
+    exec waybar -c "$dir/config" "$@"
 fi
-exec waybar -c "$base"
+exec waybar -c "$base" "$@"
 NEXABAR_EOF
     chmod +x "$MNT_DIR/usr/local/bin/nexa-bar"
 
