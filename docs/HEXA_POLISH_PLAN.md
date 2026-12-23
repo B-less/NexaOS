@@ -89,6 +89,31 @@ size.
    - Font Awesome goes.
    - The cursor gets our own theme in place of Adwaita.
 
+## Glass, everywhere it fits
+
+Today Hyprland already blurs the layer panels (`waybar` and `nexa-*`)
+behind the screen edge, with size 8 and 3 passes. Hexa 2 takes glass much
+further.
+
+| Effect | Where | How | GPU machines | CPU / VMs |
+|---|---|---|---|---|
+| Frosted blur | Orbit, Deck, Signals, bar, Nexus, menus, lock screen panel | Hyprland layer rules, blur tuned per glass level | Yes | Pre-blurred wallpaper copy |
+| Glass in apps | Settings and Files sidebars, title bars, toolbars, sheets | Transparent GTK backgrounds where the material applies, plus Hyprland blur for those windows | Yes | Solid tint |
+| Vibrancy (the tint follows what's behind) | All glass | Hyprland `vibrancy`, and text and icons drawn a little brighter on glass | Yes | Tint from wallpaper colours |
+| Edge light | Every glass edge | A thin highlight on the top and left edges, brighter where the pointer is near; drawn by our own C/GTK code | Yes | Yes (cheap) |
+| Grain | All glass | Hyprland blur `noise`, so large glass doesn't band | Yes | Baked into the copy |
+| Glass that changes shape | Deck cards growing from the bar, Signals merging into a stack, the Nexus button opening into Nexus | Springs drive size and corner radius together, so glass stretches instead of popping | Yes | Yes, without blur |
+| Lensing (edges bend what's behind, like a real lens) | Orbit, Deck, the lock screen clock | Needs a Hyprland plugin with a refraction shader. Plugins are C++, so this needs an owner decision (AGENTS.md says Rust or C) | Later, optional | No |
+
+Rules for glass:
+- **Text on glass stays readable.** If the content behind glass would drop
+  text contrast below 4.5:1, the glass gets thicker (more tint) for that
+  moment.
+- **One layer of glass at a time.** Glass never sits on glass; a card on a
+  glass panel is solid.
+- **Reduce transparency** turns all glass solid. The 2 GB profile does the
+  same, and the switch in Settings can turn it back on.
+
 ## Phases
 
 Each phase ships on its own and is checked with screenshots (both themes),
