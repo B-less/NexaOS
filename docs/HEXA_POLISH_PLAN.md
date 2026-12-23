@@ -270,6 +270,28 @@ more for scrolling, 13 MB more). So: GTK 4 everywhere, and Sway on the CPU
 sets `GSK_RENDERER=cairo` for the session (nexa-desktop). No GTK 3 copies
 are kept for CPU machines.
 
+**How apps move:** `common/nexa_common/gtk4compat.py`. An app imports it
+instead of `gi.require_version("Gtk", "3.0")` and its GTK 3 code runs on
+GTK 4: `pack_start`, `add`, `show_all`, `Dialog.run()`, the old key, focus,
+hover and `draw` signals, icon sizes, the screen-wide CSS calls and so on
+are answered with their GTK 4 equivalents. The shared modules
+(`titlebar.py`, `themes.py`, `visuals.py`...) follow whichever GTK the app
+loaded. `themes.py` writes `gtk-4.0/settings.ini` and `gtk-4.0/gtk.css` as
+well as the GTK 3 ones, and the image ships `gtk4.0` (12 MB).
+
+The shim also keeps apps readable by Nexa AI and screen readers, where
+GTK 4 shows less than GTK 3 did: a slider is named by its value text, a
+search field "Search" (its hint as the description), and a dropdown by its
+current choice, with its choices at the end of its description
+("Choices: A; B"); `nexa-screen` picks one through AT-SPI's
+`Selection.SelectChild`.
+
+- **Settings: on GTK 4 (2026-12-23).** All 23 pages open in light and dark;
+  its suites pass as on GTK 3 (`test-settings-devices` 27, `test-magic-page`
+  17, `test-living` 14, `test-nexa-link-ui` 13) and so does Nexa AI using it
+  (`test-nexa-screen`, 27).
+- **Next:** Files, then Pulse.
+
 ### P4: the surfaces themselves
 - **Lock screen:** a large clock in Inter Display, a thick glass panel, and
   a spring unlock.

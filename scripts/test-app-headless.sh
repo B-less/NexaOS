@@ -21,9 +21,13 @@ out=${3:-$repo/dist/$module.png}
 sway_cmd=${4:-}
 version=$(sed -n 's/^ALPINE_VERSION=//p' "$repo/build.conf")
 image=nexa-apptest:${version%.*}
-# Built once and reused: installing GTK + WebKit takes minutes.
+# Built once and reused: installing GTK + WebKit takes minutes. GTK 4 too
+# (apps moved to it: gtk4compat); an image from before gets it added.
+if docker image inspect "$image" >/dev/null 2>&1 && ! docker run --rm "$image" apk info -e gtk4.0 >/dev/null 2>&1; then
+    printf 'FROM %s\nRUN apk add -q gtk4.0\n' "$image" | docker build -q -t "$image" - >/dev/null
+fi
 if ! docker image inspect "$image" >/dev/null 2>&1; then
-    printf 'FROM alpine:%s\nRUN apk add -q sway grim py3-gobject3 py3-cairo gtk+3.0 gtk-layer-shell webkit2gtk-4.1 swaybg tor curl gcc musl-dev wayland-dev wlr-protocols linux-headers poppler-glib gtksourceview4 imagemagick font-dejavu font-inter font-jetbrains-mono adwaita-icon-theme hicolor-icon-theme\n' \
+    printf 'FROM alpine:%s\nRUN apk add -q sway grim py3-gobject3 py3-cairo gtk+3.0 gtk4.0 gtk-layer-shell webkit2gtk-4.1 swaybg tor curl gcc musl-dev wayland-dev wlr-protocols linux-headers poppler-glib gtksourceview4 imagemagick font-dejavu font-inter font-jetbrains-mono adwaita-icon-theme hicolor-icon-theme\n' \
         "${version%.*}" | docker build -q -t "$image" - >/dev/null
 fi
 mkdir -p "$(dirname "$out")"

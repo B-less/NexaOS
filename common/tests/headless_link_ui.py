@@ -7,7 +7,11 @@ network, driven by scripts/test-nexa-link-ui.sh over a FIFO):
   listed, nearby. The pop-ups: a file offered (Save), received (Open),
   a link (Copy/Open), Ring (Stop). Files: Send to a Device.
 
-Screenshots go to $OUT."""
+Screenshots go to $OUT.
+
+Run twice (scripts/test-nexa-link-ui.sh): PART=settings, then PART=popups.
+Settings is on GTK 4 and the shell's pop-ups and Files on GTK 3, and one
+process can only load one of them."""
 import os
 import subprocess
 import sys
@@ -18,7 +22,12 @@ for sub in ("common", "settings-app", "shell", "file-manager"):
     sys.path.insert(0, os.path.join(REPO, sub))
 
 import gi  # noqa: E402
-gi.require_version("Gtk", "3.0")
+
+PART = os.environ.get("PART", "settings")
+if PART == "settings":
+    from nexa_common import gtk4compat  # noqa: F401,E402  Settings is on GTK 4
+else:
+    gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk  # noqa: E402
 
 from nexa_common import link, linkui  # noqa: E402
@@ -76,45 +85,56 @@ def find(widget, kind, text=None):
     return None
 
 
-# ---- Settings > Nexa Link ---------------------------------------------------
-from nexa_settings import window as SW  # noqa: E402
-from nexa_settings import link_page  # noqa: E402
+def done():
+    print(f"\n{len(failures)} failure(s)")
+    sys.exit(1 if failures else 0)
 
-win = SW.SettingsWindow()
-win.show_all()
-win._on_nav(None, "Nexa Link")
-pump(2.0, until=lambda: "This device" in win.link_page.me_label.get_text())
-check("the page shows this device", win.link_page.me_label.get_text().startswith("This device: "), win.link_page.me_label.get_text())
-shot("1-settings.png")
 
-dialog = link_page.PairDialog(win)
-pump(5, until=lambda: find(dialog.body, link_page.QrCode) is not None)
-qr = find(dialog.body, link_page.QrCode)
-code_label = find(dialog.body, Gtk.Label, "NEXA-LINK:1:")
-check("Pair a device shows a QR code and the code", qr is not None and code_label is not None)
-shot("2-pair-qr.png")
-code = code_label.get_text() if code_label else ""
-with open(PHONE_CMD, "w") as f:  # the phone types it (and answers yes)
-    f.write(f"nexa-linkd pair-accept '{code}' --json --yes > /tmp/pair.json 2>&1\n")
-pump(15, until=lambda: find(dialog.body, Gtk.Button, "Yes, they match") is not None)
-yes = find(dialog.body, Gtk.Button, "Yes, they match")
-digits = [w for w in dialog.body.get_children() if isinstance(w, Gtk.Label) and w.get_label() and "xx-large" in w.get_label()]
-check("both screens: six digits to compare", yes is not None and bool(digits))
-shot("3-pair-digits.png")
-if yes:
-    yes.clicked()
-pump(15, until=lambda: dialog.paired)
-check("“Yes, they match”: paired", dialog.paired)
-shot("4-paired.png")
-dialog.destroy()
-pump(9, until=lambda: any(d.get("online") for d in link.devices()))
-win.link_page._last = None
-win.link_page.refresh()
-pump(2)
-check("the phone is listed, nearby", any(d.get("online") and d["name"] == "OnePlus 6" for d in link.devices()), str(link.devices()))
-shot("5-device-listed.png")
-phone_id = next((d["id"] for d in link.devices()), "")
 me = link.identity()["id"]
+if PART == "popups":
+    phone_id = next((d["id"] for d in link.devices()), "")
+
+# ---- Settings > Nexa Link ---------------------------------------------------
+if PART == "settings":
+    from nexa_settings import window as SW  # noqa: E402
+    from nexa_settings import link_page  # noqa: E402
+
+    win = SW.SettingsWindow()
+    win.show_all()
+    win._on_nav(None, "Nexa Link")
+    pump(2.0, until=lambda: "This device" in win.link_page.me_label.get_text())
+    check("the page shows this device", win.link_page.me_label.get_text().startswith("This device: "), win.link_page.me_label.get_text())
+    shot("1-settings.png")
+
+    dialog = link_page.PairDialog(win)
+    pump(5, until=lambda: find(dialog.body, link_page.QrCode) is not None)
+    qr = find(dialog.body, link_page.QrCode)
+    code_label = find(dialog.body, Gtk.Label, "NEXA-LINK:1:")
+    check("Pair a device shows a QR code and the code", qr is not None and code_label is not None)
+    shot("2-pair-qr.png")
+    code = code_label.get_text() if code_label else ""
+    with open(PHONE_CMD, "w") as f:  # the phone types it (and answers yes)
+        f.write(f"nexa-linkd pair-accept '{code}' --json --yes > /tmp/pair.json 2>&1\n")
+    pump(15, until=lambda: find(dialog.body, Gtk.Button, "Yes, they match") is not None)
+    yes = find(dialog.body, Gtk.Button, "Yes, they match")
+    digits = [w for w in dialog.body.get_children() if isinstance(w, Gtk.Label) and w.get_label() and "xx-large" in w.get_label()]
+    check("both screens: six digits to compare", yes is not None and bool(digits))
+    shot("3-pair-digits.png")
+    if yes:
+        yes.clicked()
+    pump(15, until=lambda: dialog.paired)
+    check("“Yes, they match”: paired", dialog.paired)
+    shot("4-paired.png")
+    dialog.destroy()
+    pump(9, until=lambda: any(d.get("online") for d in link.devices()))
+    win.link_page._last = None
+    win.link_page.refresh()
+    pump(2)
+    check("the phone is listed, nearby", any(d.get("online") and d["name"] == "OnePlus 6" for d in link.devices()), str(link.devices()))
+    shot("5-device-listed.png")
+    phone_id = next((d["id"] for d in link.devices()), "")
+    me = link.identity()["id"]
+    done()
 
 # ---- the pop-ups ------------------------------------------------------------
 from nexa_shell import linknotify  # noqa: E402
@@ -169,5 +189,4 @@ pump(15, until=lambda: any(t.startswith("Sent report.pdf") for t in said))
 got = phone("cat /root/Downloads/report.pdf")
 check("...and sends the file to it", got.startswith("%PDF-1.4 test"), f"{said} / {got[:30]!r}")
 
-print(f"\n{len(failures)} failure(s)")
-sys.exit(1 if failures else 0)
+done()

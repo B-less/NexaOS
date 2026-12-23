@@ -6,7 +6,7 @@ import threading
 import time
 
 import gi
-gi.require_version("Gtk", "3.0")
+from nexa_common import gtk4compat  # noqa: F401,E402  GTK 4, answering to the GTK 3 names used here
 from gi.repository import GLib, Gtk, Pango
 
 from nexa_common import accounts, actionui, askpass, broker, sessions

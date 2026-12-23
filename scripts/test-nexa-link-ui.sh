@@ -48,7 +48,8 @@ PYTHONPATH=/src/common python3 -c "from nexa_common import themes; themes.apply(
 nexa-linkd name "HP EliteBook"
 nexa-linkd serve >/tmp/serve.log 2>&1 &
 sleep 1
-python3 /src/common/tests/headless_link_ui.py 2>/tmp/err.log; rc=$?
+PART=settings python3 /src/common/tests/headless_link_ui.py 2>/tmp/err.log; rc=$?
+PART=popups python3 /src/common/tests/headless_link_ui.py 2>>/tmp/err.log || rc=1
 grep -E "Traceback|Error" -A6 /tmp/err.log | grep -v "xdg-toplevel-icon" | head -30
 exit $rc
 '

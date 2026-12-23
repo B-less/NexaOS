@@ -203,6 +203,20 @@ fn choose_tool(args: &Value) -> Result<Value, String> {
         return Err(format!("element {} is a {}, not a dropdown", e.n, e.kind));
     }
     let opts = elements::options(&bus, &e.obj);
+    if opts.is_empty() {
+        // GTK 4: the choices are in the description, picked by number.
+        let named: Vec<(String, usize)> = elements::described_choices(&bus.description(&e.obj))
+            .into_iter().enumerate().map(|(i, n)| (n, i)).collect();
+        let &i = elements::pick_option(&named, want)?;
+        guard::announce(&w.title);
+        show_and_point(&bus, &e, &w);
+        if !bus.select_child(&e.obj, i as i32)? {
+            return Err(format!("dropdown \"{}\" didn't take that choice", e.name));
+        }
+        presence::tap();
+        std::thread::sleep(Duration::from_millis(300));
+        return Ok(json!({"dropdown": e.name, "now": elements::clean(&bus.name(&e.obj), 60), "window": window_json(&w)}));
+    }
     let item = elements::pick_option(&opts, want)?;
     guard::announce(&w.title);
     show_and_point(&bus, &e, &w);

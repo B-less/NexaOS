@@ -14,7 +14,7 @@ for sub in ("common", "settings-app"):
     sys.path.insert(0, os.path.join(REPO, sub))
 
 import gi  # noqa: E402
-gi.require_version("Gtk", "3.0")
+from nexa_common import gtk4compat  # noqa: F401,E402  Settings is on GTK 4
 from gi.repository import Gtk  # noqa: E402
 
 from nexa_common import displays  # noqa: E402
@@ -67,7 +67,7 @@ for name in ("Display", "Sound", "Mouse & Touchpad", "Wi-Fi", "Notifications", "
 # ---- Display: the real screen, through nexa-display ----
 win._on_nav(None, "Display")
 page = win.device_pages["Display"]
-pump(6, until=lambda: page.screens)
+pump(6, until=lambda: page.screens and not page.loading)
 check("Display lists the screen", [s["name"] for s in page.screens] == ["HEADLESS-1"], str(page.screens))
 w = page.widgets.get("HEADLESS-1", {})
 check("...with resolution, refresh, scale and rotation", {"res", "rate", "scale", "rot"} <= set(w), str(w.keys()))

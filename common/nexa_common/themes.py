@@ -506,7 +506,8 @@ def follow_icon_theme(home=None):
     handler; does nothing outside GTK or when the set isn't installed."""
     try:
         import gi
-        gi.require_version("Gtk", "3.0")
+        if not gi.get_required_version("Gtk"):  # an app on GTK 4 (gtk4compat) loaded it first
+            gi.require_version("Gtk", "3.0")
         from gi.repository import Gtk
         settings = Gtk.Settings.get_default()
     except (ImportError, ValueError):
@@ -530,8 +531,19 @@ def hexa_tile(icon_name):
         return False
     try:
         import gi
-        gi.require_version("Gtk", "3.0")
+        if not gi.get_required_version("Gtk"):  # an app on GTK 4 (gtk4compat) loaded it first
+            gi.require_version("Gtk", "3.0")
         from gi.repository import Gtk
+        if Gtk.get_major_version() == 4:
+            from gi.repository import Gdk
+            display = Gdk.Display.get_default()
+            theme = Gtk.IconTheme.get_for_display(display) if display else None
+            if theme is None or not theme.has_icon(icon_name):
+                return False
+            icon = theme.lookup_icon(icon_name, None, 64, 1, Gtk.TextDirection.NONE, 0)
+            f = icon.get_file() if icon else None
+            path = (f.get_path() or "") if f else ""
+            return "/NexaHexa" in path and not path.endswith("-symbolic.svg")
         theme = Gtk.IconTheme.get_default()
         info = theme.lookup_icon(icon_name, 64, 0) if theme else None
     except (ImportError, ValueError):
@@ -714,6 +726,7 @@ def apply(name=None, opacity=None, home=None, reload=True, glass=None, icon_styl
     _write(os.path.join(cfg, "sway", "config.d", "20-nexa-theme.conf"), sway_conf(t))
     icon_theme = icon_theme_for(name, home, icon_style)
     _write(os.path.join(cfg, "gtk-3.0", "settings.ini"), gtk_settings(t, icon_theme, home))
+    _write(os.path.join(cfg, "gtk-4.0", "settings.ini"), gtk_settings(t, icon_theme, home))  # apps on GTK 4
     gsettings_keyfile(os.path.join(cfg, GSETTINGS_KEYFILE),
                       {"icon-theme": f"'{icon_theme}'", "color-scheme": "'prefer-dark'" if t["dark"] else "'default'",
                        "text-scaling-factor": f"{access['text_scale']:g}", "cursor-size": str(access["cursor_size"]),
@@ -724,7 +737,15 @@ def apply(name=None, opacity=None, home=None, reload=True, glass=None, icon_styl
             existing = f.read()
     except OSError:
         existing = ""
-    _write(css_path, merge_gtk_css(existing, gtk_css_block(t, EDGE_LIGHT[glass_tint] if shown_glass else None)))
+    block = gtk_css_block(t, EDGE_LIGHT[glass_tint] if shown_glass else None)
+    _write(css_path, merge_gtk_css(existing, block))
+    css4 = os.path.join(cfg, "gtk-4.0", "gtk.css")  # the same colours for apps on GTK 4
+    try:
+        with open(css4) as f:
+            existing4 = f.read()
+    except OSError:
+        existing4 = ""
+    _write(css4, merge_gtk_css(existing4, block))
     _write(os.path.join(cfg, "hypr", "nexa-theme.conf"), hypr_conf(t))
     _write(os.path.join(cfg, "hypr", "nexa-glass.conf"), hypr_glass_conf(t, shown_glass, glass_tint))
     _write(os.path.join(cfg, "swaylock", "config"), swaylock_conf(t))

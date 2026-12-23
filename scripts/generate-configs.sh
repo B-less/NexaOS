@@ -892,7 +892,7 @@ ZRAM_EOF
     ln -sf /etc/init.d/zram "$MNT_DIR/etc/runlevels/default/zram"
 
     echo "[*] System-wide GTK defaults..."
-    mkdir -p "$MNT_DIR/etc/gtk-3.0"
+    mkdir -p "$MNT_DIR/etc/gtk-3.0" "$MNT_DIR/etc/gtk-4.0"
     cat > "$MNT_DIR/etc/gtk-3.0/settings.ini" << 'GTK_EOF'
 [Settings]
 gtk-application-prefer-dark-theme=true
@@ -902,6 +902,7 @@ gtk-cursor-theme-name=Adwaita
 gtk-cursor-theme-size=24
 gtk-font-name=Noto Sans 10
 GTK_EOF
+    cp "$MNT_DIR/etc/gtk-3.0/settings.ini" "$MNT_DIR/etc/gtk-4.0/settings.ini"  # apps on GTK 4
 
     echo "[*] Firewall and kernel hardening..."
     # Firewall: nothing gets in unless it answers a connection this machine

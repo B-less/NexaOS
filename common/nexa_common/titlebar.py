@@ -3,10 +3,13 @@ import os
 import sys
 
 import gi
-gi.require_version("Gtk", "3.0")
+if not gi.get_required_version("Gtk"):  # an app on GTK 4 (gtk4compat) loaded it first
+    gi.require_version("Gtk", "3.0")
 from gi.repository import Gio, GLib, Gtk, Gdk
 
 from . import accessconf, compositor, design, magic, themes
+
+GTK4 = Gtk.get_major_version() == 4  # an app moved to GTK 4 (gtk4compat)
 
 CSS = b"""
 headerbar.nexa-titlebar { background-image: none; background-color: @nexa_titlebar; color: @nexa_text; border: none;
@@ -207,9 +210,12 @@ def _toggle_maximize(window):
     else:
         # The whole window, title bar included (get_size leaves it out, so
         # each maximize-and-back used to shrink the window by its height).
-        w, h = window.get_size()
+        if GTK4:  # GTK 4 counts the title bar in
+            w, h = window.get_width(), window.get_height()
+        else:
+            w, h = window.get_size()
         bar = window.get_titlebar()
-        window._nexa_restore_size = (w, h + (bar.get_allocated_height() if bar else 0))
+        window._nexa_restore_size = (w, h + (bar.get_allocated_height() if bar and not GTK4 else 0))
     if not compositor.toggle_maximize(os.getpid(), restore_size=saved):
         window._nexa_restore_size = None
         window.unmaximize() if saved else window.maximize()
@@ -239,9 +245,9 @@ def _fit_to_screen(window):
     if getattr(window, "_nexa_fitted", False):
         return
     display = Gdk.Display.get_default()
-    if display is None or display.get_n_monitors() == 0:
+    if display is None or (display.get_monitors().get_n_items() if GTK4 else display.get_n_monitors()) == 0:
         return
-    gdk_win = window.get_window()
+    gdk_win = window.get_surface() if GTK4 else window.get_window()
     if gdk_win is None:
         return  # not on a screen yet: done at "realize"
     window._nexa_fitted = True
@@ -251,14 +257,19 @@ def _fit_to_screen(window):
     if free:
         area_w, area_h = free[2], free[3]
     else:
-        monitor = display.get_monitor_at_window(gdk_win) or display.get_monitor(0)
-        area = monitor.get_workarea()
+        if GTK4:
+            monitor = display.get_monitor_at_surface(gdk_win) or display.get_monitors().get_item(0)
+            area = monitor.get_geometry()
+        else:
+            monitor = display.get_monitor_at_window(gdk_win) or display.get_monitor(0)
+            area = monitor.get_workarea()
         area_w, area_h = area.width, area.height
     w, h = window.get_default_size()
     fw, fh = fitted_size(w, h, area_w, area_h)
     if (fw, fh) != (w, h):
         window.set_default_size(fw, fh)
-        window.resize(fw if fw > 0 else 1, fh if fh > 0 else 1)
+        if not GTK4:  # GTK 4: the default size is the size, until the window is mapped
+            window.resize(fw if fw > 0 else 1, fh if fh > 0 else 1)
     window.connect("map-event", _center_once)
 
 
@@ -286,8 +297,15 @@ def attach_titlebar(window, title):
     _ensure_css()
 
     bar = Gtk.HeaderBar()
-    bar.set_show_close_button(False)
-    bar.set_title(title)
+    if GTK4:
+        bar.set_show_title_buttons(False)
+        label = Gtk.Label(label=title)
+        label.get_style_context().add_class("title")
+        bar.set_title_widget(label)
+        window.set_title(title)
+    else:
+        bar.set_show_close_button(False)
+        bar.set_title(title)
     bar.get_style_context().add_class("nexa-titlebar")
 
     min_btn = _hex_button("minimize", "Minimize")
@@ -312,18 +330,24 @@ def attach_titlebar(window, title):
 
     window.set_titlebar(bar)
     # An RGBA visual lets the compositor show (and blur) what is behind the
-    # window where the theme's glass colours are see-through.
-    screen = window.get_screen()
-    visual = screen.get_rgba_visual()
-    if visual is not None and screen.is_composited():
-        window.set_visual(visual)
+    # window where the theme's glass colours are see-through (GTK 4: always).
+    if not GTK4:
+        screen = window.get_screen()
+        visual = screen.get_rgba_visual()
+        if visual is not None and screen.is_composited():
+            window.set_visual(visual)
     _fit_to_screen(window)
     window.connect("realize", _fit_to_screen)
     # Clicks ripple in the app's living background. Seen before any button
     # takes them (capture phase) and never claimed, so nothing changes for
     # the app; one small message, only when the app has a background.
-    press = Gtk.GestureMultiPress.new(window)
-    press.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+    if GTK4:
+        press = Gtk.GestureClick.new()
+        press.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        window.add_controller(press)
+    else:
+        press = Gtk.GestureMultiPress.new(window)
+        press.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
     press.connect("pressed", _ripple, window, bar)
     window._nexa_press = press  # kept alive with the window
     return bar

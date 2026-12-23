@@ -14,7 +14,7 @@ for sub in ("common", "settings-app"):
     sys.path.insert(0, os.path.join(REPO, sub))
 
 import gi  # noqa: E402
-gi.require_version("Gtk", "3.0")
+from nexa_common import gtk4compat  # noqa: F401,E402  Settings is on GTK 4
 from gi.repository import Gdk, Gtk  # noqa: E402
 
 from nexa_common import brain  # noqa: E402

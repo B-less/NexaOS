@@ -42,8 +42,9 @@ rm -f nexa-presence presence-test
 chown "$OWNER" /src/build/test/nexa-presence'
 # The app test image, plus what nexa-screen and Nexa Mind use at run time.
 image=nexa-screentest:${version%.*}
-if ! docker image inspect "$image" >/dev/null 2>&1; then
-    printf 'FROM nexa-apptest:%s\nRUN apk add -q llama-server llama.cpp-cpu wtype\n' "${version%.*}" | docker build -q -t "$image" - >/dev/null
+# Rebuilt when it lacks GTK 4 (Settings is on it: gtk4compat).
+if ! docker run --rm "$image" apk info -e gtk4.0 >/dev/null 2>&1; then
+    printf 'FROM nexa-apptest:%s\nRUN apk add -q llama-server llama.cpp-cpu wtype gtk4.0\n' "${version%.*}" | docker build -q -t "$image" - >/dev/null
 fi
 # Nexa Mind accepts a model only with its .verified marker (the SHA-256 a
 # finished download writes); the test checks the files and writes them.

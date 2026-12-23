@@ -2,7 +2,7 @@
 take permissions away. The data and the rules are in nexa_common/privacy.py;
 nexa-run (Rust) applies them every time an app starts."""
 import gi
-gi.require_version("Gtk", "3.0")
+from nexa_common import gtk4compat  # noqa: F401,E402  GTK 4, answering to the GTK 3 names used here
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf, GLib, Gtk, Pango
 

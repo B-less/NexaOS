@@ -102,7 +102,8 @@ pub fn state_words(kind: &str, states: u64) -> Vec<&'static str> {
         "dropdown" | "menu item" if has(states, state::EXPANDED) => w.push("open"),
         _ => {}
     }
-    if !has(states, state::ENABLED) || !has(states, state::SENSITIVE) {
+    // GTK 4 never sets ENABLED; SENSITIVE is what every toolkit sets.
+    if !has(states, state::SENSITIVE) {
         w.push("disabled");
     }
     if has(states, state::FOCUSED) {
@@ -284,12 +285,15 @@ fn visit(bus: &Bus, o: &Obj, depth: usize, f: &mut Found, visits: &mut usize, st
                 // A dropdown's own name is its current choice; the label
                 // before it says what it is for.
                 opts = options(bus, o).into_iter().map(|(n, _)| n).collect();
+                if opts.is_empty() {
+                    opts = described_choices(&bus.description(o));
+                }
                 if !last_label.is_empty() {
                     value = Some(std::mem::replace(&mut label, short_label(last_label)));
                 }
             }
             if label.is_empty() {
-                label = clean(&bus.description(o), 80);
+                label = clean(without_choices(&bus.description(o)), 80);
             }
             if label.is_empty() {
                 label = last_label.clone();
@@ -356,6 +360,26 @@ pub fn options(bus: &Bus, o: &Obj) -> Vec<(String, Obj)> {
         level = next;
     }
     out
+}
+
+/// GTK 4 keeps a dropdown's choices out of the tree (they're drawn in a
+/// popup only while it's open), so NexaOS apps (common/nexa_common/
+/// gtk4compat.py) end its description with "Choices: " and the choices,
+/// "; " between them; Selection.SelectChild(i) picks the i-th.
+const CHOICES: &str = "Choices: ";
+const CHOICE_SEP: &str = "; ";
+
+pub fn described_choices(description: &str) -> Vec<String> {
+    match description.rfind(CHOICES) {
+        Some(i) => description[i + CHOICES.len()..].split(CHOICE_SEP)
+            .map(|c| clean(c, 60)).filter(|c| !c.is_empty()).take(MAX_OPTIONS).collect(),
+        None => Vec::new(),
+    }
+}
+
+/// A description without its list of choices.
+pub fn without_choices(description: &str) -> &str {
+    description.rfind(CHOICES).map_or(description, |i| description[..i].trim_end())
 }
 
 /// The option the user means: exactly its name, else the only one that
@@ -453,6 +477,22 @@ mod tests {
         assert!(by_name(&v, "sign").unwrap_err().contains("could be"), "two buttons start with it");
         assert_eq!(by_name(&v, "Sign in").unwrap().n, 5);
         assert!(by_name(&v, "Open").unwrap_err().contains("\"Save\""), "says what is there");
+    }
+
+    #[test]
+    fn choices_in_the_description() {
+        assert_eq!(described_choices("Choices: Always shown; Hidden until you point"),
+                   ["Always shown", "Hidden until you point"]);
+        assert_eq!(described_choices("Needs the icons. Choices: Colour; Dark"), ["Colour", "Dark"]);
+        assert!(described_choices("Just a tooltip").is_empty());
+        assert_eq!(without_choices("Needs the icons. Choices: Colour; Dark"), "Needs the icons.");
+        assert_eq!(without_choices("Choices: Colour"), "");
+        assert_eq!(without_choices("Just a tooltip"), "Just a tooltip");
+    }
+
+    #[test]
+    fn gtk4_sets_no_enabled_state() {
+        assert!(state_words("button", state::SENSITIVE | state::SHOWING).is_empty());
     }
 
     #[test]

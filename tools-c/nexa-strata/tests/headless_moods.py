@@ -13,7 +13,8 @@ import time
 import types
 
 import gi
-gi.require_version("Gtk", "3.0")
+sys.path[:0] = ["/src/settings-app", "/src/common"]
+from nexa_common import gtk4compat  # noqa: F401,E402  Settings is on GTK 4
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf, GLib, Gtk  # noqa: E402
 

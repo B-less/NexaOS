@@ -15,7 +15,8 @@ def ask(reason, parent=None):
             except (EOFError, KeyboardInterrupt):
                 return None
         import gi
-        gi.require_version("Gtk", "3.0")
+        if not gi.get_required_version("Gtk"):  # an app on GTK 4 (gtk4compat) loaded it first
+            gi.require_version("Gtk", "3.0")
         from gi.repository import GLib, Gtk
         result = {}
         done = threading.Event()

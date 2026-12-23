@@ -125,6 +125,11 @@ impl Bus {
             .filter(|r| r.2 > 0 && r.3 > 0)
     }
 
+    /// Selection.SelectChild: picks a dropdown's i-th choice (GTK 4).
+    pub fn select_child(&self, o: &Obj, index: i32) -> Result<bool, String> {
+        self.proxy(o).method_call("org.a11y.atspi.Selection", "SelectChild", (index,)).map(|(ok,): (bool,)| ok).map_err(err)
+    }
+
     pub fn grab_focus(&self, o: &Obj) -> Result<bool, String> {
         self.proxy(o).method_call("org.a11y.atspi.Component", "GrabFocus", ()).map(|(ok,): (bool,)| ok).map_err(err)
     }

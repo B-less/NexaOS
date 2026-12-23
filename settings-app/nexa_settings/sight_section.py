@@ -3,7 +3,7 @@
 needs the vision model (UGround), downloaded through nexa-mindd and checked
 against its SHA-256 like the others."""
 import gi
-gi.require_version("Gtk", "3.0")
+from nexa_common import gtk4compat  # noqa: F401,E402  GTK 4, answering to the GTK 3 names used here
 from gi.repository import Gtk, GLib
 
 from .voice_section import ModelRows

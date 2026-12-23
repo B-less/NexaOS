@@ -4,7 +4,7 @@ the background, how dark it is, and power. A thin view over
 nexa_common.strataconf; Orbit, Living and Nexa Signals follow the file
 live, so nothing needs restarting."""
 import gi
-gi.require_version("Gtk", "3.0")
+from nexa_common import gtk4compat  # noqa: F401,E402  GTK 4, answering to the GTK 3 names used here
 from gi.repository import Gdk, GLib, Gtk
 
 from nexa_common import magic, notifyconf, strataconf

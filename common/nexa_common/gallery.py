@@ -5,7 +5,8 @@ to check the look in both themes (and before/after a design change).
     sh scripts/test-app-headless.sh common nexa_common.gallery out.png
 """
 import gi
-gi.require_version("Gtk", "3.0")
+if not gi.get_required_version("Gtk"):  # an app on GTK 4 (gtk4compat) loaded it first
+    gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk
 
 from . import titlebar

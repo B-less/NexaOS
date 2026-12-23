@@ -16,7 +16,7 @@ import threading
 import time
 
 import gi
-gi.require_version("Gtk", "3.0")
+from nexa_common import gtk4compat  # noqa: F401,E402  GTK 4, answering to the GTK 3 names used here
 from gi.repository import Gdk, GLib, Gtk, Pango
 
 from nexa_common import brain, link, patterns, sysconf, themes
@@ -402,11 +402,17 @@ class LivingField(Gtk.Box):
                                 min_children_per_line=1, max_children_per_line=6,
                                 column_spacing=18, row_spacing=12, valign=Gtk.Align.START)
         self.grid.set_border_width(6)
-        self.grid.connect("draw", lambda area, cr: draw_threads(self, area, cr))  # before the cells
+        # The threads are drawn under the cells: on an area behind the field.
+        self.threads = Gtk.DrawingArea()
+        self.threads.set_draw_func(lambda area, cr, _w, _h: draw_threads(self, area, cr))
+        under = Gtk.Overlay()
+        under.set_child(self.threads)
+        under.add_overlay(self.grid)
+        under.set_measure_overlay(self.grid, True)
         scroller = Gtk.ScrolledWindow()
         scroller.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
         scroller.set_min_content_width(240)
-        scroller.add(self.grid)
+        scroller.add(under)
         left.pack_start(scroller, True, True, 0)
         self.pack_start(left, True, True, 0)
         self.panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
@@ -458,7 +464,7 @@ class LivingField(Gtk.Box):
             if key in self.cells:
                 self.cells[key].update(summary, state)
         self.grid.show_all()
-        self.grid.queue_draw()
+        self.threads.queue_draw()
 
     # ---- data -------------------------------------------------------------
     def _tick(self):
@@ -493,7 +499,7 @@ class LivingField(Gtk.Box):
         for k, c in self.cells.items():
             c.lit = k in related
             c.area.queue_draw()
-        self.grid.queue_draw()
+        self.threads.queue_draw()
 
     def open(self, key):
         self.selected = key

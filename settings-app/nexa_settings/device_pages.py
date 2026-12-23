@@ -6,7 +6,7 @@ import os
 import threading
 
 import gi
-gi.require_version("Gtk", "3.0")
+from nexa_common import gtk4compat  # noqa: F401,E402  GTK 4, answering to the GTK 3 names used here
 from gi.repository import Gio, GLib, Gtk, Pango
 
 from nexa_common import accessconf, displays, inputconf, notifyconf, sound, wifi
@@ -117,13 +117,18 @@ class DisplayPage(_Page):
         self._night()
         self.screens = []
         self.widgets = {}
+        self.loading = False
         self.reload()
 
     def reload(self):
+        if self.loading:  # one look at a time: a second would replace choices being made
+            return
+        self.loading = True
         self.say("Looking at the screens…")
         _bg(displays.screens, self._loaded)
 
     def _loaded(self, screens, error):
+        self.loading = False
         for c in self.cards.get_children():
             self.cards.remove(c)
         if error:
