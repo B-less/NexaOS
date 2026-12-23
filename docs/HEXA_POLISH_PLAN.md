@@ -248,12 +248,27 @@ screen-edge tools.
 - **No libadwaita look:** it is GNOME's style. Use plain GTK4 with our CSS.
   We may borrow only libadwaita's spring animation class, if that is
   simpler than our own.
-- **Risk:** on CPU-only machines GTK4 falls back to software drawing.
+- **Risk** (measured below): on CPU-only machines GTK4 falls back to software drawing.
   Measure the frame time and memory of Settings under pixman, with
   `GSK_RENDERER=cairo`, before moving more apps. If it is worse than GTK3,
   CPU machines keep the GTK3 versions until it isn't.
 - Each app keeps working on GTK3 until its GTK4 version passes its tests
   and screenshots.
+
+**Measured 2026-12-23** (`sh scripts/bench-gtk4.sh`: the same Settings-like
+window, a headless Sway drawing on the CPU, 2 cores, medians of 3 runs):
+
+| | Start | Own memory | Page slide: CPU per frame | Scrolling: CPU per frame |
+|---|---|---|---|---|
+| GTK 3.24.52 | 324 ms | 55 MB | 6.3 ms | 5.6 ms |
+| GTK 4.22.4, its default (GL, in software here) | 340 ms | 159 MB | 11.0 ms | 10.5 ms |
+| GTK 4.22.4, `GSK_RENDERER=cairo` | 291 ms | 68 MB | 3.5 ms | 7.1 ms |
+
+All three keep 60 fps. GTK 4's GL renderer is too heavy without a GPU; its
+cairo renderer is as light as GTK 3 (faster to start and to slide, a little
+more for scrolling, 13 MB more). So: GTK 4 everywhere, and Sway on the CPU
+sets `GSK_RENDERER=cairo` for the session (nexa-desktop). No GTK 3 copies
+are kept for CPU machines.
 
 ### P4: the surfaces themselves
 - **Lock screen:** a large clock in Inter Display, a thick glass panel, and

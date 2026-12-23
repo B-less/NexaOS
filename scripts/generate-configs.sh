@@ -1634,6 +1634,10 @@ start_sway() {
         echo "nexa-desktop: Sway couldn't start on the GPU; using the CPU renderer" >&2
     fi
     export WLR_RENDERER="${WLR_RENDERER:-pixman}"
+    # GTK 4 apps on the CPU: its plain renderer (Hexa 2 phase 3,
+    # scripts/bench-gtk4.sh): its GL one runs in software here, at twice the
+    # CPU per frame and three times the memory.
+    [ "$WLR_RENDERER" = pixman ] && export GSK_RENDERER="${GSK_RENDERER:-cairo}"
     exec sway -c /etc/sway/config
 }
 
