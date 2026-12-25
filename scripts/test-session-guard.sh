@@ -24,6 +24,8 @@ is "the crash's log is kept" "$(cat "$c"/desktop-crashes/*/nexa-hyprland.log)" l
 "$g" watch; is "the person is told once" "$(grep -c 'Simpler graphics' "$HOME/notes")" 1
 b 'card B' >/dev/null; "$g" watch; is "...only once" "$(grep -c 'Simpler graphics' "$HOME/notes")" 1
 is "simpler graphics that work are kept" "$(b 'card B')" 1
+is "why it stepped down is kept" "$(sed 's/ (.*//' "$c/desktop-why")" "Hyprland ended with status 134 after 3 s"
+"$g" retry; is "the person asks to try again: full, with nothing left of why" "$(b 'card B') $(ls "$c" | grep -c why)" "0 0"
 b C >/dev/null; "$g" watch; "$g" ended 139 4000 2>/dev/null; is "a crash after an hour: just starts again" "$(b C)" 0
 "$g" watch; "$g" ended 139 60 2>/dev/null; is "a crash soon after the lock screen: simpler" "$(b C)" 1
 b D >/dev/null; "$g" ended 0 5; is "logging out isn't a failure" "$(b D)" 0

@@ -9,7 +9,7 @@ import gi
 from nexa_common import gtk4compat  # noqa: F401,E402  GTK 4, answering to the GTK 3 names used here
 from gi.repository import Gio, GLib, Gtk, Pango
 
-from nexa_common import accessconf, displays, inputconf, notifyconf, phone, sound, wifi
+from nexa_common import accessconf, displays, graphics, inputconf, notifyconf, phone, sound, wifi
 
 
 def _bg(work, done):
@@ -121,6 +121,7 @@ class DisplayPage(_Page):
         self.add(apply_btn)
         self.add(self.status)
         self._night()
+        self._graphics()
         self.screens = []
         self.widgets = {}
         self.loading = False
@@ -292,6 +293,47 @@ class DisplayPage(_Page):
         GLib.source_remove(timer) if left["n"] > 0 else None
         d.destroy()
         return response == Gtk.ResponseType.OK
+
+    # How much of the graphics card NexaOS uses (nexa-session-guard)
+    def _graphics(self):
+        n = graphics.level()
+        if n is None or phone.on():
+            return
+        self.add(Gtk.Separator(), 6)
+        self.heading("Graphics")
+        text = {graphics.FULL: "Blur, shadows and animations are on.",
+                graphics.SIMPLE: "The full effects didn't start properly on this graphics card, so blur, shadows and animations are off.",
+                graphics.BASIC: "The usual desktop didn't start properly on this graphics card, so NexaOS uses a basic one."}[n]
+        self.graphics_now = _label(f"{graphics.NAMES[n]}. {text}", wrap=True)
+        self.add(self.graphics_now)
+        bar = Gtk.Box(spacing=8)
+        self.graphics_retry = Gtk.Button(label="Try the full effects again")
+        self.graphics_retry.connect("clicked", lambda _b: self.graphics_again())
+        self.graphics_save = Gtk.Button(label="Save a report")
+        self.graphics_save.connect("clicked", lambda _b: self.graphics_report())
+        if n:
+            bar.pack_start(self.graphics_retry, False, False, 0)
+        if n or graphics.crashes():
+            bar.pack_start(self.graphics_save, False, False, 0)
+            self.add(bar)
+        self.graphics_said = _label("", dim=True, wrap=True)
+        self.add(self.graphics_said)
+
+    def graphics_again(self):
+        def done(_r, error):
+            if error:
+                self.graphics_said.set_text(f"Not changed: {error}")
+                return
+            self.graphics_retry.set_sensitive(False)
+            self.graphics_said.set_text("NexaOS will try them when it next starts. If they fail again, it goes back to simpler graphics by itself.")
+        _bg(graphics.retry, done)
+
+    def graphics_report(self):
+        def done(path, error):
+            self.graphics_said.set_text(f"Not saved: {error}" if error else
+                                        f"Saved as {os.path.basename(path)} in {os.path.basename(os.path.dirname(path))}. "
+                                        "It says what went wrong, without your name or files.")
+        _bg(graphics.save_report, done)
 
     # Night light
     def _night(self):

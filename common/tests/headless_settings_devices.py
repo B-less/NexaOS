@@ -55,6 +55,16 @@ def conf(*parts):
         return ""
 
 
+# ---- Display > Graphics, after a start that crashed ----
+cache = os.path.expanduser("~/.cache/nexa")
+os.makedirs(cache + "/desktop-crashes/20261225-120000")
+with open(cache + "/desktop-level", "w") as f:
+    f.write("1\nnouveau 6.18.58\n")
+with open(cache + "/desktop-why", "w") as f:
+    f.write("Hyprland ended with status 134 after 3 s\n")
+with open(cache + "/desktop-crashes/20261225-120000/nexa-hyprland.log", "w") as f:
+    f.write("EGL lost its context in " + os.path.expanduser("~/thing") + "\n")
+
 win = SW.SettingsWindow()
 win.set_default_size(1100, 760)
 win.show_all()
@@ -91,6 +101,19 @@ check("Apply + Put back (or the 15 s running out): as it was", displays.screens(
 page.night_on.set_active(True)
 page.night_from.set_text("21:00")
 page.save_night()
+check("Graphics says that simpler graphics are used", page.graphics_now.get_text().startswith("Simpler graphics."), page.graphics_now.get_text())
+page.graphics_save.emit("clicked")
+pump(4, until=lambda: "Saved as" in page.graphics_said.get_text())
+from nexa_common import graphics
+text = open(graphics.save_report()).read()
+check("...Save a report writes the reason and the log, without the home folder's name",
+      "Saved as" in page.graphics_said.get_text() and "status 134" in text and "EGL lost its context in ~/thing" in text,
+      page.graphics_said.get_text())
+shot("settings-graphics")
+page.graphics_retry.emit("clicked")
+pump(4, until=lambda: graphics.level() == 0)
+check("...Try again: full effects at the next start", graphics.level() == 0 and "next starts" in page.graphics_said.get_text(),
+      page.graphics_said.get_text())
 check("night light saved", "enabled=1" in conf("nexa", "nightlight.conf") and "from=21:00" in conf("nexa", "nightlight.conf"))
 
 # ---- Sound: no sound server in the test box: says so, doesn't crash ----

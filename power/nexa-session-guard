@@ -9,6 +9,8 @@
 #   begin ID        print the level for this start (ID: graphics driver,
 #                   kernel and Hyprland; the level is forgotten when it changes)
 #   ended STATUS S  Hyprland ended after S seconds with this exit status
+#   retry           the person asks for the full effects at the next start
+#                   (Settings > Display)
 #   watch           in the session: once the lock screen has been passed (or
 #                   there is none), this start counts as good
 #
@@ -23,6 +25,7 @@ level_f=$dir/desktop-level        # LEVEL, then ID
 starting=$dir/desktop-starting    # from the start until it counts as good: how many such in a row
 plugins=$dir/desktop-plugins      # nexa-hypr-plugin: plugins loaded in this start
 told=$dir/desktop-told
+why=$dir/desktop-why              # what the last step down was for
 mkdir -p "$dir"
 
 level() { n=$(sed -n 1p "$level_f" 2>/dev/null); case "$n" in [012]) echo "$n" ;; *) echo 0 ;; esac; }
@@ -38,6 +41,7 @@ step_down() {  # WHY
     [ "$n" -lt 2 ] && n=$((n + 1))
     { echo "$n"; sed -n '2,$p' "$level_f" 2>/dev/null; } > "$level_f.new" && mv "$level_f.new" "$level_f"
     rm -f "$told"
+    echo "$1 ($(date '+%Y-%m-%d %H:%M'))" > "$why"
     echo "nexa-session-guard: $1; now level $n" >&2
 }
 
@@ -46,7 +50,7 @@ case "${1:-}" in
         id=${2:-}
         [ "$(sed -n '2,$p' "$level_f" 2>/dev/null)" = "$id" ] || {
             printf '0\n%s\n' "$id" > "$level_f"
-            rm -f "$starting" "$plugins" "$dir/desktop-plugins-failed" "$told"
+            rm -f "$starting" "$plugins" "$dir/desktop-plugins-failed" "$told" "$why"
         }
         n=$(cat "$starting" 2>/dev/null)
         case "$n" in [0-9]) ;; *) n=0 ;; esac
@@ -77,6 +81,10 @@ case "${1:-}" in
         if [ ! -f "$starting" ] && [ "$secs" -ge 600 ]; then exit 0; fi
         rm -f "$starting"
         step_down "Hyprland ended with status $status after $secs s" ;;
+    retry)
+        [ -f "$level_f" ] || exit 0
+        { echo 0; sed -n '2,$p' "$level_f"; } > "$level_f.new" && mv "$level_f.new" "$level_f"
+        rm -f "$starting" "$told" "$why" ;;
     watch)
         sleep "${NEXA_GUARD_WAIT:-20}"
         # Locked with no lock screen: Hyprland's "lockscreen app died" page,
@@ -97,7 +105,7 @@ case "${1:-}" in
         if [ "$(level)" != 0 ] && [ ! -f "$told" ]; then
             : > "$told"
             notify-send -a NexaOS -i dialog-information "Simpler graphics" \
-                "The full effects didn't start properly on this graphics card, so NexaOS turned them off. A NexaOS update tries them again." 2>/dev/null
+                "The full effects didn't start properly on this graphics card, so NexaOS turned them off. Settings > Display has a report, and can try them again." 2>/dev/null
         fi ;;
-    *) echo "usage: nexa-session-guard begin ID | ended STATUS SECONDS | watch" >&2; exit 2 ;;
+    *) echo "usage: nexa-session-guard begin ID | ended STATUS SECONDS | retry | watch" >&2; exit 2 ;;
 esac

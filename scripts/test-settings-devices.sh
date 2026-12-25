@@ -12,6 +12,7 @@ out=${1:-$repo/dist/settings-devices-test}
 mkdir -p "$out"
 docker run --rm --cap-add SYS_NICE -v "$repo:/src:ro" -v "$(cd "$out" && pwd):/out" -e HOME=/root -e OUT=/out "$image" sh -c '
 install -m 0755 /src/build/native/nexa-display /usr/local/bin/nexa-display
+install -m 0755 /src/power/nexa-session-guard /usr/local/bin/nexa-session-guard
 export XDG_RUNTIME_DIR=/tmp/xdg WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
 mkdir -p $XDG_RUNTIME_DIR && chmod 700 $XDG_RUNTIME_DIR
 export DBUS_SESSION_BUS_ADDRESS=$(dbus-daemon --session --fork --print-address)

@@ -569,6 +569,7 @@ static gboolean start_keyboard(gpointer d)
     if (g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
                       kbd_setup, NULL, &V.kbd_pid, NULL))
         g_child_watch_add(V.kbd_pid, kbd_gone, NULL);
+    write_state();
     return G_SOURCE_REMOVE;
 }
 static void kbd_gone(GPid pid, gint status, gpointer d)

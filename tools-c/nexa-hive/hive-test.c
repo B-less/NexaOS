@@ -44,7 +44,7 @@ int main(int argc, char **argv)
     CHECK(!strcmp(n, "Terminal") && !strcmp(tile_icon("foot", "foot"), "nexa-terminal"), "foot is the Terminal");
     tile_name("x", "Nexa ", n, sizeof n);
     CHECK(!strcmp(n, "Nexa "), "a name that is only the prefix stays");
-    CHECK(tile_hidden("nexa-power") && tile_hidden("footclient") && !tile_hidden("nexa-files"), "PC panels stay off the phone's home");
+    CHECK(tile_hidden("nexa-power") && tile_hidden("footclient") && tile_hidden("foot") && !tile_hidden("nexa-files"), "PC panels stay off the phone's home");
 
     int used[] = {1, 2, 4};
     CHECK(free_workspace(used, 3) == 3 && free_workspace(used, 0) == 1 && free_workspace(used, 2) == 3, "the lowest free workspace");

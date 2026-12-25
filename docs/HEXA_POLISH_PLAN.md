@@ -215,7 +215,9 @@ memory and CPU before and after, and on the 2 GB profile.
   `on` or `nolens` in `~/.config/nexa/hypr-plugin`.
 - **Never a black screen** (`power/nexa-session-guard`): after a crash the
   desktop starts again with simpler graphics, then with Sway;
-  `~/.cache/nexa/desktop-crashes` keeps the logs. NexaOS doesn't use
+  `~/.cache/nexa/desktop-crashes` keeps the logs. Settings > Display >
+  Graphics says which level is used, saves a report to Documents and can try
+  the full effects again. NexaOS doesn't use
   Hyprland's own safe mode, which loads no config. NVIDIA (nouveau) gets
   the lighter glass from before Hexa 2.
 - **Minimise into Orbit, close toward the icon** (same plugin): Orbit keeps

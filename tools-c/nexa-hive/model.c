@@ -56,7 +56,7 @@ void tile_name(const char *id, const char *name, char *out, size_t cap)
 int tile_hidden(const char *id)
 {
     static const char *const no[] = {
-        "foot-server", "footclient", "org.codeberg.dnkl.foot-server", "org.codeberg.dnkl.footclient", "htop",
+        "foot", "org.codeberg.dnkl.foot", "foot-server", "footclient", "org.codeberg.dnkl.foot-server", "org.codeberg.dnkl.footclient", "htop",
         "nexa-lock", "nexa-nexus", "nexa-power", "nexa-setup", "nexa-volume", "nexa-network", "nexa-browser-tor",
         "nexa-screenshot", "nexa-colorpicker", "nexa-start", "nexa-control"};
     for (size_t i = 0; i < sizeof no / sizeof *no; i++)
