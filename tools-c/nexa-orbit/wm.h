@@ -38,6 +38,9 @@ int wm_event_read(int fd);
 int wm_workspace(void);
 int wm_workspace_go(int num);
 int wm_workspace_carry(int num);
+/* Move a window to workspace num without following it (Sway only; the
+ * phone's home, nexa-hive, gives every app its own). */
+int wm_move(const struct wm_win *w, int num);
 /* Hyprland with NexaOS's plugin (tools-cpp/nexa-hypr): the next window of
  * this app (class; NULL for any) pops in from (x, y) on the layer surface
  * `layer`. Does nothing elsewhere, or without the plugin. */

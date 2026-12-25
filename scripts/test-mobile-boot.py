@@ -7,6 +7,7 @@ Usage: python3 scripts/test-mobile-boot.py [IMAGE.qcow2] [--shots DIR] [--run 's
 machine running (monitor and serial sockets are printed). Changes made by the
 run are thrown away. Emulated on a PC it takes about ten minutes.
 """
+import json
 import os
 import re
 import socket
@@ -26,8 +27,9 @@ LIMIT = int(os.environ.get("NEXA_TEST_LIMIT", "1500"))
 CHECKS = [
     ("processor", "uname -m", r"^aarch64$"),
     ("desktop", "pgrep -u user -x sway | wc -l", r"^1$"),
-    ("bar", "pgrep -u user -x waybar | wc -l", r"^[1-9]"),
-    ("Orbit", "pgrep -u user -x nexa-orbit | wc -l", r"^[1-9]"),
+    ("phone interface", "pgrep -u user -x nexa-hive | wc -l", r"^1$"),
+    ("on-screen keyboard", "pgrep -u user -x wvkbd-mobintl | wc -l", r"^1$"),
+    ("none of the PC's desktop", "pgrep -u user 'waybar|nexa-orbit|nexa-signals|nexa-living' | wc -l", r"^0$"),
     ("notifications", "pgrep -u user -x nexa-signald | wc -l", r"^[1-9]"),
     ("lock screen", "pgrep -u user -x nexa-locker | wc -l", r"^2$"),  # it, and its watcher
     ("system broker", "su user -c 'nexa-brokerd call set_timezone \"{\\\"zone\\\":\\\"Africa/Accra\\\"}\"'", r'"ok":\s*true'),
@@ -45,13 +47,19 @@ class Machine:
     def __init__(self, image):
         self.work = tempfile.mkdtemp(prefix="nexa-mobile-")
         self.mon_path, self.ser_path = (os.path.join(self.work, n) for n in ("mon.sock", "ser.sock"))
+        qmp_path = os.path.join(self.work, "qmp.sock")
         self.err = os.path.join(self.work, "qemu.err")
         self.proc = subprocess.Popen(
             ["sh", os.path.join(REPO, "scripts", "run-mobile.sh"), image, "-snapshot", "-display", "none",
-             "-serial", f"unix:{self.ser_path},server,nowait", "-monitor", f"unix:{self.mon_path},server,nowait"],
+             "-serial", f"unix:{self.ser_path},server,nowait", "-monitor", f"unix:{self.mon_path},server,nowait",
+             "-qmp", f"unix:{qmp_path},server,nowait"],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=open(self.err, "w"))
         self.mon, self.ser = self.connect(self.mon_path), self.connect(self.ser_path)
         self.ser.settimeout(0.5)
+        self.qmp, self.pressed = self.connect(qmp_path), False
+        self.qmp.recv(65536)
+        self.qmp.sendall(b'{"execute": "qmp_capabilities"}')
+        self.qmp.recv(65536)
         self.buf = b""
         self.started = time.time()
         self.n = 0
@@ -99,6 +107,23 @@ class Machine:
         time.sleep(2)
         live.ppm_to_png(ppm, path, half=False)
 
+    def finger(self, x, y, down):
+        """The QEMU tablet's pointer, over QMP (positions are 0-32767)."""
+        ev = [{"type": "abs", "data": {"axis": a, "value": int(v * 32767 / n)}} for a, v, n in (("x", x, 720), ("y", y, 1440))]
+        if down != self.pressed:
+            ev.append({"type": "btn", "data": {"button": "left", "down": down}})
+            self.pressed = down
+        self.qmp.sendall(json.dumps({"execute": "input-send-event", "arguments": {"events": ev}}).encode())
+        self.qmp.recv(65536)
+
+    def slide(self, a, b, steps=20, seconds=1.0):
+        self.finger(*a, False)
+        time.sleep(1)
+        for i in range(steps + 1):
+            self.finger(a[0] + (b[0] - a[0]) * i / steps, a[1] + (b[1] - a[1]) * i / steps, True)
+            time.sleep(seconds / steps)
+        self.finger(*b, False)
+
     def key(self, name):
         self.mon.sendall(f"sendkey {name}\n".encode())
 
@@ -139,7 +164,7 @@ def main(argv):
         vm.ser.sendall(b"root\n")
         vm.wait(rb"# $", 60)
         # The desktop, then its lock screen
-        up = vm.run(f"for i in $(seq {LIMIT // 2}); do pgrep -u user -x nexa-orbit >/dev/null && break; sleep 2; done; "
+        up = vm.run(f"for i in $(seq {LIMIT // 2}); do pgrep -u user -x nexa-hive >/dev/null && break; sleep 2; done; "
                     "sleep 20; cut -d. -f1 /proc/uptime", LIMIT)
         print(f"desktop after {up} s" if up else "FAIL: no desktop", flush=True)
         vm.shot(os.path.join(shots, "lock.png"))
@@ -148,25 +173,32 @@ def main(argv):
             ok = got is not None and re.search(want, got, re.M)
             failed += not ok
             print(f"{'ok  ' if ok else 'FAIL'} {name}" + ("" if ok else f": {got!r}, wanted {want}"), flush=True)
-        # The demo account has no password: Enter unlocks.
-        vm.key("ret")
+        # The demo account has no password: a slide up opens the phone. (The
+        # tablet's pointer is the finger, as with a mouse on the QEMU window.)
+        vm.slide((360, 1300), (360, 600))
         left = vm.run("for i in $(seq 60); do pgrep -x nexa-locker >/dev/null || break; sleep 1; done; pgrep -x nexa-locker | wc -l", 200)
         ok = left == "0"
         failed += not ok
-        print(f"{'ok  ' if ok else 'FAIL'} Enter unlocks the screen", flush=True)
+        print(f"{'ok  ' if ok else 'FAIL'} a slide up opens the phone", flush=True)
         time.sleep(15)
-        vm.shot(os.path.join(shots, "desktop.png"))
-        # Windows fill the space beside Orbit (they used to open underneath it).
-        for app in ("nexa-files", "foot"):
+        vm.shot(os.path.join(shots, "home.png"))
+        # An app fills the screen between the status line and the Cell.
+        for app in ("nexa-files", "nexa-settings"):
             vm.run(as_user(f"swaymsg exec {app}"))
             where = vm.run(f"for i in $(seq 60); do {as_user('swaymsg -t get_tree')} | python3 -c '{WINDOW}' {app} && break; sleep 2; done", 300)
-            x, right = ([int(n) for n in where.split()] if re.fullmatch(r"\d+ \d+", where or "") else (0, 0))
-            ok = x >= 60 and 0 < right <= 720
+            ok = where == "0 720"
             failed += not ok
-            print(f"{'ok  ' if ok else 'FAIL'} {app} opens beside Orbit" + ("" if ok else f": {where!r}"), flush=True)
+            print(f"{'ok  ' if ok else 'FAIL'} {app} fills the screen" + ("" if ok else f": {where!r}"), flush=True)
             time.sleep(10)
             vm.shot(os.path.join(shots, f"{app}.png"))
-        print(f"screenshots: {shots}/lock.png, desktop.png")
+        # The Cell: a slide up shows the open apps, a tap goes home.
+        vm.slide((360, 1425), (360, 900))
+        time.sleep(6)
+        vm.shot(os.path.join(shots, "open-apps.png"))
+        vm.slide((360, 6), (360, 800))
+        time.sleep(6)
+        vm.shot(os.path.join(shots, "sheet.png"))
+        print(f"screenshots: {shots}/lock.png, home.png, open-apps.png, sheet.png")
         extra = option(argv, "--run")
         if extra:
             print("--- --run output\n" + str(vm.run(extra, 600)), flush=True)

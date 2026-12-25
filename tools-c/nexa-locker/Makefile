@@ -7,14 +7,14 @@ COPY = /usr/share/wlr-protocols/unstable/wlr-screencopy-unstable-v1.xml
 GEN ?= /tmp/nexa-locker-gen
 CFLAGS ?= -O2 -g0
 CFLAGS += -std=gnu11 -Wall -Wextra -Wno-unused-parameter -D_FORTIFY_SOURCE=2 -fstack-protector-strong -fPIE \
-          -I$(GEN) -I../nexa-living -I../nexa-frost $(shell pkg-config --cflags $(PKGS))
+          -I$(GEN) -I../nexa-living -I../nexa-frost -I../nexa-hive $(shell pkg-config --cflags $(PKGS))
 LDFLAGS += -pie -Wl,-z,relro,-z,now
 LDLIBS = $(shell pkg-config --libs $(PKGS)) -lpam -lm
 HEADERS = $(GEN)/ext-session-lock-v1-client-protocol.h $(GEN)/wlr-screencopy-unstable-v1-client-protocol.h
 CODE = $(GEN)/ext-session-lock-v1-protocol.c $(GEN)/wlr-screencopy-unstable-v1-protocol.c
 
-nexa-locker: nexa-locker.c waiting.h thick-glass.h ../nexa-living/json.c ../nexa-frost/glass.h $(HEADERS) $(CODE)
-	$(CC) $(CFLAGS) -o $@ nexa-locker.c ../nexa-living/json.c $(CODE) $(LDFLAGS) $(LDLIBS)
+nexa-locker: nexa-locker.c phone.h waiting.h thick-glass.h ../nexa-living/json.c ../nexa-hive/model.c ../nexa-hive/sky.h ../nexa-frost/glass.h $(HEADERS) $(CODE)
+	$(CC) $(CFLAGS) -o $@ nexa-locker.c ../nexa-living/json.c ../nexa-hive/model.c $(CODE) $(LDFLAGS) $(LDLIBS)
 
 $(GEN)/ext-session-lock-v1-client-protocol.h:
 	mkdir -p $(GEN)

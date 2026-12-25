@@ -78,6 +78,7 @@
 #include "wlr-screencopy-unstable-v1-client-protocol.h"
 
 #include "glass.h"        /* the springs (../nexa-frost) */
+#include "sky.h"           /* the phone's (../nexa-hive) */
 #include "thick-glass.h"
 #include "waiting.h"
 
@@ -164,6 +165,9 @@ static struct app {
     struct wl_seat *seat;
     struct wl_keyboard *keyboard;
     struct wl_pointer *pointer;
+    struct wl_touch *touch;
+    int32_t touch_id;             /* the finger being followed; -1 none */
+    int phone;                    /* NEXA_PHONE: phone.h draws and handles everything */
     struct ext_session_lock_manager_v1 *lock_manager;
     struct ext_session_lock_v1 *lock;
     struct zwlr_screencopy_manager_v1 *screencopy;
@@ -213,7 +217,7 @@ static struct app {
     struct waiting waiting;
     time_t since;
 } A = {.waiting = {.fd = -1}, .ready_fd = -1, .watch_fd = -1, .pam_fd = -1, .hover = -1, .armed = -1, .timer_fd = -1, .repeat_fd = -1,
-       .focus = -1, .sw_fd = -1, .sig_fd = -1};
+       .focus = -1, .sw_fd = -1, .sig_fd = -1, .touch_id = -1};
 
 /* ---------- small helpers ---------- */
 
@@ -538,6 +542,7 @@ static double unit_for(double H) { return clampd(H / 1000.0, 0.85, 3.0); }
                         Y = _row * 1.5 * 30 * (U), _once = 1; _once; _once = 0)
 
 static cairo_surface_t *make_background(int BW, int BH, int scale) {
+    if (A.phone) return nexa_sky(nexa_sky_now(), BW, BH);
     cairo_surface_t *out = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, BW, BH);
     cairo_t *cr = cairo_create(out);
     double W = (double)BW / scale, H = (double)BH / scale, U = unit_for(H);
@@ -857,8 +862,14 @@ static void meter(cairo_t *cr, double x, double y, double U, double pct, rgb on,
     }
 }
 
+static void draw_phone(cairo_t *cr, struct output *o, double W, double H);  /* phone.h */
+static int phone_moving(void);
+static void phone_type(void);
+static void phone_move(double x, double y);
+
 static int animating(void) {
     double t = now_s();
+    if (A.phone && phone_moving()) return 1;
     if (A.tr == TR_DEPART || A.tr == TR_ARRIVE) return 1;
     if (A.checking || A.unlock_at > 0 || t - A.start_at < 1.4 || t - A.wrong_at < 0.7 || t - A.typed_at < 0.3)
         return 1;
@@ -982,6 +993,10 @@ static void draw_waiting(cairo_t *cr, double W, double cx, double cy, double R, 
 }
 
 static void draw_scene(cairo_t *cr, struct output *o, double W, double H) {
+    if (A.phone) {
+        draw_phone(cr, o, W, H);
+        return;
+    }
     const struct theme *th = &A.th;
     double U = unit_for(H), t = now_s();
     double cx = W / 2, cy = H * 0.42, R = CORE_R * U;
@@ -1564,8 +1579,10 @@ static void render_output(struct output *o) {
     b->busy = 1;
 }
 
+static void phone_step(void);
 static void render_all(void) {
     struct output *o;
+    if (A.phone) phone_step();
     wl_list_for_each(o, &A.outputs, link) render_output(o);
     A.redraw = 0;
 }
@@ -1857,6 +1874,7 @@ static void handle_key(xkb_keysym_t sym, const char *utf8) {
     double t = now_s();
     A.typed_at = t;
     add_ripple(RP_KEY);
+    if (A.phone) phone_type();
 }
 
 static void update_mods(void) {
@@ -1992,6 +2010,7 @@ static void ptr_leave(void *d, struct wl_pointer *p, uint32_t serial, struct wl_
 static void ptr_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y) {
     A.px = wl_fixed_to_double(x);
     A.py = wl_fixed_to_double(y);
+    if (A.phone) { phone_move(A.px, A.py); return; }
     int h = hit(A.pointer_output, A.px, A.py);
     if (h != A.hover) { A.hover = h; A.redraw = 1; }
 }
@@ -2014,8 +2033,19 @@ static void power_action(int which) {
     /* reaped in the main loop */
 }
 
+#include "phone.h"
+
+static void press_at(void);
 static void ptr_button(void *d, struct wl_pointer *p, uint32_t serial, uint32_t t, uint32_t button, uint32_t state) {
+    if (A.phone && button == BTN_LEFT) {
+        if (state == WL_POINTER_BUTTON_STATE_PRESSED) phone_down(A.px, A.py); else phone_up(A.px, A.py);
+        return;
+    }
     if (button != BTN_LEFT || state != WL_POINTER_BUTTON_STATE_PRESSED || A.unlock_at > 0) return;
+    press_at();
+}
+/* A click, or a finger's tap, at A.px, A.py. */
+static void press_at(void) {
     if (A.tr == TR_AWAY && A.sw_pid <= 0) { start_arrival(1); return; }
     int h = hit(A.pointer_output, A.px, A.py);
     if (h < 0) { A.armed = -1; A.redraw = 1; return; }
@@ -2039,6 +2069,35 @@ static const struct wl_pointer_listener pointer_listener = {
     .enter = ptr_enter, .leave = ptr_leave, .motion = ptr_motion, .button = ptr_button, .axis = ptr_axis,
     .frame = ptr_frame, .axis_source = ptr_axis_source, .axis_stop = ptr_axis_stop, .axis_discrete = ptr_axis_discrete};
 
+/* ---------- touch: one finger ---------- */
+
+static void touch_down(void *d, struct wl_touch *w, uint32_t serial, uint32_t t, struct wl_surface *s, int32_t id, wl_fixed_t x, wl_fixed_t y) {
+    if (A.touch_id >= 0 || A.unlock_at > 0) return;
+    A.touch_id = id;
+    A.pointer_output = output_for(s);
+    A.px = wl_fixed_to_double(x);
+    A.py = wl_fixed_to_double(y);
+    if (A.phone) phone_down(A.px, A.py); else press_at();
+}
+static void touch_up(void *d, struct wl_touch *w, uint32_t serial, uint32_t t, int32_t id) {
+    if (id != A.touch_id) return;
+    A.touch_id = -1;
+    if (A.phone) phone_up(A.px, A.py);
+}
+static void touch_motion(void *d, struct wl_touch *w, uint32_t t, int32_t id, wl_fixed_t x, wl_fixed_t y) {
+    if (id != A.touch_id) return;
+    A.px = wl_fixed_to_double(x);
+    A.py = wl_fixed_to_double(y);
+    if (A.phone) phone_move(A.px, A.py);
+}
+static void touch_frame(void *d, struct wl_touch *w) {}
+static void touch_cancel(void *d, struct wl_touch *w) {
+    A.touch_id = -1;
+    if (A.phone) phone_cancel();
+}
+static const struct wl_touch_listener touch_listener = {
+    .down = touch_down, .up = touch_up, .motion = touch_motion, .frame = touch_frame, .cancel = touch_cancel};
+
 static void seat_caps(void *d, struct wl_seat *s, uint32_t caps) {
     if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !A.keyboard) {
         A.keyboard = wl_seat_get_keyboard(s);
@@ -2053,6 +2112,14 @@ static void seat_caps(void *d, struct wl_seat *s, uint32_t caps) {
     } else if (!(caps & WL_SEAT_CAPABILITY_POINTER) && A.pointer) {
         wl_pointer_release(A.pointer);
         A.pointer = NULL;
+    }
+    if ((caps & WL_SEAT_CAPABILITY_TOUCH) && !A.touch) {
+        A.touch = wl_seat_get_touch(s);
+        wl_touch_add_listener(A.touch, &touch_listener, NULL);
+    } else if (!(caps & WL_SEAT_CAPABILITY_TOUCH) && A.touch) {
+        wl_touch_release(A.touch);
+        A.touch = NULL;
+        A.touch_id = -1;
     }
 }
 static void seat_name(void *d, struct wl_seat *s, const char *n) {}
@@ -2128,6 +2195,8 @@ static void who_am_i(void) {
     }
     if (gethostname(A.host, sizeof A.host) != 0) snprintf(A.host, sizeof A.host, "nexa");
     A.host[sizeof A.host - 1] = 0;
+    const char *phone = getenv("NEXA_PHONE");
+    A.phone = phone && !strcmp(phone, "1");
     /* No password on the live USB (the installer writes login-required). */
     const char *env = getenv("NEXA_LOCKER_LIVE");
     A.live = env ? atoi(env) : access("/etc/nexa/login-required", F_OK) != 0 && getuid() == 1000;
@@ -2162,6 +2231,12 @@ static int preview(int argc, char **argv) {
         add_log("auth: denied (2)");
     }
     if (!strcmp(state, "caps")) A.caps = 1;
+    if (A.phone) {  /* "pin", "letters": the pad, some typed */
+        phone_init();
+        if (!strcmp(state, "pin") || !strcmp(state, "letters") || !strcmp(state, "wrong")) nexa_spring_init(&P.lift, NEXA_SPRING_SNAPPY, 1);
+        if (!strcmp(state, "letters")) P.page = 1;
+        if (!strcmp(state, "pin") || !strcmp(state, "letters")) A.pw_chars = 4;
+    }
     if (!strcmp(state, "intro")) A.start_at = 999.6;
     if (!strcmp(state, "people") || !strncmp(state, "depart:", 7) || !strncmp(state, "arrive:", 7)) {
         A.npeople = 2;
@@ -2207,7 +2282,7 @@ static int preview(int argc, char **argv) {
 static void arm_tick(void) {
     struct itimerspec its = {0};
     if (animating()) {
-        its.it_value.tv_nsec = (A.tr != TR_NONE ? 16 : 33) * 1000000L;
+        its.it_value.tv_nsec = (A.tr != TR_NONE || A.phone ? 16 : 33) * 1000000L;
     } else {
         struct timespec rt;
         clock_gettime(CLOCK_REALTIME, &rt);
@@ -2272,6 +2347,7 @@ static int run_locker(void) {
     A.timer_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
     A.repeat_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
     A.start_at = now_s();
+    if (A.phone) phone_init();
     A.wrong_at = A.typed_at = A.armed_at = -100;
     read_telemetry();
     A.running = 1;

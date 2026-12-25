@@ -49,8 +49,8 @@ modem, camera, suspend), not assumed.
 
 ## 3. The touch shell (Nexa's own, not a copy of iOS or Android)
 
-The compositor: **phoc** (wlroots, built for phones: touch, rotation, the
-on-screen keyboard, screen blanking) at first; the Nexa shell parts are
+The compositor: Sway, which NexaOS already ships and tests (**phoc**, built
+for phones, stays an option for P1 if rotation or blanking needs it); the Nexa shell parts are
 layer-shell clients, as on the PC (the Dock, Nexus, the For you card and the
 drives layer already are). On top:
 
@@ -68,7 +68,10 @@ drives layer already are). On top:
 - **On-screen keyboard**: an existing Wayland input-method keyboard first
   (squeekboard or stevia), themed; a Nexa keyboard (Rust, with word
   suggestions from the on-device model) later.
-- **Same look as the PC**: themes, glass, icon styles, NexaHexa. One design.
+- **Its own look, not the PC's** (decided December 2026): the phone doesn't
+  copy the PC desktop on a smaller screen. No bar, Orbit, window buttons or
+  wallpaper; a sky that follows the hour, a comb of large coloured tiles and
+  one control, the Cell. The hexagon and the font are what the two share.
 
 ## 4. Phone things the PC never needed
 
@@ -142,10 +145,28 @@ starts it on Windows.
   (tools/nexa-sys/src/sandbox.rs). On a processor it wasn't written for, apps
   now refuse to start instead of running without it.
 - **Not yet:** the Store has no aarch64 packages, so its built-in catalogue is
-  empty; the desktop is still the PC's layout on a phone-shaped screen (P2);
+  empty;
   the `postmarketos-ui-nexa` package is for P1, when there is a phone.
 - **What QEMU can't show:** calls, camera, battery life, the phone's own
   graphics. Those need a real phone.
+
+### P2 as built (in QEMU)
+
+- **nexa-hive** (tools-c/nexa-hive, C) is the whole interface: the home, the
+  status line, the Cell (tap: home; up: open apps; sideways: next app; hold:
+  Nexa AI), the pull-down sheet, notifications as they arrive. Each app has a
+  workspace of its own and fills the screen.
+- **The lock screen** is nexa-locker with a phone layout (phone.h): slide up
+  to open; an account with a password gets a PIN comb or letters.
+- **The session:** `nexa-desktop` sees a phone's screen, sets `NEXA_PHONE=1`
+  and always starts Sway; `nexa-on pc|phone COMMAND` in Sway's config starts
+  each part only where it belongs. Apps leave out their window buttons.
+- **On-screen keyboard:** wvkbd in NexaOS's colours, shown by the key beside
+  the Cell. It doesn't come up by itself for a text field yet.
+- **Tests:** `scripts/test-hive.sh`, `scripts/test-phone-lock.sh`, and
+  `scripts/test-mobile-boot.py` for the whole image.
+- **Not yet:** apps with their own 360 px layouts (P5), rotation, mobile data
+  and flashlight switches (they need a phone), swipe from the edge to go back.
 
 ## 8. What it needs from you
 

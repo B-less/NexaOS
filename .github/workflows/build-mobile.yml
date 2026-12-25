@@ -13,6 +13,8 @@ on:
       - 'scripts/run-mobile.sh'
       - 'scripts/test-mobile-boot.py'
       - 'scripts/mobile/**'
+      - 'tools-c/nexa-hive/**'
+      - 'tools-c/nexa-locker/phone.h'
   workflow_dispatch:
 
 permissions:

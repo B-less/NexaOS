@@ -1176,11 +1176,12 @@ floating_modifier $mod
 # the space beside Orbit, with a tab for each when several are open; dialogs
 # still float (Sway does that by itself).
 set $floating_apps .*
+set $behind /usr/share/backgrounds/nexaos/wallpaper.png fill
 include ~/.config/sway/screen.conf
 for_window [app_id="$floating_apps"] floating enable
 
 # Output configuration
-output * bg /usr/share/backgrounds/nexaos/wallpaper.png fill
+output * bg $behind
 
 # Cursor: without a theme, GTK and sway disagree and the pointer changes
 # size and style between the desktop and apps.
@@ -1228,19 +1229,23 @@ exec wireplumber
 # kept until the wallpaper changes), and the bar, Orbit, Deck and Signals
 # paint it behind their tint. Hyprland blurs for real and doesn't need it.
 # The bar starts once the frost is there (its style uses it).
-exec sh -c 'nexa-frost --quiet; exec nexa-bar'
+exec nexa-on pc sh -c 'nexa-frost --quiet; exec nexa-bar'
 # Signals: notifications. nexa-signald (Rust) owns the notification service
 # and nexa-signals (C) draws them as tabs under the bar. (mako stays
 # installed but no longer runs.)
 exec nexa-signald
-exec nexa-signals
+exec nexa-on pc nexa-signals
 # The For you card, drives on the desktop and Nexa Link's pop-ups, in one
 # process (nexa_shell parts): about 65 MB less than three.
-exec nexa-parts
+exec nexa-on pc nexa-parts
 # Orbit (C): the app rail on the left edge; Super+O gives it the keyboard.
-exec nexa-orbit
+exec nexa-on pc nexa-orbit
 # Living backgrounds (C): the wallpaper, and each Nexa app's style behind its glass.
-exec nexa-living
+exec nexa-on pc nexa-living
+# On a phone: nexa-hive (C) instead, the whole of its own interface (home,
+# status line, quick settings, open apps, notifications). It starts the
+# on-screen keyboard (wvkbd) too.
+exec nexa-on phone nexa-hive
 exec nexa-idle
 # Background services, once the lock screen, bar and Dock have drawn:
 # nexa-boottime save adds this boot's timings to the history Nexa Pulse shows.
@@ -1665,11 +1670,16 @@ screen_conf() {
             echo 'workspace_layout tabbed'
             echo '# No tab bar for a single window.'
             echo 'hide_edge_borders --i3 none'
+            echo 'default_border none'
+            echo '# nexa-hive covers the screen; no wallpaper behind it.'
+            echo 'set $behind #1b1030 solid_color'
         fi
     } > "$HOME/.config/sway/screen.conf"
 }
 start_sway() {
     screen_conf
+    # Read by the lock screen, the apps' title bars and Nexa Doctor.
+    if phone_screen; then export NEXA_PHONE=1; else unset NEXA_PHONE; fi
     if [ -z "${WLR_RENDERER:-}" ] && gpu_ok && [ "$(cat "$gpu_failed" 2>/dev/null)" != "$(gpu_id)" ]; then
         started=$(date +%s)
         WLR_RENDERER=gles2 sway -c /etc/sway/config && exit 0
@@ -1695,6 +1705,8 @@ mkdir -p "$HOME/.config/hypr"
 for f in nexa-input.conf nexa-access.conf; do
     [ -f "$HOME/.config/hypr/$f" ] || : > "$HOME/.config/hypr/$f"
 done
+# The phone interface (nexa-hive) is made for Sway.
+phone_screen && start_sway
 case "$choice" in
     sway) start_sway ;;
     hyprland) ;;
@@ -1874,6 +1886,17 @@ hyprctl plugin load "$lib/nexa-hypr.so"
 HYPRPLUGIN_EOF
     chmod +x "$MNT_DIR/usr/local/bin/nexa-hypr-plugin"
 
+    cat > "$MNT_DIR/usr/local/bin/nexa-on" << 'NEXAON_EOF'
+#!/bin/sh
+# Start a part of the desktop only where it belongs (Sway's config):
+#   nexa-on pc COMMAND... | nexa-on phone COMMAND...
+# nexa-desktop sets NEXA_PHONE=1 when the screen is a phone's.
+[ "${NEXA_PHONE:-0}" = 1 ] && here=phone || here=pc
+[ "$1" = "$here" ] || exit 0
+shift
+exec "$@"
+NEXAON_EOF
+    chmod +x "$MNT_DIR/usr/local/bin/nexa-on"
     cat > "$MNT_DIR/usr/local/bin/nexa-bar" << 'NEXABAR_EOF'
 #!/bin/sh
 mode=$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/nexa/topbar" 2>/dev/null)

@@ -290,6 +290,11 @@ def _set_app_id():
         GLib.set_prgname(spec.name.split(".")[0].replace("_", "-"))
 
 
+def on_phone():
+    """The session runs on a phone's screen (nexa-desktop sets this)."""
+    return os.environ.get("NEXA_PHONE") == "1"
+
+
 def attach_titlebar(window, title):
     """Give `window` a custom titlebar with minimize/maximize/close buttons."""
     if not window.get_realized():
@@ -324,9 +329,19 @@ def attach_titlebar(window, title):
     close_btn = _hex_button("close", "Close")
     close_btn.connect("clicked", lambda *_a: window.close())
 
-    bar.pack_end(close_btn)
-    bar.pack_end(max_btn)
-    bar.pack_end(min_btn)
+    if on_phone():
+        # A phone has no window buttons: an app fills the screen, the Cell
+        # goes home, and an app is closed from the open apps. A dialog keeps
+        # its close button (nothing else would dismiss it).
+        bar.pack_end(close_btn)
+        close_btn.set_no_show_all(True)
+        close_btn.get_child().show()
+        close_btn.set_visible(False)
+        window.connect("map", lambda w, *_a: close_btn.set_visible(bool(w.get_modal() or w.get_transient_for())))
+    else:
+        bar.pack_end(close_btn)
+        bar.pack_end(max_btn)
+        bar.pack_end(min_btn)
 
     window.set_titlebar(bar)
     # An RGBA visual lets the compositor show (and blur) what is behind the

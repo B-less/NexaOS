@@ -1,0 +1,56 @@
+/* The phone's sky, behind its home (nexa-hive) and its lock screen
+ * (nexa-locker): dawn, day, dusk, night. Soft lights on a deep ground, dark
+ * enough everywhere for white text. */
+#ifndef NEXA_SKY_H
+#define NEXA_SKY_H
+#include <cairo.h>
+#include <stdlib.h>
+#include <time.h>
+
+#include "model.h"
+
+/* The sky of this hour (NEXA_HIVE_HOUR=<0-23>: of that one). */
+static inline int nexa_sky_now(void)
+{
+    const char *h = getenv("NEXA_HIVE_HOUR");
+    time_t t = time(NULL);
+    struct tm tm;
+    localtime_r(&t, &tm);
+    return sky_of_hour(h && *h ? atoi(h) : tm.tm_hour);
+}
+
+static inline cairo_surface_t *nexa_sky(int kind, int w, int h)
+{
+    static const unsigned ground[4][2] = {{0x3b2a6b, 0x7a3b62}, {0x123a5c, 0x1f6b74}, {0x3a1d5e, 0x8c3350}, {0x140f2e, 0x2b1747}};
+    static const struct { double x, y, r, a; unsigned c; } light[4][4] = {
+        {{0.9, 0.05, 0.75, 0.75, 0xff9a62}, {0.05, 0.45, 0.7, 0.55, 0xd0508a}, {0.95, 0.75, 0.6, 0.5, 0x5a62d8}, {0.2, 1.0, 0.6, 0.55, 0xff7f6b}},
+        {{0.1, 0.0, 0.8, 0.7, 0x2f9fd0}, {1.0, 0.35, 0.7, 0.5, 0x2bb39a}, {0.0, 0.8, 0.6, 0.5, 0x3a68c8}, {0.9, 1.0, 0.6, 0.45, 0xc79a4a}},
+        {{0.95, 0.1, 0.8, 0.7, 0xf0683f}, {0.0, 0.3, 0.7, 0.6, 0x8a35a8}, {0.9, 0.8, 0.65, 0.6, 0xc42f6d}, {0.1, 1.0, 0.6, 0.6, 0x3d3bb0}},
+        {{0.85, 0.0, 0.75, 0.6, 0x5b2fa0}, {0.0, 0.35, 0.65, 0.5, 0x24408f}, {1.0, 0.7, 0.6, 0.5, 0x8c2c6a}, {0.15, 1.0, 0.55, 0.5, 0x1d5c78}}};
+    if (kind < 0 || kind > 3) kind = 3;
+    cairo_surface_t *out = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h);
+    cairo_t *c = cairo_create(out);
+    double sw = w, sh = h;
+    cairo_pattern_t *g = cairo_pattern_create_linear(0, 0, sw * 0.4, sh);
+    unsigned a = ground[kind][0], b = ground[kind][1];
+    cairo_pattern_add_color_stop_rgb(g, 0, (a >> 16) / 255.0, (a >> 8 & 255) / 255.0, (a & 255) / 255.0);
+    cairo_pattern_add_color_stop_rgb(g, 1, (b >> 16) / 255.0, (b >> 8 & 255) / 255.0, (b & 255) / 255.0);
+    cairo_set_source(c, g);
+    cairo_paint(c);
+    cairo_pattern_destroy(g);
+    for (int i = 0; i < 4; i++) {
+        double x = light[kind][i].x * sw, y = light[kind][i].y * sh, r = light[kind][i].r * sw * 1.3;
+        unsigned l = light[kind][i].c;
+        g = cairo_pattern_create_radial(x, y, 0, x, y, r);
+        for (int k = 0; k <= 8; k++) {  /* a smooth fall-off, no visible rim */
+            double u = k / 8.0, f = (1 - u * u) * (1 - u * u);
+            cairo_pattern_add_color_stop_rgba(g, u, (l >> 16) / 255.0, (l >> 8 & 255) / 255.0, (l & 255) / 255.0, light[kind][i].a * 0.8 * f);
+        }
+        cairo_set_source(c, g);
+        cairo_paint(c);
+        cairo_pattern_destroy(g);
+    }
+    cairo_destroy(c);
+    return out;
+}
+#endif

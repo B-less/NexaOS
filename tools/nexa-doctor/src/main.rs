@@ -69,16 +69,33 @@ fn parts() -> Vec<Part> {
     if let Some(json) = std::env::var_os("NEXA_DOCTOR_PARTS") {
         return serde_json::from_str(&json.to_string_lossy()).unwrap_or_default();
     }
+    // On a phone nexa-hive is the whole interface (nexa-desktop sets this).
+    let phone = std::env::var("NEXA_PHONE").is_ok_and(|v| v == "1");
+    let mut all = if phone { phone_parts() } else { pc_parts() };
+    all.extend(shared_parts());
+    all
+}
+
+fn phone_parts() -> Vec<Part> {
+    vec![part("the home screen", &["nexa-hive"], &["nexa-hive"], "")]
+}
+
+fn pc_parts() -> Vec<Part> {
     vec![
         // nexa-bar picks the bar's config (always shown, or hidden until
         // the pointer touches the top edge) for either session.
         part("the top bar", &["waybar"], &["nexa-bar"], ""),
-        // Signals: the notification service (Rust) and its tabs (C).
-        part("notifications", &["nexa-signald"], &["nexa-signald"], ""),
+        // The tabs (C) for the notification service below.
         part("the notification tabs", &["nexa-signals"], &["nexa-signals"], ""),
         // The For you card, drives and Nexa Link's pop-ups: one process.
         part("the desktop parts", &["nexa_shell", "parts"], &["nexa-parts"], ""),
         part("Orbit", &["nexa-orbit"], &["nexa-orbit"], ""),
+    ]
+}
+
+fn shared_parts() -> Vec<Part> {
+    vec![
+        part("notifications", &["nexa-signald"], &["nexa-signald"], ""),
         part("Nexa Link", &["nexa-linkd", "serve"], &["nexa-linkd", "serve"], ""),
         part("Nexa MicroBrain", &["nexa-microbrain", "serve"], &["nexa-microbrain", "serve"], ""),
         part("Nexa Patterns", &["nexa-patternd", "serve"], &["nexa-patternd", "serve"], ""),
@@ -587,6 +604,11 @@ mod tests {
         assert!(!running(&["nexa-doctor fix restart:nexa_shell parts".into()], &p), "never itself");
         let o = part("Orbit", &["nexa-orbit"], &["nexa-orbit"], "");
         assert!(running(&["/usr/local/bin/nexa-orbit".into()], &o));
+        // A phone has its own interface: the PC's parts aren't started there.
+        let names = |v: Vec<Part>| v.into_iter().map(|p| p.start[0].clone()).collect::<Vec<_>>();
+        assert_eq!(names(phone_parts()), ["nexa-hive"]);
+        assert!(names(pc_parts()).contains(&"nexa-orbit".to_string()) && !names(pc_parts()).contains(&"nexa-hive".to_string()));
+        assert!(names(shared_parts()).iter().all(|n| !names(pc_parts()).contains(n) && n != "nexa-hive"));
         assert!(!running(&["nexa-living".into()], &o));
         let mut h = Vec::new();
         let t = Instant::now();

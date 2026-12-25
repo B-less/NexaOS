@@ -484,3 +484,13 @@ void wm_launch_from(double x, double y, const char *layer, const char *cls)
     snprintf(cmd, sizeof cmd, "dispatch nexalaunchfrom %.1f %.1f layer=%s%s%s", x, y, l, *c ? " class=" : "", c);
     free(hypr_request(cmd));  /* "Invalid dispatcher" without the plugin: fine */
 }
+
+/* ---------- nexa-hive (the phone's home) ---------- */
+
+int wm_move(const struct wm_win *w, int num)
+{
+    char cmd[128];
+    if (wm_kind() != WM_SWAY || num < 1) return -1;
+    snprintf(cmd, sizeof cmd, "[con_id=%lu] move container to workspace number %d", w->id, num);
+    return sway_ok(cmd);
+}
