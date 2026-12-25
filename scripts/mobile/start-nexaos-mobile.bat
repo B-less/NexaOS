@@ -41,8 +41,33 @@ if not defined IMAGE (
 echo Starting %IMAGE%
 echo Your PC is pretending to be a phone's processor, so this is slow:
 echo the first start can take 10 minutes or more. Leave the window open.
+set "LOG=%~dp0nexaos-mobile-log.txt"
+if exist "%LOG%" del "%LOG%"
+call :phone
+rem A crash ends with a negative number, so any number but 0 is an error.
+if not "%CODE%"=="0" if not "%WINDOW%"=="sdl" (
+    echo.
+    echo QEMU stopped with error %CODE%. Trying once more with a simpler window...
+    set "WINDOW=sdl"
+    call :phone
+)
+echo.
+if "%CODE%"=="0" (
+    echo NexaOS Mobile has ended.
+) else (
+    echo QEMU stopped with error %CODE%. It said:
+    type "%LOG%"
+    echo.
+    echo This is also in nexaos-mobile-log.txt, next to this file.
+)
+pause
+exit /b
+
+:phone
 "%QEMU%\qemu-system-aarch64.exe" -M virt -accel tcg,thread=multi -cpu cortex-a76 -smp 4 -m 3G ^
     -bios "%FIRMWARE%" -drive "file=%IMAGE%,if=none,id=disk,format=qcow2" -device virtio-blk-pci,drive=disk ^
     -device virtio-gpu-pci,xres=720,yres=1440 -device virtio-keyboard-pci -device virtio-tablet-pci ^
-    -device virtio-rng-pci -nic user,model=virtio-net-pci -display %WINDOW% -name "NexaOS Mobile"
-if errorlevel 1 pause
+    -device virtio-rng-pci -nic user,model=virtio-net-pci -display %WINDOW% -name "NexaOS Mobile" 2>>"%LOG%"
+set "CODE=%ERRORLEVEL%"
+>>"%LOG%" echo Ended with %CODE%, window %WINDOW%, QEMU in %QEMU%
+exit /b

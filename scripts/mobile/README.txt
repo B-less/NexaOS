@@ -9,6 +9,7 @@ On Windows
 4. Wait. Your PC imitates a phone's processor, so the start takes a few
    minutes and everything is slower than on a phone.
 5. At the lock screen, hold the mouse button and slide up. No password.
+If QEMU stops, the black window says why; nexaos-mobile-log.txt has it too.
 
 On Linux or a Mac: sh run-mobile.sh NexaOS-Mobile-3.2.0.qcow2
 
