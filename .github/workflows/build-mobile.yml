@@ -10,6 +10,8 @@ on:
     paths:
       - '.github/workflows/build-mobile.yml'
       - 'scripts/build-mobile*.sh'
+      - 'scripts/provision-rootfs.sh'
+      - 'scripts/build-disk-image.sh'
       - 'scripts/run-mobile.sh'
       - 'scripts/test-mobile-boot.py'
       - 'scripts/mobile/**'

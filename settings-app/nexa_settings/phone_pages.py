@@ -98,8 +98,6 @@ def fill_list(window, box):
         if name and search.get_text().strip():
             window._on_nav(None, name)
     phone.cells(box)
-    # Not writing until the search is tapped.
-    window.connect("map", lambda w: GLib.idle_add(lambda: w.set_focus(None) and False))
     search.connect("changed", filter_list)
     search.connect("activate", first)
     window.search = search
@@ -204,6 +202,11 @@ class ScreenLockPage(_PhonePage):
         pin.set_halign(Gtk.Align.START)
         pin.connect("clicked", self.change_pin)
         self.add(pin)
+        now = Gtk.Button(label="Lock now")
+        now.set_name("actionbtn")
+        now.set_halign(Gtk.Align.START)
+        now.connect("clicked", self.lock_now)
+        self.add(now)
         self.add(_label("At least 4 digits, or a password with letters. It opens the phone, and NexaOS asks for it "
                         "before big changes. There's no way back in without it, so keep it somewhere safe.", dim=True))
         self.lock = _minutes(sysconf.read_idle()["lock_minutes"], lambda v: self.save_idle(lock_minutes=v))
@@ -221,10 +224,16 @@ class ScreenLockPage(_PhonePage):
 
         def done(_r, error):
             if error is None:
-                self.say("Your phone now opens with the new PIN.")
+                self.say("Your phone now opens with the new PIN. Tap Lock now to try it.")
             elif error:  # empty: cancelled
                 self.say(f"Not changed: {error}", error=True)
         ask_broker(self.win, "change_password", {"new_password": v["new"]}, done, why="First enter your PIN or password of now.")
+
+    def lock_now(self, _b):
+        try:
+            subprocess.Popen(["nexa-lock"])
+        except OSError as e:
+            self.say(f"Couldn't lock: {e}", error=True)
 
     def set_start(self, on):
         try:
@@ -367,7 +376,7 @@ class KeyboardPage(_PhonePage):
         entry.set_name("entry")
         entry.set_placeholder_text("Type here")
         self.add(entry)
-        self.add(_label("The keyboard comes up with the key at the bottom right of the screen.", dim=True))
+        self.add(_label("The keyboard opens when you tap where you can write. Tap beside it to put it away.", dim=True))
 
     def set_layout(self, key, on):
         now = set(phoneconf.keyboard()["layouts"])

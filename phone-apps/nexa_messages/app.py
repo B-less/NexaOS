@@ -178,6 +178,7 @@ class Messages(ui.Window):
         if not text:
             return
         self.text.set_text("")
+        self.text.grab_focus()  # the keyboard stays for the next one
         self._go(data.add_message(self.number, text, True, "sending"), self.number, text)
 
     def _go(self, mid, number, text):

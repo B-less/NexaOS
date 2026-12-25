@@ -42,6 +42,12 @@ echo "root:" | chpasswd -e >/dev/null 2>&1; passwd -d root >/dev/null 2>&1
 slide; opens && pass "without a password a slide up opens the phone" || fail "the slide did not open it"
 
 echo "root:2580" | chpasswd >/dev/null
+# A PIN that the lock screen was not told about (no /etc/nexa/login-required)
+nexa-locker --daemonize; sleep 1
+slide; sleep 3; grim /out/pin-untold.png
+locked && pass "a PIN it did not know of keeps the phone locked" || fail "the slide opened a phone with a PIN"
+tap 360 728 360 888 360 1048 360 1208 360 1360
+opens && pass "and it asks for that PIN" || { fail "it did not ask for the PIN"; pkill -x nexa-locker; sleep 1; }
 export NEXA_LOCKER_LIVE=0
 nexa-locker --daemonize; sleep 1
 slide; locked && pass "with a password the slide brings the pad" || fail "the slide opened a phone with a password"

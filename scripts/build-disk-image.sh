@@ -87,6 +87,7 @@ done
 rm -rf "$ROOTFS_DIR/run/openrc"
 run_in_root /usr/bin/fc-cache -s
 run_in_root /usr/bin/gdk-pixbuf-query-loaders --update-cache
+run_in_root /usr/bin/gtk-query-immodules-3.0 --update-cache
 [ -d "$ROOTFS_DIR/usr/lib/gio/modules" ] && run_in_root /usr/bin/gio-querymodules /usr/lib/gio/modules
 [ -d "$ROOTFS_DIR/usr/share/mime" ] && run_in_root /usr/bin/update-mime-database /usr/share/mime
 [ -d "$ROOTFS_DIR/usr/share/glib-2.0/schemas" ] && run_in_root /usr/bin/glib-compile-schemas /usr/share/glib-2.0/schemas

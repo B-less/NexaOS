@@ -679,7 +679,8 @@ class BrowserWindow(Gtk.Window):
         tab.title.set_text("New tab")
         if tab is self.current():
             self.url_entry.set_text("")
-            self.url_entry.grab_focus()
+            if not phone.on():  # its keyboard would cover the page
+                self.url_entry.grab_focus()
 
     def current(self):
         page = self.notebook.get_nth_page(self.notebook.get_current_page())

@@ -25,7 +25,8 @@ trap 'rm -rf "$root"' EXIT
 mkdir -p "$root/usr/share/applications"
 cp "$repo"/rootfs/usr/share/applications/*.desktop "$root/usr/share/applications/"
 NEXAOS_BASE="$repo" NEXA_ARCH=aarch64 sh "$repo/scripts/stage-phone-apps.sh" "$root" >/dev/null
-docker run --rm --cap-add SYS_NICE -v "$repo:/src:ro" -v "$root/usr/share/applications:/desktop:ro" -v "$(cd "$out" && pwd):/out" -e OUT=/out "nexa-apptest:${version%.*}" sh -c '
+part() {
+docker run --rm --cap-add SYS_NICE -v "$repo:/src:ro" -v "$root/usr/share/applications:/desktop:ro" -v "$(cd "$out" && pwd):/out" -e OUT=/out -e T="$1" "nexa-apptest:${version%.*}" sh -c '
 apk info -e wtype wvkbd | grep -q wvkbd || apk add --no-cache -q wtype wvkbd >/dev/null
 export XDG_RUNTIME_DIR=/tmp/xdg WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 HOME=/root
 mkdir -p $XDG_RUNTIME_DIR /tmp/bin && chmod 700 $XDG_RUNTIME_DIR
@@ -38,6 +39,16 @@ sway -c /tmp/sway.conf >/tmp/sway.log 2>&1 &
 for i in \$(seq 50); do ls \$XDG_RUNTIME_DIR/wayland-* >/dev/null 2>&1 && break; sleep 0.2; done
 export SWAYSOCK=\$(ls \$XDG_RUNTIME_DIR/sway-ipc.* | head -1) WAYLAND_DISPLAY=\$(basename \$(ls \$XDG_RUNTIME_DIR/wayland-* | grep -v lock | head -1))
 nexa-signald &
-python3 /src/tools-c/nexa-hive/tests/headless_hive.py
+python3 /src/tools-c/nexa-hive/tests/$T
 "
 '
+}
+# Each part in a container of its own, at the same time.
+pids=
+for t in ${PARTS:-headless_hive.py headless_typing.py}; do
+    part "$t" > "$out/$t.log" 2>&1 & pids="$pids $!"
+done
+bad=0
+for p in $pids; do wait "$p" || bad=1; done
+for t in ${PARTS:-headless_hive.py headless_typing.py}; do echo "== $t"; grep -vE "dbus-|SpiRegistry" "$out/$t.log"; done
+exit $bad

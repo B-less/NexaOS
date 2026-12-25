@@ -127,6 +127,14 @@ class Machine:
             time.sleep(seconds / steps)
         self.finger(*b, False)
 
+    def tap(self, x, y):
+        self.finger(x, y, False)
+        time.sleep(0.5)
+        self.finger(x, y, True)
+        time.sleep(0.4)
+        self.finger(x, y, False)
+        time.sleep(0.6)
+
     def key(self, name):
         self.mon.sendall(f"sendkey {name}\n".encode())
 
@@ -135,12 +143,16 @@ def option(argv, name, default=None):
     return argv[argv.index(name) + 1] if name in argv else default
 
 
-# Prints the left and right edge of the window of the app named; 1 without one.
+# Settings' "Search settings", on the screen of 720x1440.
+SEARCH = (360, 225)
+
+# Prints the left and right edge of the window of the app named (with a second
+# word: its height); 1 without one.
 WINDOW = """
 import json, sys
 def look(n):
     if n.get("app_id") == sys.argv[1]:
-        r = n["rect"]; print(r["x"], r["x"] + r["width"]); sys.exit(0)
+        r = n["rect"]; print(r["height"] if len(sys.argv) > 2 else str(r["x"]) + " " + str(r["x"] + r["width"])); sys.exit(0)
     for k in n.get("nodes", []) + n.get("floating_nodes", []): look(k)
 look(json.load(sys.stdin)); sys.exit(1)
 """.strip()
@@ -197,6 +209,21 @@ def main(argv):
             print(f"{'ok  ' if ok else 'FAIL'} {app} fills the screen" + ("" if ok else f": {where!r}"), flush=True)
             time.sleep(10)
             vm.shot(os.path.join(shots, f"{app}.png"))
+        # A tap in Settings' search opens the keyboard, and the app makes room.
+        def height():
+            return int(vm.run(f"{as_user('swaymsg -t get_tree')} | python3 -c '{WINDOW}' nexa-settings high") or 0)
+        before = height()
+        vm.tap(*SEARCH)
+        for _ in range(20):
+            after = height()
+            if after < before - 100:
+                break
+            time.sleep(1)
+        ok = 0 < after < before - 100
+        failed += not ok
+        print(f"{'ok  ' if ok else 'FAIL'} the keyboard opens for a text field" + ("" if ok else f": {before} units high, then {after}"), flush=True)
+        time.sleep(3)
+        vm.shot(os.path.join(shots, "keyboard.png"))
         # The phone's own apps, one at a time; alarms and calls have their listener.
         got = vm.run("for i in $(seq 60); do pgrep -u user -f '[n]exa_pocket.remind' | wc -l | grep -v '^0' && break; sleep 1; done", 100)
         ok = bool(got and got.strip().isdigit())
@@ -224,6 +251,25 @@ def main(argv):
         failed += not ok
         print(f"{'ok  ' if ok else 'FAIL'} the keyboard follows Settings" + ("" if ok else f": {got!r}"), flush=True)
         vm.run(f"rm -f {conf}")
+        # A PIN set in Settings (this is what it asks nexa-brokerd): the phone
+        # locks, a slide brings the keys, and only the PIN opens it.
+        got = vm.run("su user -c 'nexa-brokerd call change_password \"{\\\"new_password\\\":\\\"2580\\\"}\"'")
+        vm.run(as_user("swaymsg exec nexa-lock"))
+        time.sleep(20)
+        vm.slide((360, 1300), (360, 600))
+        time.sleep(10)
+        vm.shot(os.path.join(shots, "pin.png"))
+        there = vm.run("pgrep -x nexa-locker | wc -l")
+        ok = there not in (None, "0") and "changed" in (got or "")
+        failed += not ok
+        print(f"{'ok  ' if ok else 'FAIL'} with a new PIN the phone stays locked after a slide" + ("" if ok else f": {got!r}, {there!r}"), flush=True)
+        for key in ((360, 728), (360, 888), (360, 1048), (360, 1208), (360, 1360)):
+            vm.tap(*key)
+        left = vm.run("for i in $(seq 40); do pgrep -x nexa-locker >/dev/null || break; sleep 1; done; pgrep -x nexa-locker | wc -l", 200)
+        ok = left == "0"
+        failed += not ok
+        print(f"{'ok  ' if ok else 'FAIL'} the PIN opens it", flush=True)
+        time.sleep(5)
         # The Cell: a slide up shows the open apps, a tap goes home.
         vm.slide((360, 1425), (360, 900))
         time.sleep(6)

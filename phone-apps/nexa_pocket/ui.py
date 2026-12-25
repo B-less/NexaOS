@@ -1,5 +1,5 @@
 """The windows of the everyday apps: pages that slide in, rows, faces
-(round on a phone, hexagons on a PC), a row of tabs by the thumb. Laid out for 360 units; on a PC the
+(on hexagons), a row of tabs by the thumb. Laid out for 360 units; on a PC the
 same window is a narrow one with a back button of its own."""
 import colorsys
 import math
@@ -187,8 +187,7 @@ def initials(name):
 
 
 def face(name=None, icon=None, size=42, rgb=None):
-    """A face: the initials, or an icon. On a phone people are round and
-    things are hexagons, as the apps' icons; on a PC both are."""
+    """A face: the initials, or an icon, on a hexagon as the apps' icons."""
     text = initials(name) if name else ""
     over = Gtk.Overlay(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
     area = Gtk.DrawingArea()
@@ -197,10 +196,7 @@ def face(name=None, icon=None, size=42, rgb=None):
 
     def draw(_w, cr):
         if phone.on():
-            if name or icon in (None, "avatar-default-symbolic"):
-                cr.arc(size / 2, size / 2, size / 2, 0, 7)
-            else:
-                phone.hexagon(cr, 0, 0, size)
+            phone.hexagon(cr, 0, 0, size)
             cr.set_source_rgb(*fill)
             cr.fill()
             return False

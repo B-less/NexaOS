@@ -27,8 +27,8 @@ The bar at the bottom edge:
   Slide up from it                     the open apps (throw one up to close it)
   Slide left or right on it            the next app
   Hold it                              Nexa AI
-The keyboard key beside it shows and hides the on-screen keyboard; it doesn't
-come up by itself yet. Your PC's own keyboard works too.
+The keyboard opens when you tap where you can write; tap beside it to put it
+away. Your PC's own keyboard works too.
 In an app, pull down from the top edge for quick settings.
 
 What you change is kept in the .qcow2 file; to start fresh, unzip it again.

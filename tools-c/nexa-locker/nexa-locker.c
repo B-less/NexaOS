@@ -188,7 +188,7 @@ static struct app {
     char *pw;
     size_t pw_len;
     int pw_chars;
-    int checking, pam_fd;
+    int checking, sent_empty, pam_fd;
     pid_t pam_pid;
     double wrong_at, unlock_at, start_at, cooldown_until, typed_at, armed_at;
     int fails, caps, boot, live, armed;
@@ -1815,6 +1815,7 @@ static void submit(void) {
         _exit(0);
     }
     close(p[1]);
+    A.sent_empty = !A.pw_len;
     wipe_password();
     if (pid < 0) {
         close(p[0]);
@@ -1839,6 +1840,13 @@ static void pam_done(void) {
         add_log("auth: accepted, unlocking");
         add_ripple(RP_GOOD);
         A.unlock_at = t + UNLOCK_S;
+        return;
+    }
+    if (A.live && A.sent_empty) {
+        /* It has a password after all: ask for it. */
+        A.live = 0;
+        A.redraw = 1;
+        add_log("auth: this account has a password");
         return;
     }
     A.fails++;

@@ -9,6 +9,7 @@
  *            the front, close it, or change the icons' size.
  *   Line     the status line at the top. Pull it down: the sheet.
  *   Sheet    quick settings as panes of glass, notifications under them.
+ *   Keyboard comes up by itself while a text field has the cursor.
  *   Cell     the bar at the bottom. Tap: home. Drag up: open apps. Drag
  *            sideways: the app before / after. Hold: Nexa AI.
  *   Open     the open apps as cards: tap one, or throw it up to close it.
@@ -39,6 +40,7 @@
 #include "model.h"
 #include "sky.h"
 #include "thumbs.h"
+#include "typing.h"
 #include "wm.h"
 
 #define MAX_APPS 160
@@ -127,6 +129,7 @@ static struct {
     struct battery bat;
     int have_bat, net_wifi, net_wired, net_bars, quiet;
     int keyboard;                        /* the on-screen one is up */
+    int typing, typing_id;               /* a text field of an app has the cursor (typing.c) */
     GPid kbd_pid;
     int kbd_starts;
     guint anim_id;
@@ -538,7 +541,28 @@ static void keyboard(int on)
     if (on == V.keyboard) return;
     V.keyboard = on;
     if (V.kbd_pid > 0) kill(V.kbd_pid, on ? SIGUSR2 : SIGUSR1);  /* show, hide */
-    redraw(V.acell);
+    write_state();
+}
+
+/* The keyboard is there while a text field has the cursor, and nothing of
+ * ours lies over the app. The search on home has its own say. */
+static void keyboard_follow(void)
+{
+    if (!V.searching) keyboard(V.typing && V.mode == S_CLOSED);
+}
+static gboolean typing_over(gpointer d)
+{
+    V.typing_id = 0;
+    keyboard_follow();
+    return G_SOURCE_REMOVE;
+}
+static void on_typing(int on)
+{
+    V.typing = on;
+    if (V.typing_id) g_source_remove(V.typing_id);
+    V.typing_id = 0;
+    if (on) keyboard_follow();
+    else V.typing_id = g_timeout_add(120, typing_over, NULL);  /* from one field to the next it stays */
 }
 
 /* The keyboard as chosen in Settings > Keyboard (~/.config/nexa/phone-keyboard):
@@ -578,9 +602,11 @@ static gboolean start_keyboard(gpointer d)
     read_kbd_prefs(&V.kbd_size, V.kbd_layers, sizeof V.kbd_layers);
     snprintf(height, sizeof height, "%d", (int)((V.kbd_size == 's' ? 180 : V.kbd_size == 'l' ? 250 : 210) * V.U));
     snprintf(font, sizeof font, "Inter %d", (int)(10 * V.U));
-    char *argv[] = {"wvkbd-mobintl", "--hidden", "-H", height, "-L", height, "-R", "9", "--fn", font, "--bg", "160f26f5", "--fg", "3a2d5a",
+    /* It starts hidden; when it had to start again while somebody writes, shown. */
+    V.keyboard = V.searching || (V.typing && V.mode == S_CLOSED);
+    char *argv[] = {"wvkbd-mobintl", "-H", height, "-L", height, "-R", "9", "--fn", font, "--bg", "160f26f5", "--fg", "3a2d5a",
                     "--fg-sp", "281d42", "--press", "ee4579", "--press-sp", "ee4579", "--swipe", "ee4579", "--swipe-sp", "ee4579",
-                    "--text", "ffffff", "--text-sp", "ffffff", "-l", V.kbd_layers, NULL};
+                    "--text", "ffffff", "--text-sp", "ffffff", "-l", V.kbd_layers, V.keyboard ? NULL : "--hidden", NULL};
     if (g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
                       kbd_setup, NULL, &V.kbd_pid, NULL))
         g_child_watch_add(V.kbd_pid, kbd_gone, NULL);
@@ -1101,18 +1127,6 @@ static gboolean draw_cell(GtkWidget *w, cairo_t *cr, gpointer d)
     pill(cr, V.W / 2 + dx - wide / 2, h - (13 + 9 * up) * U, wide, 5 * U, 2.5 * U);
     ink(cr, V.held ? CORAL : c, 0.95);
     cairo_fill(cr);
-    if (V.mode == S_CLOSED && (V.front >= 0 || V.searching)) {  /* the on-screen keyboard's key */
-        double kx = V.W - 32 * U, ky = h / 2;
-        pill(cr, kx - 13 * U, ky - 8 * U, 26 * U, 16 * U, 4 * U);
-        ink(cr, c, V.keyboard ? 1 : 0.75);
-        cairo_set_line_width(cr, 1.6 * U);
-        if (V.keyboard) cairo_fill(cr); else cairo_stroke(cr);
-        for (int r = 0; r < 2; r++)
-            for (int k = 0; k < 4; k++) cairo_rectangle(cr, kx - 8.6 * U + k * 5 * U, ky - 4.4 * U + r * 4 * U, 2 * U, 2 * U);
-        cairo_rectangle(cr, kx - 5 * U, ky + 3.6 * U, 10 * U, 1.8 * U);
-        ink(cr, V.keyboard ? (c.r > 0.5 ? INK : WHITE) : c, 0.9);
-        cairo_fill(cr);
-    }
     return FALSE;
 }
 
@@ -1667,6 +1681,7 @@ static void show_sheet(int mode)
         V.sheet_scroll = 0;
         V.lift_card = -1;
         gtk_widget_show_all(V.sheet);
+        keyboard(0);
         if (mode == S_PULL) {
             V.have[T_QUIET] = V.have[T_SETTINGS] = V.have[T_LOCK] = V.have[T_POWER] = 1;
             read_volume();
@@ -1678,7 +1693,6 @@ static void show_sheet(int mode)
         } else {
             /* The app in front is the first card; from home, the last used. */
             nexa_spring_init(&V.cards, NEXA_SPRING_SNAPPY, 0);
-            keyboard(0);
             thumbs_run(1, V.nrecent ? V.recent[0] : 0);
         }
     }
@@ -1723,6 +1737,7 @@ static gboolean anim(gpointer d)
             V.mode = S_CLOSED;
             thumbs_run(0, 0);
             gtk_widget_hide(V.sheet);
+            keyboard_follow();
             redraw(V.aline);
             write_state();
         }
@@ -1990,7 +2005,7 @@ static void home_tap(double x, double y)
     if (V.start_app >= 0) return;
     if (V.searching) {
         if (y >= 40 * U && y < 90 * U) {
-            if (x > V.W - 120 * U) open_by_id("nexa-ai"); else keyboard(!V.keyboard);
+            if (x > V.W - 120 * U) open_by_id("nexa-ai"); else keyboard(1);
             return;
         }
     } else {
@@ -2089,9 +2104,7 @@ static void finger_up(double x, double y)
         break;
     case CELL:
         if (!V.moved) {
-            double kx = V.W - 32 * U;
-            if (V.mode == S_CLOSED && (V.front >= 0 || V.searching) && x > kx - 28 * U) keyboard(!V.keyboard);
-            else go_home();
+            go_home();
         } else if (V.drag_axis == 1 && fabs(dx) > 36 * U && V.nrecent > 1 && V.mode == S_CLOSED) {
             /* In the order they were opened, so going back and forth is steady. */
             int at = -1, order[WM_MAX_WIN], n = 0;
@@ -2408,11 +2421,11 @@ static void write_state(void)
     nexa_clock(&tm, hh, mm);
     g_string_append_printf(s, "{\"screen\": [%.0f, %.0f], \"across\": %d, \"sky\": %d, \"kbd\": \"%c %s\", \"kbd_pid\": %d, \"clock\": \"%s:%s\", \"animations\": %d, \"glyph_px\": %d, \"home\": %d, \"front\": \"%s\", \"ws\": %d, \"windows\": %d, \"sheet\": \"%s\", \"pull\": %.2f, "
                            "\"searching\": %d, \"query\": \"%s\", \"starting\": \"%s\", \"menu\": \"%s\", \"scroll\": %.0f, \"scroll_max\": %.0f, \"core_y\": %.0f, "
-                           "\"keyboard\": %d, \"notes\": %d, \"banner\": \"%s\", \"volume\": %d, \"muted\": %d, \"quiet\": %d, \"card\": %.1f, \"tiles\": [",
+                           "\"keyboard\": %d, \"typing\": %d, \"notes\": %d, \"banner\": \"%s\", \"volume\": %d, \"muted\": %d, \"quiet\": %d, \"card\": %.1f, \"tiles\": [",
                            V.W, V.H, V.grid.across, sky_now(), V.kbd_size ? V.kbd_size : '-', V.kbd_layers, (int)V.kbd_pid, hh, mm, V.animations, glyph_px() * dense(), V.front < 0, V.front >= 0 ? V.win[V.front].app_id : "", V.ws, V.nwin,
                            V.mode == S_PULL ? "quick" : V.mode == S_OPEN ? "open" : "", V.pull.value, V.searching, strpbrk(V.query, "\"\\") ? "?" : V.query,
                            V.start_app >= 0 ? V.app[V.start_app].id : "", V.menu_app >= 0 ? V.app[V.menu_app].id : "", V.scroll.value, scroll_max(), core_y(),
-                           V.keyboard, V.nnote, V.banner_y.target > 0 ? "shown" : "", V.volume, V.muted, V.quiet, V.cards.target);
+                           V.keyboard, V.typing, V.nnote, V.banner_y.target > 0 ? "shown" : "", V.volume, V.muted, V.quiet, V.cards.target);
     for (int k = 0; k < V.nshown; k++) {
         double x, y;
         tile_at(k, &x, &y);
@@ -2533,6 +2546,7 @@ int main(int argc, char **argv)
     g_bus_get(G_BUS_TYPE_SYSTEM, NULL, on_system_bus, NULL);
     if (open_events(NULL)) g_timeout_add(1000, open_events, NULL);
     if (connect_signals(NULL)) g_timeout_add(1000, connect_signals, NULL);
+    typing_watch(on_typing);
     read_volume();
     watch_prefs();
     minute(NULL);

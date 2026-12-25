@@ -113,9 +113,11 @@ fn worker_entrypoint_refuses_unprivileged_direct_invocation() {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(
+    let sent = child.stdin.take().unwrap().write_all(
         br#"{"action":"set_hostname","args":{"name":"bypass"},"caller":{"uid":0,"user":"root"}}"#
-    ).unwrap();
+    );
+    // It may refuse, and be gone, before it reads anything.
+    assert!(sent.is_ok() || sent.is_err_and(|e| e.kind() == std::io::ErrorKind::BrokenPipe));
     let out = child.wait_with_output().unwrap();
     let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(reply["error"], "worker mode is restricted to root", "{reply}");

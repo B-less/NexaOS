@@ -1694,7 +1694,9 @@ screen_conf() {
 start_sway() {
     screen_conf
     # Read by the lock screen, the apps' title bars and Nexa Doctor.
-    if phone_screen; then export NEXA_PHONE=1; else unset NEXA_PHONE; fi
+    # GTK_IM_MODULE: text fields tell Sway when they have the cursor, and
+    # nexa-hive shows the on-screen keyboard.
+    if phone_screen; then export NEXA_PHONE=1 GTK_IM_MODULE=wayland; else unset NEXA_PHONE; fi
     if [ -z "${WLR_RENDERER:-}" ] && gpu_ok && [ "$(cat "$gpu_failed" 2>/dev/null)" != "$(gpu_id)" ]; then
         started=$(date +%s)
         WLR_RENDERER=gles2 sway -c /etc/sway/config && exit 0

@@ -694,6 +694,7 @@ def window(win, bar, title, close_btn):
         _show_title(w)
         fit(w)
     win.connect("map", shown)
+    _writing(win)
     if not GTK4:
         # The Calculator and others of a fixed size would float in the middle.
         win.connect("realize", lambda w: w.get_modal() or w.get_transient_for() or w.set_resizable(True))
@@ -758,9 +759,104 @@ def _hook_dialogs():
             if not getattr(w, "_nexa_phone", False):
                 w._nexa_phone = True
                 w.connect("size-allocate", _too_wide)
+                _writing(w)
             fit(w)
         return True
     GObject.add_emission_hook(Gtk.Dialog, "map", appeared)
+
+
+# ---- writing ----------------------------------------------------------------
+# nexa-hive shows the on-screen keyboard while a text field has the cursor.
+
+def _field(win):
+    """The text field with the cursor in it, or None."""
+    w = win.get_focus()
+    return w if isinstance(w, (Gtk.TextView, Gtk.Text if GTK4 else Gtk.Entry)) else None
+
+
+def stop_writing(win):
+    """Take the cursor out of the text field: the keyboard goes."""
+    if on() and _field(win) is not None:
+        win.set_focus(None)
+    return False
+
+
+def _place(w, x, y, other):
+    """A point of w as one of other, or None."""
+    at = w.translate_coordinates(other, x, y)
+    return tuple(at[-2:]) if at and (len(at) == 2 or at[0]) else None
+
+
+def _show_field(win):
+    """The keyboard has made the window lower: slide to where the cursor is."""
+    w = _field(win)
+    if w is None:
+        return False
+    if isinstance(w, Gtk.TextView):
+        w.scroll_mark_onscreen(w.get_buffer().get_insert())
+    high = w.get_height() if GTK4 else w.get_allocated_height()
+    up = w.get_parent()
+    while up is not None:
+        if isinstance(up, Gtk.ScrolledWindow) and not isinstance(up.get_child(), Gtk.TextView):
+            page = up.get_child()
+            if isinstance(page, Gtk.Viewport):
+                page = page.get_child()
+            at = _place(w, 0, 0, page) if page is not None else None
+            if at:
+                up.get_vadjustment().clamp_page(at[1] - 28, at[1] + min(high, 120) + 28)
+        up = up.get_parent()
+    return False
+
+
+def _writing(win):
+    """What a phone does around its text fields, for one window."""
+    if getattr(win, "_nexa_writing", None):
+        return
+    win._nexa_writing = state = {"high": 0, "seen": set(), "opened": False}
+
+    def focused(*_a):
+        w = _field(win)
+        if w is None:
+            return
+        GLib.idle_add(_show_field, win)
+        if w not in state["seen"]:
+            state["seen"].add(w)
+            # Its page went away: the keyboard isn't for anything any more.
+            w.connect("unmap", lambda w: win.get_focus() is w and win.set_focus(None))
+            w.connect("destroy", lambda w: state["seen"].discard(w))
+
+    def tapped(_g, _n, x, y):
+        w = _field(win)
+        if w is None:
+            return
+        box = w.get_parent() if GTK4 and isinstance(w, Gtk.Text) else w
+        at = _place(win, int(x), int(y), box)
+        wide, high = (box.get_width(), box.get_height()) if GTK4 else (box.get_allocated_width(), box.get_allocated_height())
+        if at and not (0 <= at[0] < wide and 0 <= at[1] < high):
+            GLib.idle_add(lambda: _field(win) is w and win.set_focus(None) and False)
+
+    def lower(high):
+        if high < state["high"]:
+            GLib.idle_add(_show_field, win)
+        state["high"] = high
+
+    def opened(*_a):
+        # An app opens to be looked at: its first field waits for a tap.
+        if not state["opened"] and not win.get_modal() and not win.get_transient_for():
+            GLib.idle_add(stop_writing, win)
+        state["opened"] = True
+    if GTK4:
+        g = Gtk.GestureClick()
+        win.add_controller(g)
+        win.connect("notify::focus-widget", focused)
+        win.connect("realize", lambda w: w.get_surface().connect("layout", lambda _s, _w, h: lower(h)))
+    else:
+        g = win._nexa_tap = Gtk.GestureMultiPress.new(win)
+        win.connect_after("set-focus", focused)
+        win.connect("size-allocate", lambda _w, a: lower(a.height))
+    g.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+    g.connect("released", tapped)
+    win.connect("map", opened)
 
 
 # ---- making room --------------------------------------------------------------

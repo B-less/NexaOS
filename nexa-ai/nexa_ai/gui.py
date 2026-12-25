@@ -169,7 +169,8 @@ class NexaAssistantWindow(Gtk.Window):
             self.stack.set_visible_child_name("activity")
         else:
             self.stack.set_visible_child_name("chat")
-            self.entry.grab_focus()
+            if not phone.on():
+                self.entry.grab_focus()
 
     def _on_control_toggled(self, _button):
         self._update_control_label()
@@ -379,7 +380,8 @@ class NexaAssistantWindow(Gtk.Window):
     def _finish_worker(self):
         self._clear_thinking()
         self.entry.set_sensitive(True)
-        self.entry.grab_focus()
+        if not phone.on():  # its keyboard would cover the answer
+            self.entry.grab_focus()
         if self._speak_answers():
             if not self.voice.say("\n".join(self._turn_text)):
                 self.voice.hide()

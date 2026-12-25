@@ -42,8 +42,20 @@ pub fn admins(etc: &Path) -> Vec<String> {
         .map(|m| m.split(',').filter(|s| !s.is_empty()).map(str::to_string).collect()).unwrap_or_default()
 }
 
-pub fn change_password(user: &str, new_password: &str) -> Result<Value, String> {
+/// The lock screen opens the first account without asking until this file is
+/// there (an account can start without a password: the live system, a phone).
+fn login_required(etc: &Path, user: &str) -> Result<(), String> {
+    if !users(etc).iter().any(|(n, id)| n == user && *id == 1000) {
+        return Ok(());
+    }
+    let marker = etc.join("nexa/login-required");
+    fs::create_dir_all(etc.join("nexa")).and_then(|_| fs::write(&marker, ""))
+        .map_err(|e| format!("the password was changed, but the lock screen couldn't be told: {e}"))
+}
+
+pub fn change_password(etc: &Path, user: &str, new_password: &str) -> Result<Value, String> {
     set_password(user, new_password)?;
+    login_required(etc, user)?;
     Ok(json!({"done": "Your password was changed"}))
 }
 
@@ -106,6 +118,10 @@ mod tests {
         assert!(remove(&d, "ama", "user").unwrap_err().contains("last administrator"));
         assert!(remove(&d, "user", "root").unwrap_err().contains("system account"));
         assert!(remove(&d, "user", "zed").unwrap_err().contains("no account"));
+        login_required(&d, "ama").unwrap();
+        assert!(!d.join("nexa/login-required").exists(), "only the first account opens without a password");
+        login_required(&d, "user").unwrap();
+        assert!(d.join("nexa/login-required").exists());
         assert!(add(&d, "ama", "", "secret1", false).unwrap_err().contains("already"));
     }
 }

@@ -177,7 +177,7 @@ not** hard-code other colours, except inside media (a video frame, a photo).
 | Corners | 8 px small (fields, buttons), 12 px medium (rows, cards), 18 px large (panels), 26 px extra large (sheets). Nested shapes: inner corner = outer corner minus the padding |
 | Spacing | 4, 8, 12, 16, 24, 32 px only |
 | Motion | 160 ms (state), 240 ms (panels), 320 ms (pages); ease-out `cubic-bezier(0.22, 1, 0.36, 1)`. Nothing loops or bounces |
-| Shape | the **pointy-top hexagon** is the NexaOS mark: badges, the main action button (for example a play button), app icons. Use it for one or two things per screen, not everything. On a phone people are round and things have the hexagon of an app icon (`nexa_pocket.ui.face`, `phone.hexagon`), and so do a keypad's keys (`phone.hex_key`) |
+| Shape | the **pointy-top hexagon** is the NexaOS mark: badges, the main action button (for example a play button), app icons. Use it for one or two things per screen, not everything. On a phone people and things have the hexagon of an app icon (`nexa_pocket.ui.face`, `phone.hexagon`), and so do a keypad's keys (`phone.hex_key`) |
 | Buttons | one primary action per view: `@nexa_accent` background, `@nexa_on_accent` text, bold. Danger actions use `@nexa_crit` |
 
 - **Nexa apps written in Python** that use `nexa_common.titlebar` get the

@@ -77,6 +77,9 @@ echo "[*] rebuilding GTK/gdk-pixbuf caches (--no-scripts skips these triggers)"
 # Unrecognized image file format"). Those are safe to run via chroot since
 # they only read/write files under the target root, no /proc or /dev needed.
 chroot "$ROOTFS_DIR" /usr/bin/gdk-pixbuf-query-loaders --update-cache 2>/dev/null || true
+# GTK 3's list of input methods: without it no text field tells the compositor
+# that it has the cursor, and a phone's keyboard can't open by itself.
+chroot "$ROOTFS_DIR" /usr/bin/gtk-query-immodules-3.0 --update-cache 2>/dev/null || true
 chroot "$ROOTFS_DIR" /usr/bin/glib-compile-schemas /usr/share/glib-2.0/schemas 2>/dev/null || true
 [ -x "$ROOTFS_DIR/usr/bin/gtk-update-icon-cache" ] && [ -d "$ROOTFS_DIR/usr/share/icons/hicolor" ] && \
     chroot "$ROOTFS_DIR" /usr/bin/gtk-update-icon-cache -f -t /usr/share/icons/hicolor 2>/dev/null || true

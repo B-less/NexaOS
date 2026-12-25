@@ -199,8 +199,11 @@ starts it on Windows.
 - **The session:** `nexa-desktop` sees a phone's screen, sets `NEXA_PHONE=1`
   and always starts Sway; `nexa-on pc|phone COMMAND` in Sway's config starts
   each part only where it belongs. Apps leave out their window buttons.
-- **On-screen keyboard:** wvkbd in NexaOS's colours, shown by the key beside
-  the Cell. It doesn't come up by itself for a text field yet.
+- **On-screen keyboard:** wvkbd in NexaOS's colours. It opens by itself
+  while a text field has the cursor: nexa-hive listens as the compositor's
+  input method (`tools-c/nexa-hive/typing.c`), and `phone.py` takes the cursor
+  out when somebody taps beside the field, keeps it out when an app opens, and
+  slides the field above the keyboard.
 - **Tests:** `scripts/test-hive.sh`, `scripts/test-phone-lock.sh`,
   `scripts/test-phone-apps.sh` (every app and Settings page fits 360 units),
   `scripts/test-phone-settings.sh` (each setting changes something), and
