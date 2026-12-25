@@ -212,8 +212,17 @@ fn blocked(places: &Places) -> Option<String> {
         return Some("This disk was written with an older NexaOS. Write the newest one to it once with the NexaOS \
                      installer (this erases it); after that, updates keep your files.".into());
     }
+    // On a BIOS computer: only through GRUB, the menu that can start an update.
     if !places.efi.is_dir() {
-        return Some("This computer starts NexaOS in the old BIOS mode. Updating from inside needs UEFI mode.".into());
+        if places.cmdline_words().iter().any(|w| w == "nexa.menu=isolinux") {
+            return Some("This stick's start menu can't start updates on this computer. Write NexaOS to it with the \
+                         NexaOS installer (this erases it); after that, updates keep your files.".into());
+        }
+        if !places.medium.join("boot/grub/bios.img").is_file() {
+            return Some("This disk was written with an older NexaOS, which can't update itself on this computer. Write \
+                         the newest one to it once with the NexaOS installer (this erases it); after that, updates keep \
+                         your files.".into());
+        }
     }
     if !mounted(&places.persist) || places.cmdline_words().iter().any(|w| w == "nexa.nopersist") {
         return Some("Turn on Settings > System > Keep my files on this disk first; updates are saved there.".into());

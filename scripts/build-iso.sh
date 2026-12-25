@@ -1,8 +1,8 @@
 #!/bin/sh
-# Build a bootable hybrid ISO: BIOS via isolinux, UEFI via a standalone GRUB
-# EFI binary, bootable as an optical disc (VirtualBox, real CD/DVD) or from a
+# Build a bootable hybrid ISO: GRUB for both BIOS and UEFI computers (one
+# menu, boot/grub/grub.cfg), bootable as an optical disc (VirtualBox, real CD/DVD) or from a
 # USB stick written with Rufus in either mode:
-#   - DD mode: the raw ISO lands on the stick; the isohybrid MBR (BIOS) and
+#   - DD mode: the raw ISO lands on the stick; GRUB's MBR (BIOS) and
 #     the GPT-flagged EFI image (UEFI) make the stick itself bootable.
 #   - ISO mode: Rufus copies the files onto FAT32 and installs syslinux from
 #     /boot/isolinux (BIOS); UEFI firmware runs /EFI/BOOT/BOOTX64.EFI.
@@ -60,7 +60,7 @@ fi
 # Retried: a DNS hiccup in the container makes apk report the packages as
 # missing ("no such package"), which used to fail the whole build.
 # Already in the nexa-build image: only missing tools are downloaded.
-missing=$(for p in xorriso syslinux grub grub-efi mtools dosfstools sbsigntool gnupg; do apk info -e "$p" >/dev/null || echo "$p"; done)
+missing=$(for p in xorriso syslinux grub grub-bios grub-efi mtools dosfstools sbsigntool gnupg; do apk info -e "$p" >/dev/null || echo "$p"; done)
 for try in 1 2 3 4 5; do
     [ -z "$missing" ] && break
     apk add --no-cache $missing >/dev/null 2>&1 && break
@@ -84,6 +84,8 @@ done
 [ -f "$MAP" ] && cp "$MAP" "$STAGE/boot/nexa-preload.map"
 cp "$DIST_DIR/nexa.img" "$STAGE/nexa.img"
 
+# isolinux only starts sticks that Rufus made in ISO mode, on BIOS computers;
+# everything else starts with GRUB (below).
 for f in isolinux.bin ldlinux.c32; do
     src=""
     for d in /usr/share/syslinux /usr/lib/syslinux/bios; do
@@ -104,12 +106,12 @@ PROMPT 1
 LABEL nexa
   MENU LABEL NexaOS (live)
   KERNEL /boot/vmlinuz
-  APPEND initrd=/boot/initramfs-core.cpio.gz,/boot/initramfs-iwlwifi.cpio,/boot/initramfs-sof.cpio nexa.live mac80211_hwsim.radios=0 usb-storage.delay_use=200ms quiet splash loglevel=3 vt.global_cursor_default=0 console=ttyS0 console=tty0
+  APPEND initrd=/boot/initramfs-core.cpio.gz,/boot/initramfs-iwlwifi.cpio,/boot/initramfs-sof.cpio nexa.live mac80211_hwsim.radios=0 usb-storage.delay_use=200ms nexa.menu=isolinux quiet splash loglevel=3 vt.global_cursor_default=0 console=ttyS0 console=tty0
 
 LABEL fresh
   MENU LABEL NexaOS (live, don't load saved changes)
   KERNEL /boot/vmlinuz
-  APPEND initrd=/boot/initramfs-core.cpio.gz,/boot/initramfs-iwlwifi.cpio,/boot/initramfs-sof.cpio nexa.live nexa.nopersist mac80211_hwsim.radios=0 usb-storage.delay_use=200ms quiet splash loglevel=3 vt.global_cursor_default=0 console=ttyS0 console=tty0
+  APPEND initrd=/boot/initramfs-core.cpio.gz,/boot/initramfs-iwlwifi.cpio,/boot/initramfs-sof.cpio nexa.live nexa.nopersist mac80211_hwsim.radios=0 usb-storage.delay_use=200ms nexa.menu=isolinux quiet splash loglevel=3 vt.global_cursor_default=0 console=ttyS0 console=tty0
 CFG_EOF
 
 # UEFI. The volume label can't be used to find the boot files: Rufus's ISO
@@ -121,6 +123,13 @@ touch "$STAGE/boot/nexa-live.id"
 mkdir -p "$STAGE/boot/grub" "$STAGE/EFI/BOOT"
 cat > "$STAGE/boot/grub/grub.cfg" << 'CFG_EOF'
 insmod all_video
+# On a BIOS computer nothing has set up a graphics screen yet. Without one the
+# boot animation has nowhere to draw (and safe graphics no screen at all)
+# until the graphics card's own driver is up. A size every screen can show.
+if [ "$grub_platform" = pc ]; then
+    set gfxpayload="1024x768x32,1024x768,800x600x32,auto"
+    export gfxpayload
+fi
 # No GPU firmware here: the GPU drivers are modules and read it from
 # nexa.img. Intel Wi-Fi firmware always: AMD laptops often have Intel Wi-Fi
 # cards too. Intel audio DSP firmware (SOF) unless the CPU is AMD's (read
@@ -172,9 +181,15 @@ function nexa_start_update {
 }
 # Boot straight away, no menu and no waiting (the boot animation takes the
 # screen next); hold Shift for the menu. If the firmware can't report keys,
-# Esc within 1 s shows it instead.
+# Esc within 1 s shows it instead. BIOS computers always wait that second: a
+# BIOS only notices keys while GRUB waits for one, so a Shift held since
+# power-on looks up at first. The wait ends at once for Shift as well as Esc.
 set nexa_menu=
-if keystatus; then
+set nexa_keys=
+if [ "$grub_platform" = efi ]; then
+    if keystatus; then set nexa_keys=1; fi
+fi
+if [ -n "$nexa_keys" ]; then
     if keystatus --shift; then set nexa_menu=1; fi
 else
     if sleep --interruptible 1; then set nexa_menu=; else set nexa_menu=1; fi
@@ -244,9 +259,11 @@ menuentry "NexaOS (live, debug: show all boot messages)" {
     nexa_initrd
     echo "Starting kernel..."
 }
-menuentry "UEFI firmware settings" {
-    fwsetup
-}
+if [ "$grub_platform" = efi ]; then
+    menuentry "UEFI firmware settings" {
+        fwsetup
+    }
+fi
 menuentry "Reboot" {
     reboot
 }
@@ -316,7 +333,14 @@ grub-mkimage -O x86_64-efi -o "$STAGE/grub.efi" -p /boot/grub -c "$STAGE/embedde
     loopback ext2 loadenv \
     all_video efi_gop efi_uga video_bochs video_cirrus gzio ls reboot halt efifwsetup sleep smbios keystatus \
     pgp gcry_rsa gcry_sha256 gcry_sha512
-rm "$STAGE/embedded.cfg" "$STAGE/sbat.csv"
+# The same menu on BIOS computers. There $cmdpath is empty, and $root starts as
+# the disk GRUB came from.
+sed -e '/^regexp /d' -e 's/\$bootdev/$root/' -e '/check_signatures/d' "$STAGE/embedded.cfg" > "$STAGE/embedded-bios.cfg"
+grub-mkimage -O i386-pc-eltorito -o "$STAGE/boot/grub/bios.img" -p /boot/grub -c "$STAGE/embedded-bios.cfg" \
+    normal linux echo test regexp search search_fs_file configfile iso9660 fat exfat ntfs part_gpt part_msdos \
+    loopback ext2 loadenv biosdisk \
+    all_video vbe vga gzio ls reboot halt sleep smbios keystatus
+rm "$STAGE/embedded.cfg" "$STAGE/embedded-bios.cfg" "$STAGE/sbat.csv"
 
 # Secure Boot (docs/SECURE_BOOT.md): with the NexaOS key on the build
 # machine (scripts/secureboot-key.sh, mounted at $NEXA_SB_KEYS) and the
@@ -401,28 +425,35 @@ done
 # MokManager browses this small partition on a stick written in DD mode.
 [ -f "$STAGE/ENROLL-THIS-KEY-NexaOS.cer" ] && mcopy -i "$EFI_IMG" "$STAGE/ENROLL-THIS-KEY-NexaOS.cer" ::/ENROLL-THIS-KEY-NexaOS.cer
 
-ISOHDPFX=""
-for d in /usr/share/syslinux /usr/lib/syslinux/bios; do
-    [ -f "$d/isohdpfx.bin" ] && ISOHDPFX="$d/isohdpfx.bin" && break
-done
-if [ -z "$ISOHDPFX" ]; then
-    echo "ERROR: isohdpfx.bin not found (syslinux package layout changed?)" >&2
-    exit 1
-fi
-
 mkdir -p "$(dirname "$ISO_OUTPUT")"
 rm -f "$ISO_OUTPUT"
 xorriso -as mkisofs \
     -V "NEXAOS" \
     -J -joliet-long -r \
-    -isohybrid-mbr "$ISOHDPFX" \
-    -b boot/isolinux/isolinux.bin \
-    -c boot/isolinux/boot.cat \
-    -no-emul-boot -boot-load-size 4 -boot-info-table \
+    -isohybrid-mbr /usr/lib/grub/i386-pc/boot_hybrid.img \
+    -b boot/grub/bios.img \
+    -c boot/grub/boot.cat \
+    -no-emul-boot -boot-load-size 4 -boot-info-table --grub2-boot-info \
     -eltorito-alt-boot \
     -e boot/efiboot.img \
     -no-emul-boot -isohybrid-gpt-basdat \
     -o "$ISO_OUTPUT" \
     "$STAGE"
+
+# As a disk or stick on a BIOS computer: the first sector (GRUB's) holds the
+# address of bios.img. xorriso's --grub2-mbr would write it right but leaves
+# out the partition list, which UEFI computers need to find the EFI image;
+# -isohybrid-mbr keeps the list and writes the file's first sector, where
+# GRUB wants the one 4 further on (after its CD loader).
+lba=$(od -An -t u4 -j 432 -N 4 "$ISO_OUTPUT" | tr -d ' ')
+file_lba=$(xorriso -indev "$ISO_OUTPUT" -find /boot/grub/bios.img -exec report_lba 2>/dev/null \
+    | sed -n 's/^File data lba: *[0-9]* , *\([0-9]*\) ,.*/\1/p')
+[ -n "$file_lba" ] && [ "$lba" = $((file_lba * 4)) ] || {
+    echo "ERROR: the ISO's first sector doesn't point at bios.img ($lba, not $file_lba * 4)" >&2; exit 1; }
+lba=$((lba + 4))
+# shellcheck disable=SC2059
+printf "$(printf '\\%03o\\%03o\\%03o\\%03o' $((lba & 255)) $((lba >> 8 & 255)) $((lba >> 16 & 255)) $((lba >> 24 & 255)))" \
+    | dd of="$ISO_OUTPUT" bs=1 seek=432 conv=notrunc 2>/dev/null
+[ "$(od -An -t u4 -j 432 -N 4 "$ISO_OUTPUT" | tr -d ' ')" = "$lba" ] || { echo "ERROR: couldn't set the ISO's first sector" >&2; exit 1; }
 
 echo "[OK] ISO created: $ISO_OUTPUT ($(du -h "$ISO_OUTPUT" | cut -f1))"

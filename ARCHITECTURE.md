@@ -7,7 +7,7 @@ signed HTTPS repositories.
 
 ## Boot
 
-1. **Firmware → bootloader.** The ISO is hybrid: isolinux for BIOS, a
+1. **Firmware → bootloader.** The ISO is hybrid: GRUB for BIOS, a
    standalone GRUB for UEFI. GRUB waits silently for 2 s (Esc shows the
    menu). Installed disks get GRUB for both BIOS and UEFI.
 2. **Kernel.** Almost everything is built in: storage, USB, the firmware

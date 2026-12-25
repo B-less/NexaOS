@@ -19,7 +19,7 @@ make kernel   # once, and after changing kernel.config.6.18.33 (~20 min, ~8 min 
 make iso      # rootfs + apps + initramfs + disk image + hybrid ISO
 ```
 
-The result is `dist/NexaOS-<version>.iso`, a hybrid image: BIOS (isolinux)
+The result is `dist/NexaOS-<version>.iso`, a hybrid image: BIOS (GRUB)
 and UEFI (GRUB) from a USB stick or DVD. Write it with Rufus (choose **DD
 image** mode if Rufus asks), `dd`, or balenaEtcher. Built with the Secure
 Boot key (below), it starts with Secure Boot on. Never clear a PC's Secure

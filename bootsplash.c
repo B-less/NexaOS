@@ -504,7 +504,7 @@ static int fb_open(FB *fb) {
     fb->bpp = fb->var.bits_per_pixel;
     fb->size = (size_t)fix.line_length * fb->var.yres;
     fb->mem = mmap(NULL, fb->size, PROT_READ | PROT_WRITE, MAP_SHARED, fb->fd, 0);
-    if (fb->mem == MAP_FAILED || (fb->bpp != 32 && fb->bpp != 16)) {
+    if (fb->mem == MAP_FAILED || (fb->bpp != 32 && fb->bpp != 24 && fb->bpp != 16)) {
         if (fb->mem != MAP_FAILED) munmap(fb->mem, fb->size);
         close(fb->fd);
         return -1;
@@ -532,6 +532,13 @@ static void fb_present(FB *fb, const Canvas *c) {
                 o[x] = (uint32_t)(s[0] >> (8 - v->red.length)) << v->red.offset |
                        (uint32_t)(s[1] >> (8 - v->green.length)) << v->green.offset |
                        (uint32_t)(s[2] >> (8 - v->blue.length)) << v->blue.offset;
+        } else if (fb->bpp == 24) {  /* some BIOS (VESA) screens */
+            int r = v->red.offset / 8, g = v->green.offset / 8, b = v->blue.offset / 8;
+            for (int x = 0; x < w; x++, s += 3, d += 3) {
+                d[r] = s[0];
+                d[g] = s[1];
+                d[b] = s[2];
+            }
         } else {
             uint16_t *o = (uint16_t *)d;
             for (int x = 0; x < w; x++, s += 3)

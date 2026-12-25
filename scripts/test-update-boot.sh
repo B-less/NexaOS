@@ -1,5 +1,6 @@
 #!/bin/sh
-# NexaOS updating itself, for real, in a UEFI virtual machine: the real
+# NexaOS updating itself, for real, in a virtual machine (UEFI, or BIOS with
+# MODE=bios): the real
 # kernel, initramfs (scripts/build-initramfs.sh), boot menu
 # (scripts/build-iso.sh) and nexa-update, around a tiny stand-in system
 # whose init runs one step per boot:
@@ -11,7 +12,7 @@
 #   6  build 2 stays
 #   7  "start without saving": nothing saved is used
 #   8  a freshly written disk (no saved files): starts, and says what's needed
-# Usage: sh scripts/test-update-boot.sh [workdir]
+# Usage: [MODE=bios] sh scripts/test-update-boot.sh [workdir]
 # Needs dist/bzImage, build/native/nexa-{update,brokerd}, docker, QEMU and OVMF.
 set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -133,9 +134,14 @@ echo 'echo "R again=$(nexa-update install 2>&1)"' > "$W/step6.sh"
 echo 'echo "R check=$(nexa-update check)"' > "$W/step8.sh"; echo ':' > "$W/step7.sh"
 cp "$W/iso1.iso" "$W/fresh.img"; truncate -s 2G "$W/fresh.img"
 
-echo "[3/3] booting it eight times in UEFI (no KVM: a few minutes)..."
+mode=${MODE:-uefi}
+echo "[3/3] booting it eight times in $mode mode (no KVM: a few minutes)..."
 kvm=""; [ -w /dev/kvm ] && kvm="-enable-kvm -cpu host"
-cp "$ovmf/OVMF_VARS_4M.fd" "$W/vars.fd"
+firmware=
+if [ "$mode" = uefi ]; then
+    cp "$ovmf/OVMF_VARS_4M.fd" "$W/vars.fd"
+    firmware="-drive if=pflash,format=raw,readonly=on,file=$ovmf/OVMF_CODE_4M.fd -drive if=pflash,format=raw,file=$W/vars.fd"
+fi
 for n in ${BOOTS:-1 2 3 4 5 6 7 8}; do
     disk=$W/disk.img; direct=
     [ $n = 8 ] && disk=$W/fresh.img
@@ -147,8 +153,7 @@ for n in ${BOOTS:-1 2 3 4 5 6 7 8}; do
     mke2fs -q -t ext4 -d "$W/scn" "$W/scn.img" 256M
     timeout 900 qemu-system-x86_64 $kvm -m 2048 -smp 2 -display none -monitor none -no-reboot \
         -serial "file:$W/boot$n.log" \
-        -drive if=pflash,format=raw,readonly=on,file="$ovmf/OVMF_CODE_4M.fd" \
-        -drive if=pflash,format=raw,file="$W/vars.fd" \
+        $firmware \
         -drive file="$disk",format=raw,if=virtio -drive file="$W/scn.img",format=raw,if=virtio \
         ${direct:+-kernel "$W/dist1/bzImage" -initrd "$W/dist1/initramfs.cpio.gz"} \
         ${direct:+-append "nexa.live nexa.nopersist console=ttyS0 quiet"} \

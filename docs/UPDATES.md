@@ -44,8 +44,10 @@ it: copy your files off first). Use the `.iso.xz` from the release. Then:
 1. Settings > System > Keep my files on this disk (updates are saved there).
 2. Later: Settings > Updates > Check for a new NexaOS.
 
-Updating needs the computer to start NexaOS in UEFI mode (not the old BIOS
-mode).
+It works whether the computer starts NexaOS in UEFI mode or in the old BIOS
+mode, on a disk written with an ISO whose start menu is GRUB in both (it has
+`boot/grub/bios.img`). A stick that Rufus made in ISO mode starts through
+isolinux on BIOS computers, which can't start updates; Settings says so.
 
 ## How it works
 
@@ -74,6 +76,7 @@ the update before the current one.
 
 ## Testing
 
-`sh scripts/test-update-boot.sh` boots a UEFI virtual machine eight times
+`sh scripts/test-update-boot.sh` boots a UEFI virtual machine (BIOS
+with `MODE=bios`) eight times
 through install, rollback, confirm and starting without saved files, with the real kernel, initramfs, boot
 menu and updater around a tiny stand-in system.
