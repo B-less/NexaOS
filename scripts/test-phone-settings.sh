@@ -15,7 +15,7 @@ chmod 700 $XDG_RUNTIME_DIR
 cp -r /src/assets/iconset/NexaHexa /usr/share/icons/
 [ -d /usr/share/zoneinfo/Africa ] || apk add -q --no-cache tzdata >/dev/null
 PYTHONPATH=/src/common python3 -m nexa_common.themes apply --saved --no-reload >/dev/null
-printf "output * resolution 720x1440 scale 2 bg #1b1030 solid_color\ndefault_border none\nworkspace_layout tabbed\ngaps top 26\ngaps bottom 28\n" > /tmp/sway.conf
+printf "output * resolution 720x1440 scale 2 bg #1b1030 solid_color\ndefault_border none\ndefault_floating_border none\nhide_edge_borders --i3 none\nworkspace_layout tabbed\ngaps top 26\ngaps bottom 28\n" > /tmp/sway.conf
 exec dbus-run-session -- sh -c "
 sway -c /tmp/sway.conf >/tmp/sway.log 2>&1 &
 for i in \$(seq 50); do ls \$XDG_RUNTIME_DIR/wayland-* >/dev/null 2>&1 && break; sleep 0.2; done

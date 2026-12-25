@@ -442,6 +442,7 @@ class PhoneWifiPage(WifiPage):
         if off:
             self.current.set_text("Wi-Fi is off.")
             self.say("")
+        phone.fit(self.win)  # now, not a moment after the list is seen too wide
 
 
 class Radios(Gtk.Box):

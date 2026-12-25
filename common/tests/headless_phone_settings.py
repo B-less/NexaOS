@@ -15,7 +15,7 @@ for sub in ("common", "settings-app"):
 from nexa_common import gtk4compat  # noqa: F401,E402
 from gi.repository import Gio, Gtk  # noqa: E402
 
-from nexa_common import bluetooth, brain, broker, phoneconf, themes, wifi  # noqa: E402
+from nexa_common import bluetooth, brain, broker, phone, phoneconf, themes, wifi  # noqa: E402
 
 wifi._bus_factory = bluetooth._bus_factory = lambda: Gio.bus_get_sync(Gio.BusType.SESSION, None)
 from nexa_settings import phone_pages, system_pages, window as SW  # noqa: E402
@@ -133,6 +133,20 @@ other = next(k for k in themes.THEMES if k not in ("contrast", themes.load_setti
 p.colours.set_active_id(other)
 check("the colours change", pump(8, until=lambda: themes.load_settings()["theme"] == other and p.status.get_text() == "Changed."), p.status.get_text())
 
+
+
+def bars(n):
+    """Heights of the title bars Sway draws."""
+    out = [n["deco_rect"]["height"]] if n.get("app_id") else []
+    for c in n.get("nodes", []) + n.get("floating_nodes", []):
+        out += bars(c)
+    return out
+
+
+pump(1.0)
+tree = json.loads(subprocess.run(["swaymsg", "-t", "get_tree"], capture_output=True, text=True).stdout)
+check("...without a title bar over the app", bars(tree) == [0], str(bars(tree)))
+
 # ---- Display ----
 p = page("Display")
 p.blank.set_active_id("2")
@@ -212,6 +226,9 @@ try:
     r = p.radios
     pump(3, until=lambda: r.wifi.get_active() and r.air.get_sensitive())
     check("both are on: airplane mode is off", r.wifi.get_active() and not r.air.get_active(), str(state()))
+    pump(2.0, until=lambda: phone._min_width(win.get_child()) <= 360 and any("SavedNet" in t for t in words(p.list)))
+    pump(0.4)
+    check("the networks fit the screen, a saved one too", phone._min_width(win.get_child()) <= 360, str(phone._min_width(win.get_child())))
     subprocess.run(["grim", os.path.join(OUT, "phone-wifi.png")])
     r.air.set_active(True)
     check("airplane mode turns both off", pump(4, until=lambda: state() == (False, False)), str(state()))
