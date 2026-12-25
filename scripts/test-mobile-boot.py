@@ -192,7 +192,8 @@ def main(argv):
             time.sleep(10)
             vm.shot(os.path.join(shots, f"{app}.png"))
         for page in ("wi-fi", "battery", "display"):
-            vm.run(as_user("pkill -f nexa_settings; sleep 2; swaymsg exec 'nexa-settings " + page + "'"))
+            vm.run("pkill -u user -f '[n]exa.settings'; sleep 3")
+            vm.run(as_user(f"swaymsg exec 'nexa-settings {page}'"))
             vm.run("sleep 45", 200)
             vm.shot(os.path.join(shots, f"settings-{page}.png"))
         # A choice from Settings > Keyboard reaches the running keyboard.
