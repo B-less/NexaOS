@@ -4,3 +4,4 @@ nebula 1 #c77dff #ff6ec7 #2c1642
 aurora 1 #3ddbd9 #6fff9e #0c2c30
 eclipse 1 #ffb547 #ff7a45 #18140e
 daybreak 0 #2f6fed #7c4dff #ffffff
+contrast 1 #ffd400 #00e5ff #121212

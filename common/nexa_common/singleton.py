@@ -36,18 +36,20 @@ def _addr(app_id):
     return os.path.join(base, f"{app_id}.instance")
 
 
-def claim(app_id, paths):
+def claim(app_id, paths, files=True):
     """None if an instance was already running (files handed to it; exit).
     Otherwise a listening socket (this process is the instance) or ALONE if
-    the socket couldn't be set up (run without single-instance)."""
+    the socket couldn't be set up (run without single-instance).
+    files=False: the arguments aren't paths (a phone number)."""
     addr = _addr(app_id)
-    files = [os.path.abspath(p) for p in paths]
+    if files:
+        paths = [os.path.abspath(p) for p in paths]
     # Already running? Hand the files over.
     try:
         c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         c.settimeout(2)
         c.connect(addr)
-        c.sendall((json.dumps(files) + "\n").encode())
+        c.sendall((json.dumps(paths) + "\n").encode())
         c.close()
         return None
     except OSError:

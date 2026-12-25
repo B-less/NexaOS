@@ -36,5 +36,9 @@ Settings has what a phone needs: airplane mode, the home's icon size and sky,
 a PIN, battery saver, storage, the keyboard's size and alphabets. In QEMU,
 Brightness, Battery, Wi-Fi and Bluetooth say that there is nothing to set.
 
+The phone's own apps: Phone, Contacts, Messages, Clock, Calendar, Camera,
+Recorder and Weather. QEMU has no SIM and no camera, so Phone, Messages and
+Camera open but say that; the others work. Alarms ring with the Clock closed.
+
 Not in this version: the Store has no phone apps yet. QEMU can't show calls,
 the camera or battery life.

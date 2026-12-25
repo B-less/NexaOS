@@ -77,11 +77,11 @@ drives layer already are). On top:
 
 | Need | How |
 |---|---|
-| Calls and SMS | ModemManager (+ eg25-manager on PinePhone); the existing GNOME Calls and Chatty at first, themed; Nexa Phone and Messages apps (Rust UI logic + thin GTK) later. **Emergency calls are tested on every release** |
+| Calls and SMS | ModemManager (+ eg25-manager on PinePhone), added to the image with the first real phone. Nexa Phone and Messages (`phone-apps/`) are built and tested against a pretend modem; without a modem they say so. **Emergency calls are tested on every release** |
 | Mobile data | ModemManager + iwd/NetworkManager-free plumbing in the broker (APN settings in Settings) |
 | Wake on a call | suspend with the modem allowed to wake the phone; nexa-kerneld learns phone power states |
 | Battery | goal: a day of normal use. Measured per release (screen on, suspended, on a call). nexa-kerneld's power steering, Nexa Patterns warming apps you are about to open |
-| Camera | libcamera; a Nexa Camera app once the reference phone's camera works mainline |
+| Camera | Nexa Camera (`phone-apps/`) takes photos and films from any V4L2 camera; libcamera for the reference phone's sensors comes with P1 |
 | Rotation, proximity, light | iio-sensor-proxy; the screen turns off at your ear during calls |
 | Notifications | mako-like daemon from the PC, with a phone layout |
 
@@ -99,6 +99,17 @@ drives layer already are). On top:
 
 ## 6. Apps
 
+- **The phone's own apps** (`phone-apps/`, December 2026): Phone, Contacts,
+  Messages, Clock, Calendar, Camera, Recorder and Weather. All but Phone and
+  Messages are on the PC too. They share one private SQLite file
+  (`~/.local/share/nexa-pocket/pocket.db`), so the keypad knows your people
+  and the Calendar their birthdays. **nexa-remind** runs in the background:
+  it rings alarms and the timer, shows reminders, takes texts and calls and
+  keeps the call list. A ring sounds while the phone is locked, but it is
+  stopped after unlocking. Tests: `scripts/test-pocket-apps.sh`.
+  Still to come: calls answered from the lock screen (emergency calls too),
+  waking a suspended phone for an alarm, picture messages.
+- The Terminal isn't on the phone's home or in its search.
 - The `.nexa` format already has the architecture (`ARCH`): packages get an
   `aarch64` build; the Store shows what runs on this device. nexa-pack and
   the Store's catalogue gain the architecture field in practice.

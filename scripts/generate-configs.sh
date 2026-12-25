@@ -1251,13 +1251,14 @@ exec nexa-idle
 # nexa-boottime save adds this boot's timings to the history Nexa Pulse shows.
 # nexa-later (C) waits until the kernel's pressure counters show the system
 # has settled (at most 20 s), then starts them. Started with everything
-# else they slowed down what's on screen. In order: battery warnings; which
+# else they slowed down what's on screen. In order: battery warnings; alarms,
+# reminders, calls and texts (phone-apps); which
 # app is in front (nexa-kerneld gives it a CPU floor); Nexa Patterns (off
 # until switched on in Settings > Privacy); MicroBrain (pressure forecasts,
 # resource modes, background-work budget); Nexa Link (silent until a device
 # is paired; its pop-ups are part of nexa-parts); Nexa Doctor (restarts
 # desktop parts that stop, fixes common problems).
-exec nexa-later 'nexa-battery-watch' 'nexa-kerneld focus-watch' 'nexa-patternd serve' 'nexa-microbrain serve' 'nexa-linkd serve' 'nexa-doctor watch' 'nexa-boottime save'
+exec nexa-later 'nexa-battery-watch' 'nexa-remind' 'nexa-kerneld focus-watch' 'nexa-patternd serve' 'nexa-microbrain serve' 'nexa-linkd serve' 'nexa-doctor watch' 'nexa-boottime save'
 
 # Keybindings
 bindsym $mod+Return exec $term
@@ -1404,7 +1405,7 @@ exec-once = nexa-orbit
 exec-once = nexa-living
 exec-once = nexa-idle
 # Background services once the screen has drawn (see the Sway config).
-exec-once = nexa-later 'nexa-battery-watch' 'nexa-kerneld focus-watch' 'nexa-patternd serve' 'nexa-microbrain serve' 'nexa-linkd serve' 'nexa-doctor watch' 'nexa-boottime save'
+exec-once = nexa-later 'nexa-battery-watch' 'nexa-remind' 'nexa-kerneld focus-watch' 'nexa-patternd serve' 'nexa-microbrain serve' 'nexa-linkd serve' 'nexa-doctor watch' 'nexa-boottime save'
 exec-once = nexa-keyboard-layout
 
 general {

@@ -1,0 +1,49 @@
+#!/bin/sh
+# Stage the everyday apps (phone-apps/): Contacts, Clock, Calendar, Camera,
+# Recorder and Weather everywhere; Phone and Messages only on the phone
+# (a PC has no modem). nexa-remind rings and reminds while they are closed.
+set -eu
+
+rootfs=${1:-rootfs}
+base=${NEXAOS_BASE:-/home/nexa/NexaOS}
+lib="$rootfs/usr/local/lib/nexa-pocket"
+bin="$rootfs/usr/local/bin"
+share="$rootfs/usr/share/applications"
+
+rm -rf "$lib"
+mkdir -p "$lib" "$bin" "$share"
+for d in "$base"/phone-apps/nexa_*; do
+    cp -a "$d" "$lib/"
+done
+find "$lib" -name __pycache__ -type d -prune -exec rm -rf {} +
+
+launcher() {  # program module
+    printf '%s\n' '#!/bin/sh' '. /usr/local/lib/nexa-wayland-env.sh' \
+        "exec env PYTHONPATH=\"/usr/local/lib/nexa-pocket:/usr/local/lib/nexa-common:\${PYTHONPATH:-}\" python3 -m $2 \"\$@\"" > "$bin/$1"
+    chmod +x "$bin/$1"
+}
+
+app() {  # id name comment categories [more lines]
+    launcher "nexa-$1" "nexa_$1"
+    {
+        printf '%s\n' '[Desktop Entry]' 'Type=Application' "Name=$2" "Comment=$3" "Exec=/usr/local/bin/nexa-$1${6:-}" "Icon=nexa-$1" 'Terminal=false' "Categories=$4"
+        [ -z "${5:-}" ] || printf '%s\n' "$5"
+    } > "$share/nexa-$1.desktop"
+}
+
+app contacts Contacts "The people you call and write to" "Office;ContactManagement;" "MimeType=text/vcard;text/x-vcard;" " %f"
+app clock Clock "Alarms, world time, stopwatch and timer" "Utility;Clock;"
+app calendar Calendar "Your days, with reminders" "Office;Calendar;"
+app camera Camera "Photos and videos" "AudioVideo;Photography;"
+app recorder Recorder "Record a voice or a sound" "AudioVideo;Audio;Recorder;"
+app weather Weather "Now and the next days" "Utility;"
+if [ "${NEXA_ARCH:-x86_64}" = aarch64 ]; then
+    app phone Phone "Call someone" "Network;Telephony;" "MimeType=x-scheme-handler/tel;" " %u"
+    app messages Messages "Write a text" "Network;Telephony;" "MimeType=x-scheme-handler/sms;" " %u"
+else
+    rm -rf "$lib/nexa_messages"  # Messages uses Phone; neither is for a PC
+    rm -rf "$lib/nexa_phone"
+fi
+launcher nexa-ring nexa_ring
+launcher nexa-remind nexa_pocket.remind
+echo "phone apps staged into $rootfs"

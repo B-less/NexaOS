@@ -118,7 +118,7 @@ hive = subprocess.Popen(["nexa-hive"], executable=HIVE, env=env, stderr=open("/t
 
 check(wait(lambda: len(st()["tiles"]) >= 10), "home shows a tile for every app", str(st())[:300])
 ids = [t[0] for t in st().get("tiles", [])]
-check(ids[:3] == ["nexa-browser", "nexa-files", "nexa-ai"], "the everyday apps come first", str(ids))
+check(ids[:4] == ["nexa-phone", "nexa-messages", "nexa-contacts", "nexa-browser"], "the everyday apps come first", str(ids))
 check(not {"nexa-power", "nexa-nexus", "foot-server", "footclient", "nexa-volume"} & set(ids), "PC panels aren't on it", str(ids))
 check(all(20 < t[1] < W / U - 20 for t in st()["tiles"]), "no tile leaves the screen")
 check(st()["across"] == 4 and len({t[2] for t in st()["tiles"][:4]}) == 1 and [t[1] for t in st()["tiles"][4:8]] == [t[1] for t in st()["tiles"][:4]],
@@ -127,8 +127,11 @@ check(wait(lambda: 40 < st()["glyph_px"] < 90), "glyphs are drawn at the screen'
 time.sleep(0.8)
 shot("hive-1-home.png")
 
-# Medium tiles all fit here: nothing to scroll, and a drag still isn't a tap.
+# The last row is under the search box: a drag shows it, and isn't a tap.
 swipe(360, 1000, 360, 500)
+time.sleep(0.8)
+check(wait(lambda: st()["scroll"] > 20), "a drag shows the last icons", str(st().get("scroll")))
+swipe(360, 500, 360, 1200)
 time.sleep(0.5)
 check(wait(lambda: st()["scroll"] == 0), "the icons spring back", str(st().get("scroll")))
 check(st()["windows"] == 0 and not st()["starting"], "a drag that starts on a tile doesn't open it")

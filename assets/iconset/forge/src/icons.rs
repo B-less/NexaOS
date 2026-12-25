@@ -44,6 +44,9 @@ fn file_outline() -> Vec<S> {
 fn speaker() -> S {
     fp(&[(3.0, 9.0), (7.0, 9.0), (12.0, 4.5), (12.0, 19.5), (7.0, 15.0), (3.0, 15.0)])
 }
+fn cloud(dy: f64) -> Vec<S> {
+    vec![a(7.5, 13.0 + dy, 4.0, 90.0, 262.0), a(12.3, 10.2 + dy, 5.2, 194.0, 340.0), a(17.2, 13.4 + dy, 3.6, 276.0, 450.0), l(7.5, 17.0 + dy, 17.2, 17.0 + dy)]
+}
 fn wifi(bars: usize) -> Vec<S> {
     let mut v = vec![fc(12.0, 19.0, 1.7)];
     for (i, rad) in [5.5, 10.0, 14.5].iter().enumerate() {
@@ -211,6 +214,15 @@ pub fn all() -> Vec<Icon> {
         icon("printer", "devices", vec![p(&[(7.0, 9.0), (7.0, 3.0), (17.0, 3.0), (17.0, 9.0)]), r(3.0, 9.0, 18.0, 8.0, 2.0), r(7.0, 14.0, 10.0, 7.0, 1.0)]),
         icon("drive-removable-media", "devices", vec![r(7.0, 9.0, 10.0, 12.0, 2.0), p(&[(9.0, 9.0), (9.0, 3.5), (15.0, 3.5), (15.0, 9.0)]), fr(10.5, 5.2, 1.1, 1.6, 0.3), fr(12.4, 5.2, 1.1, 1.6, 0.3)]),
         icon("drive-harddisk", "devices", vec![r(3.0, 7.0, 18.0, 10.0, 2.0), l(3.0, 13.0, 21.0, 13.0), fc(17.0, 15.0, 0.9)]),
+        // ---- the phone's own apps ----
+        icon("nexa-call", "actions", vec![pc(&[(5.2, 3.2), (8.6, 3.2), (10.1, 7.9), (7.9, 9.7), (10.6, 13.6), (14.3, 16.1), (16.1, 13.9), (20.8, 15.4), (20.8, 18.8), (18.6, 20.8), (11.6, 18.6), (5.4, 12.4), (3.2, 5.4)])]),
+        icon("nexa-call-end", "actions", vec![pc(&[(23.0, 13.7), (20.6, 16.1), (16.2, 13.9), (16.5, 11.0), (11.9, 10.2), (7.5, 11.0), (7.8, 13.9), (3.4, 16.1), (1.0, 13.7), (1.1, 10.8), (7.6, 7.4), (16.4, 7.4), (22.9, 10.8)])]),
+        icon("nexa-message", "actions", vec![pc(&[(3.5, 4.5), (20.5, 4.5), (20.5, 16.5), (11.5, 16.5), (7.0, 20.5), (7.0, 16.5), (3.5, 16.5)]), l(8.0, 8.8, 16.0, 8.8), l(8.0, 12.4, 13.0, 12.4)]),
+        icon("nexa-backspace", "actions", vec![pc(&[(8.0, 5.0), (21.0, 5.0), (21.0, 19.0), (8.0, 19.0), (3.0, 12.0)]), l(11.5, 9.5, 16.5, 14.5), l(16.5, 9.5, 11.5, 14.5)]),
+        icon("nexa-timer", "status", vec![c(12.0, 13.5, 7.5), l(9.5, 3.0, 14.5, 3.0), l(12.0, 3.0, 12.0, 6.0), l(12.0, 13.5, 15.0, 10.5)]),
+        icon("nexa-weather-cloud", "status", cloud(2.0)),
+        icon("nexa-weather-rain", "status", [cloud(-1.5), vec![l(8.0, 18.5, 7.0, 21.0), l(12.5, 18.5, 11.5, 21.0), l(17.0, 18.5, 16.0, 21.0)]].concat()),
+        icon("nexa-weather-storm", "status", [cloud(-1.5), vec![p(&[(13.0, 13.0), (10.5, 17.5), (14.0, 17.5), (11.5, 21.5)])]].concat()),
         // ---- file types ----
         icon("text-x-generic", "mimetypes", [file_outline(), vec![l(9.0, 13.0, 16.0, 13.0), l(9.0, 17.0, 16.0, 17.0)]].concat()),
         icon("application-pdf", "mimetypes", [file_outline(), vec![fr(8.5, 12.0, 8.0, 5.5, 1.0)]].concat()),
@@ -265,6 +277,8 @@ pub fn apps() -> Vec<App> {
         app("nexa-weather", "Weather", "display-brightness", "#ffd15c", "#f4842a"),
         app("nexa-maps", "Maps", "find-location", "#6ee08c", "#1f9e5a"),
         app("nexa-backup", "Backup", "document-open-recent", "#56d4e8", "#1a7fa8"),
+        app("nexa-phone", "Phone", "nexa-call", "#74e79b", "#179a5b"),
+        app("nexa-messages", "Messages", "nexa-message", "#6fe0ea", "#1f7fc4"),
         app("nexa-contacts", "Contacts", "avatar-default", "#9a8cff", "#5a46c8"),
         app("nexa-recorder", "Recorder", "audio-input-microphone", "#ff7f8f", "#c8304c"),
         app("nexa-games", "Games", "input-gaming", "#78e07a", "#2b9a46"),

@@ -32,7 +32,7 @@ ROOTFS_RELDIR := $(patsubst $(BASE_DIR)/%,%,$(ROOTFS_DIR))
 DIST_RELDIR := $(patsubst $(BASE_DIR)/%,%,$(DIST_DIR))
 
 .PHONY: help all clean distclean setup build boot iso package docker ci test docs
-.PHONY: test-kernel-modules kernel rootfs disk initramfs apps nexa-apps gui-apps stage-gui-rootfs install-deps check-env refresh native test-native test-files-app test-desktop-card test-titlebar test-store-app publish-store iconset test-theme-live test-desktop-drives preload-map test-nexa-later test-settings-devices test-editor-app test-viewer-app test-pdf-app test-music-app test-browser-features test-photos-app test-intent test-backup-app test-mail-app test-constellation test-voice
+.PHONY: test-pocket-apps test-kernel-modules kernel rootfs disk initramfs apps nexa-apps gui-apps stage-gui-rootfs install-deps check-env refresh native test-native test-files-app test-desktop-card test-titlebar test-store-app publish-store iconset test-theme-live test-desktop-drives preload-map test-nexa-later test-settings-devices test-editor-app test-viewer-app test-pdf-app test-music-app test-browser-features test-photos-app test-intent test-backup-app test-mail-app test-constellation test-voice
 .SECONDARY:
 
 # ============================================================================
@@ -375,6 +375,10 @@ iconset:
 	@docker run --rm -v "$(BASE_DIR):/src" -v /var/tmp/nexa-cargo:/root/.cargo/registry -w /src/assets/iconset/forge nexa-rust:$(shell echo $(ALPINE_VERSION) | cut -d. -f1,2) sh -c 'cargo test -q && cargo run -q --release -- /src/assets/iconset/NexaHexa /src/assets/iconset/themes.txt && chown -R $(shell id -u):$(shell id -g) /src/assets/iconset'
 	@docker run --rm -v "$(BASE_DIR)/assets/iconset:/i" nexa-apptest:$(basename $(ALPINE_VERSION)) python3 -c "import gi; gi.require_version('GdkPixbuf', '2.0'); from gi.repository import GdkPixbuf; GdkPixbuf.Pixbuf.new_from_file_at_size('/i/NexaHexa/preview.svg', 1240, -1).savev('/i/preview.png', 'png', [], []); GdkPixbuf.Pixbuf.new_from_file_at_size('/i/NexaHexa/preview-themes.svg', 1240, -1).savev('/i/preview-themes.png', 'png', [], [])" 2>/dev/null
 	@echo "icons: assets/iconset/NexaHexa, preview: assets/iconset/preview.png"
+
+# The everyday apps (phone-apps/) on a phone's screen, with a pretend modem.
+test-pocket-apps:
+	@sh scripts/test-pocket-apps.sh
 
 # Orbit, the app rail (C): unit tests, then a headless Sway with a real pointer.
 test-orbit:

@@ -38,6 +38,8 @@ int main(int argc, char **argv)
     char n[64];
     tile_name("nexa-pulse", "Nexa Pulse", n, sizeof n);
     CHECK(!strcmp(n, "Pulse"), "\"Nexa Pulse\" is \"Pulse\" on its tile");
+    tile_name("nexa-viewer", "Nexa Viewer", n, sizeof n);
+    CHECK(!strcmp(n, "Photos"), "the viewer is Photos on a phone");
     tile_name("nexa-ai", "NexaOS Assistant", n, sizeof n);
     CHECK(!strcmp(n, "Assistant"), "\"NexaOS Assistant\" is \"Assistant\"");
     tile_name("foot", "Foot", n, sizeof n);

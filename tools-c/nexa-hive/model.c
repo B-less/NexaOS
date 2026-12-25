@@ -48,6 +48,7 @@ int grid_hit(const struct grid *g, int n, double x, double y)
 void tile_name(const char *id, const char *name, char *out, size_t cap)
 {
     if (!strcmp(id, "foot") || !strcmp(id, "org.codeberg.dnkl.foot")) name = "Terminal";
+    else if (!strcmp(id, "nexa-viewer")) name = "Photos";
     else if (!strncmp(name, "NexaOS ", 7) && name[7]) name += 7;
     else if (!strncmp(name, "Nexa ", 5) && name[5]) name += 5;
     snprintf(out, cap, "%s", name);

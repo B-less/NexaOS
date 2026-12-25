@@ -19,7 +19,13 @@ chown "$OWNER" /src/build/test/nexa-hive
 for t in nexa-signald nexa-signalctl; do
     [ -x "$repo/build/native/$t" ] || { echo "build/native/$t is missing: sh scripts/build-native.sh"; exit 1; }
 done
-docker run --rm --cap-add SYS_NICE -v "$repo:/src:ro" -v "$repo/rootfs/usr/share/applications:/desktop:ro" -v "$(cd "$out" && pwd):/out" -e OUT=/out "nexa-apptest:${version%.*}" sh -c '
+# The phone's app list: the image's, with the phone's own apps.
+root=$(mktemp -d)
+trap 'rm -rf "$root"' EXIT
+mkdir -p "$root/usr/share/applications"
+cp "$repo"/rootfs/usr/share/applications/*.desktop "$root/usr/share/applications/"
+NEXAOS_BASE="$repo" NEXA_ARCH=aarch64 sh "$repo/scripts/stage-phone-apps.sh" "$root" >/dev/null
+docker run --rm --cap-add SYS_NICE -v "$repo:/src:ro" -v "$root/usr/share/applications:/desktop:ro" -v "$(cd "$out" && pwd):/out" -e OUT=/out "nexa-apptest:${version%.*}" sh -c '
 apk info -e wtype wvkbd | grep -q wvkbd || apk add --no-cache -q wtype wvkbd >/dev/null
 export XDG_RUNTIME_DIR=/tmp/xdg WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 HOME=/root
 mkdir -p $XDG_RUNTIME_DIR /tmp/bin && chmod 700 $XDG_RUNTIME_DIR

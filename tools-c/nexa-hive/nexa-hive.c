@@ -332,8 +332,10 @@ static void count_open(void);
 
 static void load_first(void)
 {
-    static const char *const start[] = {"nexa-browser", "nexa-files", "nexa-ai", "nexa-music", "nexa-notes", "nexa-settings",
-                                        "nexa-store", "nexa-viewer", "nexa-calc", "foot", "org.codeberg.dnkl.foot"};
+    static const char *const start[] = {"nexa-phone", "nexa-messages", "nexa-contacts", "nexa-browser",
+                                        "nexa-camera", "nexa-viewer", "nexa-clock", "nexa-calendar",
+                                        "nexa-ai", "nexa-weather", "nexa-music", "nexa-files",
+                                        "nexa-notes", "nexa-recorder", "nexa-calc", "nexa-settings", "nexa-store"};
     char *t = NULL;
     V.nfirst = 0;
     if (g_file_get_contents(V.conf_path, &t, NULL, NULL)) {

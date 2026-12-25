@@ -191,6 +191,20 @@ def main(argv):
             print(f"{'ok  ' if ok else 'FAIL'} {app} fills the screen" + ("" if ok else f": {where!r}"), flush=True)
             time.sleep(10)
             vm.shot(os.path.join(shots, f"{app}.png"))
+        # The phone's own apps, one at a time; alarms and calls have their listener.
+        got = vm.run("for i in $(seq 60); do pgrep -u user -f '[n]exa_pocket.remind' | wc -l | grep -v '^0' && break; sleep 1; done", 100)
+        ok = bool(got and got.strip().isdigit())
+        failed += not ok
+        print(f"{'ok  ' if ok else 'FAIL'} nexa-remind runs" + ("" if ok else f": {got!r}"), flush=True)
+        for app in ("phone", "messages", "contacts", "clock", "calendar", "camera", "recorder", "weather"):
+            vm.run(as_user(f"swaymsg exec nexa-{app}"))
+            where = vm.run(f"for i in $(seq 60); do {as_user('swaymsg -t get_tree')} | python3 -c '{WINDOW}' nexa-{app} && break; sleep 1; done", 200)
+            ok = where == "0 360"
+            failed += not ok
+            print(f"{'ok  ' if ok else 'FAIL'} nexa-{app} fills the screen" + ("" if ok else f": {where!r}"), flush=True)
+            time.sleep(4)
+            vm.shot(os.path.join(shots, f"nexa-{app}.png"))
+            vm.run(f"pkill -u user -f '[n]exa_{app}'")
         for page in ("wi-fi", "battery", "display"):
             vm.run("pkill -u user -f '[n]exa.settings'; sleep 3")
             vm.run(as_user(f"swaymsg exec 'nexa-settings {page}'"))
