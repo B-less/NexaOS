@@ -211,6 +211,7 @@ class Phone(ui.Window):
         page.pack_start(tools, False, False, 0)
         bar = Gtk.Box(spacing=10, homogeneous=True)
         path = c["path"]
+        self.live["tools"] = tools
         self.live["answer"] = ui.button("Answer", "nexa-call-symbolic", lambda: self._do(self.line.answer, path), "pk-yes")
         bar.pack_start(ui.button("Hang up", "nexa-call-end-symbolic", lambda: self._do(self.line.hang_up, path), "destructive-action"), True, True, 0)
         bar.pack_start(self.live["answer"], True, True, 0)
@@ -229,6 +230,7 @@ class Phone(ui.Window):
             text = lasted(time.monotonic() - c["since"])
         c["how"].set_text(text)
         c["answer"].set_visible(c.get("state") == "incoming")
+        c["tools"].set_visible(c.get("state") != "incoming")
 
     def _tone(self, k):
         if self.live and self.live.get("state") == "active":

@@ -7,6 +7,7 @@ gi.require_version("Gdk", "3.0")
 from gi.repository import Gtk, Gdk
 
 from . import archiveops
+from nexa_common import phone
 from nexa_common.titlebar import attach_titlebar
 
 CSS = b"""
@@ -106,7 +107,7 @@ class ArchiveWindow(Gtk.Window):
 
         scroller.add(self.view)
         self.pages = Gtk.Stack()
-        self.pages.add_named(_empty_state("Open a zip or tar archive to see what's inside.\nCtrl+O, or open one from Files.",
+        self.pages.add_named(_empty_state("Open a zip or tar archive to see what's inside." + ("" if phone.on() else "\nCtrl+O, or open one from Files."),
                                           self._on_open), "empty")
         self.pages.add_named(scroller, "list")
         self.pages.show_all()  # so a file opened at start can switch to its page

@@ -173,6 +173,8 @@ def phone():
     check(until(lambda: data.calls() and data.calls()[0]["kind"] == "out", 4), "nexa-remind lists the call", data.calls())
     steer("ring", "0201112222")
     check(until(lambda: "is calling you" in words(w), 4), "Phone: someone calls", words(w))
+    check(not any(isinstance(b, Gtk.ToggleButton) and b.get_mapped() and b.get_label() in ("Mute", "Keypad") for b in everything(w)),
+          "Mute and Keypad wait for the answer")
     shot(w, "phone-3-incoming")
     press(w, "Answer")
     check("answer" in said(), "Phone: answered")
@@ -243,6 +245,7 @@ def clock():
     shot(w, "clock-3-world")
     press(w, "Add a city")
     pump(0.5)
+    check("Ghana" in words(w) and "ACT" not in words(w), "Clock: cities with their country, no old names", words(w)[:200])
     shot(w, "clock-4-city")
     w.back()
     w.tab("Stopwatch")

@@ -44,17 +44,19 @@ nexa-locker --daemonize; sleep 1
 slide; locked && pass "with a password the slide brings the pad" || fail "the slide opened a phone with a password"
 grim /out/pin.png
 # Where the digits are: phone_keys() in tools-c/nexa-locker/phone.h.
-d1="178 713" d2="360 713" d5="451 871" d8="542 1028" d0="451 1186"
+d1="164 728" d2="360 728" d5="360 888" d8="360 1048" d0="360 1208"
 tap $d1 $d1 $d1 $d1; sleep 0.3; grim /out/pin-typed.png; tap 360 1360; sleep 4
 locked && pass "a wrong PIN stays locked" || fail "a wrong PIN opened it"
 grim /out/wrong.png
-tap $d2 $d5 $d8 $d8 620 1360 $d0 360 1360
+tap $d2 $d5 $d8 $d8 556 1208 $d0 360 1360
 opens && pass "the right one, with a slip deleted, opens" || fail "the right PIN did not open it"
 
 # A password of letters: q, capital W, #, 7
 echo "root:qW#7" | chpasswd >/dev/null
 nexa-locker --daemonize; sleep 1; slide
-tap 110 1360; sleep 0.3; grim /out/letters.png
+tap 164 1208; sleep 0.3; grim /out/letters.png; sleep 1.5; grim /out/letters-later.png
+magick compare -metric AE -extract 720x600+0+700 /out/letters.png /out/letters-later.png null: >/tmp/ae 2>&1 || true
+[ "$(sed "s/[^0-9].*//" /tmp/ae)" = 0 ] && pass "the letters are there at once" || fail "the letters came late ($(cat /tmp/ae))"
 kw=69.6
 key() { awk -v c=$1 -v r=$2 -v n=$3 "BEGIN {printf \"%d %d\", 360 - n * $kw / 2 + (c + 0.5) * $kw, 908 + r * 100 + 50}"; }
 tap $(key 0 1 10) 60 1258 $(key 1 1 10) 190 1360 $(key 2 0 10) 190 1360 $(key 6 0 10); sleep 0.2

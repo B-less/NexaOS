@@ -89,6 +89,8 @@ def steps():
         "nexa_notes": [("Note", lambda: win._on_select(None, win_first_note()) or win._show_note()),
                        ("Back", lambda: win._nexa_back_fn())],
         "nexa_music": [("Choose", lambda: GLib.idle_add(lambda: win.on_open() and False))],
+        "nexa_viewer": [("Choose", lambda: GLib.idle_add(lambda: win.on_open() and False))],
+        "nexa_pdf": [("Choose", lambda: GLib.idle_add(lambda: win.on_open() and False))],
         "nexa_archive": [("Choose", lambda: GLib.idle_add(lambda: win._on_open(None) and False))],
     }.get(module)
     if taps:

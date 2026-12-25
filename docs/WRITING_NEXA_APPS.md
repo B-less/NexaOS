@@ -204,6 +204,9 @@ not** hard-code other colours, except inside media (a video frame, a photo).
   `phone.list_first(window, root, pane, content)` (the list, then one page
   with an arrow back). A toolbar goes by the thumb with
   `phone.strip(toolbar, bottom=True)`. All of them do nothing on a PC.
+  `Gtk.FileChooserDialog` and `Gtk.FileChooserNative` are a page made for the
+  phone there (`nexa_common/phone_files.py`); use them as usual. Don't name
+  keys or dropping files in texts a phone shows.
   Check with `sh scripts/test-phone-apps.sh OUT_DIR MODULE`.
 - **Words:** plain and short. Say what happened and what to do next ("The
   drive is still in use - close anything using it and try again."). No

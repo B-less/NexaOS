@@ -182,6 +182,9 @@ def main(argv):
         print(f"{'ok  ' if ok else 'FAIL'} a slide up opens the phone", flush=True)
         time.sleep(15)
         vm.shot(os.path.join(shots, "home.png"))
+        # Nobody touches this phone: without this it locks after 5 minutes and
+        # the pictures show the lock screen.
+        vm.run("pkill -u user -x swayidle")
         # An app fills the screen between the status line and the Cell.
         for app in ("nexa-files", "nexa-settings"):
             vm.run(as_user(f"swaymsg exec {app}"))

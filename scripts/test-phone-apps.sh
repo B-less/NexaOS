@@ -37,6 +37,9 @@ cp -r /src/assets/iconset/NexaHexa /usr/share/icons/
 echo "Shopping list" > $HOME/.local/share/nexa-notes/a.txt
 echo "Ideas for the weekend" > $HOME/.local/share/nexa-notes/b.txt
 echo hello > $HOME/note.txt
+cp /src/assets/wallpapers/nexa-horizon.png /src/assets/iconset/preview.png $HOME/Pictures/
+for n in Morning Evening "A song with quite a long name that goes on"; do head -c 3200000 /dev/zero > "$HOME/Music/$n.mp3"; done
+mkdir -p $HOME/Music/Albums
 PYTHONPATH=/src/common python3 -m nexa_common.themes apply --saved --no-reload >/dev/null
 printf "output * resolution 720x1440 scale 2 bg #1b1030 solid_color\ndefault_border none\ndefault_floating_border none\nhide_edge_borders --i3 none\nworkspace_layout tabbed\ngaps top 26\ngaps bottom 28\n" > /tmp/sway.conf
 exec dbus-run-session -- sh -c "

@@ -10,8 +10,25 @@ from nexa_common import design
 from nexa_pocket import alarms, ui
 
 
+ZONES = "/usr/share/zoneinfo"
+
+
 def city(zone):
     return zone.rsplit("/", 1)[-1].replace("_", " ")
+
+
+def cities():
+    """{zone: country or part of the world} of real places: the list of zones
+    by country, without the old and short names ("ACT", "Brazil/Acre")."""
+    def table(name):
+        with open(f"{ZONES}/{name}", encoding="utf-8") as f:
+            return [line.rstrip("\n").split("\t") for line in f if not line.startswith("#")]
+    try:
+        land = {r[0]: r[1] for r in table("iso3166.tab")}
+        return {r[2]: land.get(r[0], r[2].split("/")[0]) for r in table("zone.tab")}
+    except (OSError, IndexError):
+        parts = ("Africa", "America", "Antarctica", "Asia", "Atlantic", "Australia", "Europe", "Indian", "Pacific")
+        return {z: z.split("/")[0] for z in zoneinfo.available_timezones() if z.split("/")[0] in parts and "/" in z}
 
 
 class Clock(ui.Window):
@@ -197,7 +214,8 @@ class Clock(ui.Window):
         page = ui.column(6, 10)
         find = Gtk.SearchEntry(placeholder_text="City")
         found = ui.column(0)
-        zones = sorted((z for z in zoneinfo.available_timezones() if "/" in z and not z.startswith(("Etc/", "SystemV/", "US/", "posix", "right"))), key=city)
+        where = cities()
+        zones = sorted(where, key=city)
 
         def pick(z):
             state = alarms.load()
@@ -210,8 +228,8 @@ class Clock(ui.Window):
         def fill(*_a):
             ui.clear(found)
             want = find.get_text().strip().lower()
-            for z in [z for z in zones if want in city(z).lower() or want in z.lower()][:40]:
-                found.pack_start(ui.row(city(z), z.split("/")[0], do=lambda z=z: pick(z)), False, False, 0)
+            for z in [z for z in zones if want in city(z).lower() or want in where[z].lower()][:40]:
+                found.pack_start(ui.row(city(z), where[z], do=lambda z=z: pick(z)), False, False, 0)
             if not found.get_children():
                 found.pack_start(ui.label("No city with that name. Try a bigger one near it.", "pk-sub", wrap=True), False, False, 10)
             found.show_all()

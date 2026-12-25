@@ -47,6 +47,10 @@ def css():
     drop = "" if GTK4 else "-gtk-icon-shadow: none;"
     return f"""
 window.background {{ background-image: linear-gradient(to bottom, @nexa_phone_top 0%, @nexa_bg_deep 46%); background-color: @nexa_bg_deep; }}
+dialog.background {{ background-image: linear-gradient(to bottom, @nexa_phone_top 0%, @nexa_bg_deep 46%); background-color: @nexa_bg_deep; }}
+dialog.background > box {{ background-color: transparent; }}
+{"window.background.csd, dialog.background.csd { box-shadow: none; border-radius: 0; }" if GTK4 else
+ "window.background > decoration, dialog.background > decoration { box-shadow: none; border: none; border-radius: 0; margin: 0; }"}
 window.background *:focus, window.background *:focus-visible {{ outline: none; }}
 headerbar.nexa-titlebar {{ background-image: none; background-color: @nexa_phone_top; border: none; box-shadow: none;
     min-height: 56px; padding: 4px 14px 0 18px; border-radius: 0; }}
@@ -68,11 +72,13 @@ button.suggested-action, #actionbtn, #primary, #send {{ background-color: @nexa_
 button.suggested-action label, #actionbtn label, #primary label, #send label {{ color: @nexa_on_accent; font-weight: 700; }}
 button.nx-btn {{ border-radius: 999px; border: none; padding: 0 17px; }}
 button.destructive-action {{ background-color: @nexa_crit; color: @nexa_on_accent; }}
-#actionbtn:disabled, #primary:disabled {{ background-color: alpha(@nexa_text_strong, 0.05); }}
+button.suggested-action:disabled, #actionbtn:disabled, #primary:disabled {{ background-color: alpha(@nexa_text_strong, 0.05); }}
+button.suggested-action:disabled label {{ color: alpha(@nexa_text_strong, 0.34); }}
 spinbutton button, notebook tab button, treeview button {{ min-height: 0; border-radius: 0; background-color: transparent; }}
 spinbutton button {{ min-width: 30px; padding: 0 6px; }}
 notebook tab button {{ padding: 0 4px; }}
 combobox button, dropdown > button {{ border-radius: 16px; }}
+headerbar.nexa-titlebar button.nexa-hexbtn {{ padding: 0; min-width: 42px; }}
 button.nexa-phone-back {{ padding: 0; min-width: 40px; min-height: 40px; background-color: transparent; }}
 
 .nexa-phone-tight {{ padding: 10px; }}
@@ -342,6 +348,14 @@ def _row_text(row):
     return ""
 
 
+def show_pill(scroller, b):
+    """Slide a row of pills until this one is seen."""
+    if isinstance(scroller, Gtk.ScrolledWindow) and b.get_parent() is not None:
+        a = b.get_allocation()
+        scroller.get_hadjustment().clamp_page(a.x - 40, a.x + a.width + 40)
+    return False
+
+
 def rail(listbox, holder=None):
     """A side list as a row of pills. `listbox` keeps working (and keeps the
     app's handlers); `holder` is what it sits in on a PC, hidden here.
@@ -393,16 +407,9 @@ def rail(listbox, holder=None):
         for b in row.get_children():
             b.set_active(b.row is chosen)
             if b.row is chosen:
-                GLib.idle_add(show_pill, b)
+                GLib.idle_add(show_pill, getattr(row, "_nexa_strip", None), b)
         state["busy"] = False
 
-    def show_pill(b):
-        s = getattr(row, "_nexa_strip", None)
-        if s is None or b.get_parent() is None:
-            return False
-        a, adj = b.get_allocation(), s.get_hadjustment()
-        adj.clamp_page(a.x - 40, a.x + a.width + 40)
-        return False
     if holder is not None:
         holder.set_no_show_all(True)
         holder.hide()
@@ -524,6 +531,8 @@ def _show_title(window, *_a):
 def window(win, bar, title, close_btn):
     """An app's window on a phone; called by titlebar.attach_titlebar()."""
     _hook_dialogs()
+    from . import phone_files
+    phone_files.install()
     label = Gtk.Label(label=_short(title), xalign=0)
     label.set_ellipsize(Pango.EllipsizeMode.END)
     _class(label, "nexa-phone-title")
@@ -577,13 +586,17 @@ def _watch4(ref):
     w = ref()
     if w is None:
         return False
-    if w.get_mapped() and w.get_width() > _room(w):
+    if w.get_mapped() and (w.get_width() > _room(w) or w.get_child() is not None and _min_width(w.get_child()) > _room(w)):
         fit(w)
     return True
 
 
-def _too_wide(w, a):
-    if a.width > _room(w) and not getattr(w, "_nexa_fit_id", 0):
+def _too_wide(w, _a):
+    """What a page shows can grow later (a text that arrives): look at what
+    it needs, not at the window, which stays as wide as the screen."""
+    child = w.get_child()
+    need = _min_width(child) if child is not None else 0
+    if need > _room(w) and need != getattr(w, "_nexa_stuck", None) and not getattr(w, "_nexa_fit_id", 0):
         def again():
             w._nexa_fit_id = 0
             fit(w)
@@ -591,12 +604,14 @@ def _too_wide(w, a):
         w._nexa_fit_id = GLib.idle_add(again)
 
 
-def _room(w):
+def _screen():
     d = Gdk.Display.get_default()
+    return (d.get_monitors().get_item(0) if GTK4 else d.get_monitor(0)).get_geometry()
+
+
+def _room(w):
     try:
-        if GTK4:
-            return d.get_monitors().get_item(0).get_geometry().width
-        return d.get_monitor(0).get_geometry().width
+        return _screen().width
     except (AttributeError, TypeError):
         return WIDTH
 

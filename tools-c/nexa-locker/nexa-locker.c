@@ -182,6 +182,7 @@ static struct app {
     double px, py;
     int hover;
     int locked, running, exit_code, redraw;
+    int missed;                 /* a frame found no free buffer: draw at the next release */
     int ready_fd, watch_fd;
     char *pw;
     size_t pw_len;
@@ -1344,7 +1345,10 @@ static void draw_scene(cairo_t *cr, struct output *o, double W, double H) {
 
 /* ---------- Wayland buffers and surfaces ---------- */
 
-static void buffer_release(void *data, struct wl_buffer *b) { ((struct buffer *)data)->busy = 0; }
+static void buffer_release(void *data, struct wl_buffer *b) {
+    ((struct buffer *)data)->busy = 0;
+    if (A.missed) { A.missed = 0; A.redraw = 1; }
+}
 static const struct wl_buffer_listener buffer_listener = {.release = buffer_release};
 
 static void free_buffer(struct buffer *b) {
@@ -1568,7 +1572,7 @@ static void render_output(struct output *o) {
     struct buffer *b = NULL;
     for (int i = 0; i < 2; i++)
         if (!o->buf[i].busy) { b = &o->buf[i]; break; }
-    if (!b) return;  /* both on screen still: the next tick draws */
+    if (!b) { A.missed = 1; return; }  /* both on screen still: buffer_release draws */
     if ((b->w != BW || b->h != BH) && make_buffer(b, BW, BH) < 0) return;
     if (!o->bg || o->bg_w != BW || o->bg_h != BH) {
         if (o->glass) cairo_surface_destroy(o->glass);
@@ -2377,7 +2381,7 @@ static int run_locker(void) {
             {.fd = A.pam_fd, .events = POLLIN},
             {.fd = A.waiting.fd, .events = POLLIN},
         };
-        int n = poll(fds, 7, -1);  /* fds of -1 are skipped */
+        int n = poll(fds, 7, A.redraw ? 0 : -1);  /* fds of -1 are skipped */
         if (n < 0 && errno != EINTR) { wl_display_cancel_read(A.display); break; }
         if (n > 0 && (fds[0].revents & POLLIN)) {
             if (wl_display_read_events(A.display) < 0) break;

@@ -442,7 +442,7 @@ class PulseWindow(Gtk.Window):
         page.set_border_width(14)
         self._startup_box = page
         head = Gtk.Box(spacing=8)
-        self._boot_total = Gtk.Label(xalign=0)
+        self._boot_total = Gtk.Label(xalign=0, wrap=True)  # a phone is narrow
         self._boot_total.set_name("card-value")
         head.pack_start(self._boot_total, True, True, 0)
         refresh = self._toolbtn("Refresh", lambda *_: self.load_startup(), None)

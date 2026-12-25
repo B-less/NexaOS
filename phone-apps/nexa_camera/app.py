@@ -114,6 +114,7 @@ class Camera(ui.Window):
         self.which = 0
         self.sight.set_visible_child_name("view" if self.found else "none")
         self.bar.set_sensitive(bool(self.found))
+        self.dial.queue_draw()
         self.kinds.set_visible(bool(self.found))
         self.turn.set_sensitive(len(self.found) > 1)
         if self.found:
@@ -215,14 +216,13 @@ class Camera(ui.Window):
                 cr.line_to(*p)
             cr.close_path()
         cr.set_line_join(1)
-        cr.set_source_rgb(1, 1, 1)
+        there = 1 if self.found else 0.25  # nothing to take a photo with
+        cr.set_source_rgba(1, 1, 1, there)
         cr.set_line_width(4)
         shape(37)
         cr.stroke()
-        cr.set_source_rgb(*((0.95, 0.26, 0.32) if self.kind == "video" else (1, 1, 1)))
-        cr.set_line_width(6)
-        shape(13 if self.film else 25)
-        cr.stroke_preserve()
+        cr.set_source_rgba(*((0.95, 0.26, 0.32) if self.kind == "video" else (1, 1, 1)), there)
+        shape(16 if self.film else 28)
         cr.fill()
         return False
 

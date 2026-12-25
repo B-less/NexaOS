@@ -1,12 +1,12 @@
 /* The lock screen on a phone (NEXA_PHONE=1, set by nexa-desktop): included
  * by nexa-locker.c, and nothing like its PC layout. The home's sky; the
  * hours over the minutes; what arrived, as cards. Drag up to open. An
- * account with a password gets a pad there: ten digit cells in a comb, or
+ * account with a password gets a pad there: round digits as on the Phone, or
  * letters. The locker draws the pad itself, since nothing else may show
  * above a locked screen. */
 
 enum { K_CHAR, K_DEL, K_OK, K_LETTERS, K_DIGITS, K_SHIFT, K_SYMBOLS, K_SPACE };
-struct key { double x, y, w, h; int kind, hex; char label[8]; };
+struct key { double x, y, w, h; int kind, round; char label[8]; };
 
 static struct {
     nexa_spring lift;              /* 0 the clock, 1 the pad (or opening) */
@@ -48,10 +48,10 @@ static void phone_step(void) {
     P.at = t;
 }
 
-static void add_key(double x, double y, double w, double h, int hex, int kind, const char *label) {
+static void add_key(double x, double y, double w, double h, int round, int kind, const char *label) {
     if (P.nkeys == 48) return;
     struct key *k = &P.keys[P.nkeys++];
-    *k = (struct key){.x = x, .y = y, .w = w, .h = h, .hex = hex, .kind = kind};
+    *k = (struct key){.x = x, .y = y, .w = w, .h = h, .round = round, .kind = kind};
     snprintf(k->label, sizeof k->label, "%s", label);
 }
 
@@ -60,17 +60,12 @@ static void phone_keys(double W, double H) {
     double U = W / 360;
     P.nkeys = 0;
     if (P.page == 0) {
-        /* 1 2 3 / 4 5 / 6 7 8 / 9 0, nested. */
-        double hw = 84 * U, gap = 7 * U, r = hw / sqrt(3), step = (hw + gap) * sqrt(3) / 2, top = H - 412 * U;
-        for (int i = 0; i < 10; i++) {
-            int k = i % 5, row = i / 5 * 2 + (k >= 3), col = k >= 3 ? k - 3 : k, n = k >= 3 ? 2 : 3;
-            char l[2] = {"1234567890"[i], 0};
-            add_key(W / 2 + (col - (n - 1) / 2.0) * (hw + gap), top + r + row * step, r, 0, 1, K_CHAR, l);
-        }
-        double y = H - 62 * U;
-        add_key(20 * U, y, 90 * U, 44 * U, 0, K_LETTERS, "abc");
-        add_key(W / 2 - 60 * U, y, 120 * U, 44 * U, 0, K_OK, "Open");
-        add_key(W - 110 * U, y, 90 * U, 44 * U, 0, K_DEL, "Delete");
+        /* 1 2 3 / 4 5 6 / 7 8 9 / abc 0 Delete: the Phone's keypad. */
+        double r = 36 * U, across = 98 * U, down = 80 * U, top = H - 356 * U;
+        static const char *const pad[12] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "abc", "0", "Delete"};
+        for (int i = 0; i < 12; i++)
+            add_key(W / 2 + (i % 3 - 1) * across, top + i / 3 * down, r, 0, 1, i == 9 ? K_LETTERS : i == 11 ? K_DEL : K_CHAR, pad[i]);
+        add_key(W / 2 - 134 * U, H - 62 * U, 268 * U, 44 * U, 0, K_OK, "Open");
         return;
     }
     static const char *const rows[3][4] = {{"1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"},
@@ -102,7 +97,7 @@ static int phone_key_at(double x, double y) {
     phone_keys(P.W, P.H);
     for (int i = 0; i < P.nkeys; i++) {
         const struct key *k = &P.keys[i];
-        if (k->hex ? hex_inside(x - k->x, y - k->y, k->w) : x >= k->x - 2 && x < k->x + k->w + 2 && y >= k->y - 3 && y < k->y + k->h + 3) return i;
+        if (k->round ? hypot(x - k->x, y - k->y) <= k->w + 4 : x >= k->x - 2 && x < k->x + k->w + 2 && y >= k->y - 3 && y < k->y + k->h + 3) return i;
     }
     return -1;
 }
@@ -247,15 +242,18 @@ static void draw_phone(cairo_t *cr, struct output *o, double W, double H) {
     for (int i = 0; i < P.nkeys; i++) {
         const struct key *k = &P.keys[i];
         int hot = P.down && P.key == i, main_ = k->kind == K_OK, on = k->kind == K_SHIFT && P.page == 2;
-        double kx = k->hex ? k->x : k->x + k->w / 2, ky = k->hex ? k->y : k->y + k->h / 2;
-        if (k->hex) phone_cell(cr, kx, ky, k->w * (hot ? 0.93 : 1));
+        double kx = k->round ? k->x : k->x + k->w / 2, ky = k->round ? k->y : k->y + k->h / 2;
+        if (k->round) {
+            cairo_new_path(cr);
+            cairo_arc(cr, kx, ky, k->w * (hot ? 0.93 : 1), 0, 2 * M_PI);
+        }
         else rounded_rect(cr, k->x, k->y, k->w, k->h, k->kind == K_CHAR ? 9 * U : 14 * U);
         if (main_ || hot) set_rgb(cr, P_CORAL, (hot && main_ ? 0.8 : 1) * pa);
         else if (on) set_rgb(cr, P_WHITE, 0.9 * pa);
-        else set_rgb(cr, P_WHITE, (k->kind == K_CHAR ? 0.18 : 0.1) * pa);
+        else set_rgb(cr, P_WHITE, (k->kind == K_CHAR ? 0.18 : k->round ? 0 : 0.1) * pa);
         cairo_fill(cr);
-        double size = k->hex ? 30 * U : k->kind == K_CHAR ? 20 * U : k->w < 60 * U ? 12 * U : 14 * U;
-        text(cr, k->hex ? "Inter Display Medium" : "Inter Medium", size, 0, k->label, kx, ky, 1, on ? P_INK : P_WHITE, pa);
+        double size = k->round && k->kind == K_CHAR ? 30 * U : k->kind == K_CHAR ? 20 * U : k->w < 60 * U ? 12 * U : 14 * U;
+        text(cr, k->round && k->kind == K_CHAR ? "Inter Display Medium" : "Inter Medium", size, 0, k->label, kx, ky, 1, on ? P_INK : P_WHITE, pa);
     }
     cairo_restore(cr);
 }

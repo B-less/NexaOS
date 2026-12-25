@@ -499,7 +499,7 @@ class ViewerWindow(Gtk.Window):
         cr.set_source_rgba(*(bg[1] if bg[0] else Gdk.RGBA(0.03, 0.05, 0.12, 1)))
         cr.paint()
         if self.pix is None:
-            title, detail = self.problem or ("No picture open", "Press Open (Ctrl+O), or drop a picture here.")
+            title, detail = self.problem or ("No picture open", "Tap Open to choose one." if phone.on() else "Press Open (Ctrl+O), or drop a picture here.")
             text = ctx.lookup_color("nexa_text")
             muted = ctx.lookup_color("nexa_muted")
             for i, (t, colour, size) in enumerate(((title, text, 15), (detail, muted, 10))):

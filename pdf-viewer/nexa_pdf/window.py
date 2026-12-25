@@ -654,7 +654,7 @@ class PdfWindow(Gtk.Window):
     def _draw_empty(self, widget, cr):
         h = self.scroller.get_allocated_height()
         self._draw_text(widget, cr, "No document open", h / 2 - 30, 15, self._colour("nexa_text", (0.85, 0.88, 0.96, 1)))
-        self._draw_text(widget, cr, "Press Open (Ctrl+O), or drop a PDF here.", h / 2 + 4, 10, self._colour("nexa_muted", (0.56, 0.6, 0.77, 1)))
+        self._draw_text(widget, cr, "Tap Open to choose one." if phone.on() else "Press Open (Ctrl+O), or drop a PDF here.", h / 2 + 4, 10, self._colour("nexa_muted", (0.56, 0.6, 0.77, 1)))
 
     def _draw_presentation(self, widget, cr):
         i = self.present_page
