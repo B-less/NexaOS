@@ -71,9 +71,10 @@ provision() {  # packages|system
 step_packages() {
     own rm -rf "$root"
     mkdir -p "$root"
-    # Alpine's own base system for this processor
+    # Alpine's own base system for this processor, without Docker's marker:
+    # with /.dockerenv OpenRC takes it for a container and sets up no /dev.
     id=$(docker create "$base")
-    docker export "$id" | docker run --rm -i --platform "$own" -v "$repo:/workspace" "$builder" tar -x -C "/workspace/$root"
+    docker export "$id" | docker run --rm -i --platform "$own" -v "$repo:/workspace" "$builder" tar -x --exclude=.dockerenv -C "/workspace/$root"
     docker rm "$id" >/dev/null
     repo_url=$(conf ALPINE_REPO)
     own sh -c "printf '%s/main\n%s/community\n' '$repo_url' '$repo_url' > $root/etc/apk/repositories"
