@@ -19,6 +19,7 @@ static struct {
     int nkeys;
     struct rect power;
     double W, H;
+    double core_at;                /* when the mark began to draw itself; 0: not yet */
     /* the sky */
     double sky_t, drift;           /* how far along its lights are; 0 at rest .. 1 drifting */
     double sky_at, cost;           /* when it last moved; what a frame costs */
@@ -39,7 +40,16 @@ static void phone_cancel(void) {
     A.redraw = 1;
 }
 
+/* The Nexa Core over the date draws itself as the phone locks. */
+#define CORE_S 1.1
+static double core_drawn(void) {
+    if (A.preview || reduce_motion()) return 1;
+    if (!P.core_at) P.core_at = now_s();
+    return clampd((now_s() - P.core_at) / CORE_S, 0, 1);
+}
+
 static int phone_moving(void) {
+    if (P.core_at && now_s() - P.core_at < CORE_S + 0.1) return 1;
     return P.down || fabs(P.lift.value - P.lift.target) > 0.002 || fabs(P.lift.velocity) > 0.01;
 }
 
@@ -205,6 +215,7 @@ static void draw_phone(cairo_t *cr, struct output *o, double W, double H) {
     /* The date over the time. */
     double y = -(up * 120 + gone * 260) * U;
     if (a > 0) {
+        nexa_core(cr, W / 2, y + 42 * U, (14 + 10 * gone) * U, core_drawn(), -1, 0.95 * a);
         strftime(buf, sizeof buf, "%A, %e %B", &tmv);
         for (char *q = buf; *q; q++) if (q[0] == ' ' && q[1] == ' ') memmove(q, q + 1, strlen(q));
         text(cr, "Inter Display Semi-Bold", 20 * U, 0, buf, W / 2, y + 74 * U, 1, P_WHITE, 0.95 * a);
@@ -240,6 +251,7 @@ static void draw_phone(cairo_t *cr, struct output *o, double W, double H) {
     cairo_translate(cr, 0, off);
     snprintf(buf, sizeof buf, "%s:%s", hh, mm);
     text(cr, "Inter Semi-Bold", 14 * U, 0, buf, W / 2, 40 * U - off, 1, P_WHITE, pa);
+    nexa_core(cr, W / 2, top - 46 * U, 17 * U, 1, A.checking && !reduce_motion() ? t * 5 : -1, pa);
     text(cr, "Inter Display Semi-Bold", 24 * U, 0, A.display_name, W / 2, top, 1, P_WHITE, pa);
     rgb sc = P_WHITE;
     if (A.unlock_at > 0) snprintf(buf, sizeof buf, "Open");

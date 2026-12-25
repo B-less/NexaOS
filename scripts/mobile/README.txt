@@ -20,7 +20,8 @@ The mouse works as a finger: hold its button and move.
                                        front, or close the app
   Swipe the home sideways              more apps
   Pull the home down                   quick settings and notifications
-  Just type, or tap Search             find an app, or ask Nexa AI
+  Tap the hexagon in the dock          find an app (or just type)
+  Hold the hexagon                     Nexa AI
 The bar at the bottom edge:
   Tap it                               home
   Slide up from it                     the open apps (throw one up to close it)

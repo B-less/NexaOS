@@ -59,7 +59,10 @@ drives layer already are). On top:
   whose screen follows the window, it also sets its own 720x1440.
 - **Home.** Pages of rounded icons, four across, each with its name under it;
   a clock and a date widget on the first page; the four apps used most in a
-  glass dock; a Search button over it. Swipe sideways for the next page, down
+  glass dock. In the dock's middle is the **Nexa Core**, NexaOS's mark (the
+  hexagon with a ring and a dot, as at start-up): tap it to search, hold it
+  for Nexa AI. It also draws itself over the lock screen's date, and turns
+  while an app opens (`nexa_core()` in `tools-c/nexa-hive/sky.h`). Swipe sideways for the next page, down
   for quick settings. Hold an icon to keep its app at the front, close it, or
   change the icons' size.
 - **Lock screen.** The date over a large clock, notifications as glass cards

@@ -92,6 +92,43 @@ static inline cairo_surface_t *nexa_sky(int kind, int w, int h, double t, double
     return out;
 }
 
+/* The Nexa Core, NexaOS's mark: the pointy-top hexagon with a ring and a dot
+ * in it, as the boot animation draws it (bootsplash.c: the same proportions).
+ * drawn: how much of it is there, 0 to 1 (the hexagon draws itself, then the
+ * core appears). turn: < 0 at rest; else the ring is a third, turned so far:
+ * something is being waited for. */
+static inline void nexa_core_path(cairo_t *cr, double x, double y, double r)
+{
+    cairo_new_path(cr);
+    for (int k = 0; k < 6; k++) cairo_line_to(cr, x + r * sin(k * M_PI / 3), y - r * cos(k * M_PI / 3));
+    cairo_close_path(cr);
+}
+static inline void nexa_core(cairo_t *cr, double x, double y, double r, double drawn, double turn, double alpha)
+{
+    double hex = fmin(1, drawn / 0.65), core = fmax(0, fmin(1, (drawn - 0.6) / 0.4)), len = 6 * r * hex;
+    core = 1 - (1 - core) * (1 - core);
+    if (len <= 0) return;
+    cairo_save(cr);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+    cairo_set_source_rgba(cr, 1, 1, 1, alpha);
+    nexa_core_path(cr, x, y, r);
+    cairo_set_line_width(cr, 0.13 * r);
+    if (hex < 1) cairo_set_dash(cr, (double[]){len, 12 * r}, 2, 0);
+    cairo_stroke(cr);
+    cairo_set_dash(cr, NULL, 0, 0);
+    if (core > 0) {
+        double from = turn < 0 ? -M_PI / 2 : turn;
+        cairo_new_path(cr);
+        cairo_arc(cr, x, y, 0.5 * r * core, from, from + (turn < 0 ? 2 : 0.7) * M_PI);
+        cairo_set_line_width(cr, 0.1 * r);
+        cairo_stroke(cr);
+        cairo_arc(cr, x, y, 0.24 * r * core, 0, 2 * M_PI);
+        cairo_fill(cr);
+    }
+    cairo_restore(cr);
+}
+
 /* Fill the current path as a pane of glass, from y down to y + h: light in
  * it, and along its edges. The sky is soft already, so it needs no blur. */
 static inline void nexa_pane(cairo_t *cr, double y, double h, double unit, double light, double alpha)

@@ -98,7 +98,7 @@ static struct {
     int searching;
     char query[64];
     /* the finger */
-    int on, moved, held, drag_axis;
+    int on, moved, held, drag_axis, on_core;
     double x0, y0, x, y, vx, vy, t_last, t_down;
     guint hold_id;
     int down_app, down_card, down_note;
@@ -743,17 +743,20 @@ static int in_dock(int k) { return !V.searching && k < DOCK; }
 static int on_grid(void) { return V.searching ? V.nshown : V.nshown > DOCK ? V.nshown - DOCK : 0; }
 static double scroll_max(void) { return (grid_pages(&V.grid, on_grid()) - 1) * V.W; }
 
-/* The dock: its pane, and where the search pill over it is. */
+/* The dock: its pane, and in its middle the Nexa Core, between the icons:
+ * a tap searches, holding it asks Nexa AI. */
 static double dock_h(void) { return 2 * V.grid.r + 24 * V.U; }
 static double dock_top(void) { return V.H - (CELL_H + 1) * V.U - dock_h(); }
-static double find_y(void) { return dock_top() - 34 * V.U; }
+static double core_y(void) { return dock_top() + dock_h() / 2; }
+static double core_r(void) { return fmin(V.grid.r * 1.12, 31 * V.U); }
+static double dock_r(void) { return fmin(V.grid.r, 25.5 * V.U); }  /* five side by side */
 
 /* The centre of shown icon k on the screen. */
 static void tile_at(int k, double *x, double *y)
 {
     if (in_dock(k)) {
-        double w = (V.W - 24 * V.U) / DOCK;
-        *x = 12 * V.U + (k + 0.5) * w;
+        double w = (V.W - 24 * V.U) / (DOCK + 1);
+        *x = 12 * V.U + (k + (k >= DOCK / 2) + 0.5) * w;
         *y = dock_top() + dock_h() / 2;
         return;
     }
@@ -763,7 +766,7 @@ static void tile_at(int k, double *x, double *y)
 
 static void draw_tile(cairo_t *cr, const struct app *a, double cx, double cy, int named)
 {
-    double r = V.grid.r * (1 - 0.07 * a->press), U = V.U;
+    double full = named ? V.grid.r : dock_r(), r = full * (1 - 0.07 * a->press), U = V.U;
     tile_path(cr, cx, cy + 1.6 * U, r);
     ink(cr, INK, 0.2);
     cairo_fill(cr);
@@ -776,7 +779,7 @@ static void draw_tile(cairo_t *cr, const struct app *a, double cx, double cy, in
     }
     if (!named) {
         if (a->open) {
-            dot(cr, cx, cy + V.grid.r + 6 * U, 1.8 * U);
+            dot(cr, cx, cy + full + 6 * U, 1.8 * U);
             ink(cr, WHITE, 0.95);
             cairo_fill(cr);
         }
@@ -894,12 +897,41 @@ static void draw_start(cairo_t *cr)
     rgb c = 0.3 * V.band.r + 0.59 * V.band.g + 0.11 * V.band.b > 0.6 ? INK : WHITE;
     text(cr, "Inter Display Semi-Bold", 22 * U, a->name, cx, iy + R + 32 * U, 1, c, al);
     if (t > 12) text(cr, "Inter", 13 * U, "Still opening...", cx, iy + R + 58 * U, 1, c, 0.75 * al);
-    cairo_new_path(cr);
-    cairo_arc(cr, cx, iy + R + 92 * U, 9 * U, turn, turn + 1.5 * G_PI);
-    cairo_set_line_width(cr, 2.4 * U);
-    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
-    ink(cr, c, 0.8 * al);
+    /* The Core, waiting; in the ground's own ink. */
+    cairo_push_group(cr);
+    nexa_core(cr, cx, iy + R + 100 * U, 17 * U, clamp((t - 0.2) / 0.7, 0, 1), turn, al);
+    cairo_pattern_t *m = cairo_pop_group(cr);
+    ink(cr, c, 1);
+    cairo_mask(cr, m);
+    cairo_pattern_destroy(m);
+}
+
+static void draw_core(cairo_t *cr)
+{
+    double x = V.W / 2, y = core_y(), U = V.U, press = V.on == HOME && V.on_core && !V.moved, r = core_r() * (1 - 0.06 * press);
+    cairo_pattern_t *g = cairo_pattern_create_linear(x - r * 0.4, y - r, x + r * 0.4, y + r);
+    cairo_pattern_add_color_stop_rgb(g, 0, 1.0, 0.47, 0.42);
+    cairo_pattern_add_color_stop_rgb(g, 0.5, 0.86, 0.24, 0.55);
+    cairo_pattern_add_color_stop_rgb(g, 1, 0.40, 0.24, 0.80);
+    cairo_save(cr);
+    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+    cairo_set_line_width(cr, 7 * U);
+    nexa_core_path(cr, x, y + 1.6 * U, r - 3.5 * U);
+    ink(cr, INK, 0.22);
+    cairo_fill_preserve(cr);
     cairo_stroke(cr);
+    nexa_core_path(cr, x, y, r - 3.5 * U);
+    cairo_set_source(cr, g);
+    cairo_fill_preserve(cr);
+    cairo_stroke(cr);
+    cairo_restore(cr);
+    cairo_pattern_destroy(g);
+    nexa_core(cr, x, y, r * 0.6, 1, -1, 1);
+    if (press) {
+        nexa_core_path(cr, x, y, r);
+        ink(cr, INK, 0.25);
+        cairo_fill(cr);
+    }
 }
 
 static void draw_lens(cairo_t *cr, double x, double y, double U, rgb c, double a)
@@ -950,16 +982,11 @@ static gboolean draw_home(GtkWidget *w, cairo_t *cr, gpointer d)
         cairo_fill(cr);
         text(cr, "Inter Semi-Bold", 13 * U, "Ask Nexa", V.W - 64 * U, 65 * U, 1, WHITE, 1);
     } else {
-        /* The search pill, the pages, the dock */
-        double fy = find_y();
-        pill(cr, V.W / 2 - 44 * U, fy, 88 * U, 26 * U, 13 * U);
-        nexa_pane(cr, fy, 26 * U, U, 0.18, 1);
-        draw_lens(cr, V.W / 2 - 27 * U, fy + 12 * U, U * 0.85, WHITE, 0.95);
-        text(cr, "Inter Medium", 13 * U, "Search", V.W / 2 + 8 * U, fy + 13 * U, 1, WHITE, 0.98);
+        /* The pages, the dock and the Core in it */
         int pages = grid_pages(&V.grid, on_grid());
         for (int i = 0; pages > 1 && i < pages; i++) {
             double here = clamp(1 - fabs(V.scroll.value / V.W - i), 0, 1);
-            dot(cr, V.W / 2 + (i - (pages - 1) / 2.0) * 12 * U, fy - 10 * U, 2.8 * U);
+            dot(cr, V.W / 2 + (i - (pages - 1) / 2.0) * 12 * U, dock_top() - 12 * U, 2.8 * U);
             ink(cr, WHITE, 0.38 + 0.6 * here);
             cairo_fill(cr);
         }
@@ -969,6 +996,7 @@ static gboolean draw_home(GtkWidget *w, cairo_t *cr, gpointer d)
             tile_at(k, &x, &y);
             draw_tile(cr, &V.app[V.shown[k]], x, y, 0);
         }
+        draw_core(cr);
     }
     if (V.menu_app >= 0) {
         const struct app *a = &V.app[V.menu_app];
@@ -1746,15 +1774,16 @@ static int tile_under(double x, double y)
     for (int k = 0; k < V.nshown; k++) {
         double cx, cy;
         tile_at(k, &cx, &cy);
+        if (in_dock(k) && fabs(x - cx) > (V.W - 24 * V.U) / (DOCK + 1) / 2) continue;
         if (grid_over(&V.grid, x - cx, y - cy)) return V.shown[k];
     }
     return -1;
 }
 
-static int on_find(double x, double y)
+static int on_core(double x, double y)
 {
-    double fy = find_y();
-    return !V.searching && y >= fy - 5 * V.U && y < fy + 31 * V.U && fabs(x - V.W / 2) < 52 * V.U;
+    double r = core_r();
+    return !V.searching && V.menu_app < 0 && V.front < 0 && V.start_app < 0 && fabs(y - core_y()) < r && fabs(x - V.W / 2) < r;
 }
 
 static gboolean on_hold(gpointer d)
@@ -1764,6 +1793,11 @@ static gboolean on_hold(gpointer d)
     if (V.on == CELL) {
         V.held = 1;
         redraw(V.acell);
+        open_by_id("nexa-ai");
+    } else if (V.on == HOME && V.on_core) {
+        V.held = 1;
+        V.on_core = 0;
+        redraw(V.ahome);
         open_by_id("nexa-ai");
     } else if (V.on == HOME && V.down_app >= 0 && V.menu_app < 0) {
         V.held = 1;
@@ -1795,12 +1829,14 @@ static void finger_down(int on, double x, double y)
     V.t_last = V.t_down = now_s();
     V.down_app = V.down_card = V.down_note = -1;
     V.slider = 0;
+    V.on_core = on == HOME && on_core(x, y);
+    if (V.on_core) redraw(V.ahome);
     if (on == HOME) {
         V.scroll.target = V.scroll.value;
         V.pull_from = V.scroll.value;
         V.scroll.velocity = 0;
         if (V.menu_app < 0 && V.front < 0 && V.start_app < 0) V.down_app = tile_under(x, y);
-        if (on_find(x, y)) V.down_app = -1;
+        if (V.on_core) V.down_app = -1;
     } else if (on == SHEET) {
         V.pull_from = V.mode == S_OPEN ? V.cards.value : V.sheet_scroll;
         if (V.mode == S_OPEN) {
@@ -1905,7 +1941,7 @@ static void lay_grid(void)
 {
     /* The dock is as tall as the icons, and the rows end over it. */
     grid_init(&V.grid, V.W, 0, V.H, V.across, 0, V.U);
-    grid_init(&V.grid, V.W, (V.searching ? 106 : 42) * V.U, find_y() - 14 * V.U, V.across, V.searching ? 0 : KEPT, V.U);
+    grid_init(&V.grid, V.W, (V.searching ? 106 : 42) * V.U, dock_top() - 20 * V.U, V.across, V.searching ? 0 : KEPT, V.U);
 }
 
 static void set_size(int across)
@@ -1969,7 +2005,7 @@ static void home_tap(double x, double y)
             return;
         }
     } else {
-        if (on_find(x, y)) {
+        if (on_core(x, y)) {
             begin_search();
             return;
         }
@@ -2030,6 +2066,8 @@ static void sheet_tap(double x, double y)
 static void finger_up(double x, double y)
 {
     int on = V.on;
+    if (V.on_core) redraw(V.ahome);
+    V.on_core = 0;
     double U = V.U, dx = x - V.x0, dy = y - V.y0;
     if (V.hold_id) g_source_remove(V.hold_id);
     V.hold_id = 0;
@@ -2380,11 +2418,11 @@ static void write_state(void)
     localtime_r(&now, &tm);
     nexa_clock(&tm, hh, mm);
     g_string_append_printf(s, "{\"screen\": [%.0f, %.0f], \"across\": %d, \"sky\": %d, \"kbd\": \"%c %s\", \"kbd_pid\": %d, \"clock\": \"%s:%s\", \"animations\": %d, \"glyph_px\": %d, \"home\": %d, \"front\": \"%s\", \"ws\": %d, \"windows\": %d, \"sheet\": \"%s\", \"pull\": %.2f, "
-                           "\"searching\": %d, \"query\": \"%s\", \"starting\": \"%s\", \"menu\": \"%s\", \"scroll\": %.0f, \"scroll_max\": %.0f, \"find_y\": %.0f, "
+                           "\"searching\": %d, \"query\": \"%s\", \"starting\": \"%s\", \"menu\": \"%s\", \"scroll\": %.0f, \"scroll_max\": %.0f, \"core_y\": %.0f, "
                            "\"keyboard\": %d, \"notes\": %d, \"banner\": \"%s\", \"volume\": %d, \"muted\": %d, \"quiet\": %d, \"card\": %.1f, \"tiles\": [",
                            V.W, V.H, V.grid.across, sky_now(), V.kbd_size ? V.kbd_size : '-', V.kbd_layers, (int)V.kbd_pid, hh, mm, V.animations, glyph_px() * dense(), V.front < 0, V.front >= 0 ? V.win[V.front].app_id : "", V.ws, V.nwin,
                            V.mode == S_PULL ? "quick" : V.mode == S_OPEN ? "open" : "", V.pull.value, V.searching, strpbrk(V.query, "\"\\") ? "?" : V.query,
-                           V.start_app >= 0 ? V.app[V.start_app].id : "", V.menu_app >= 0 ? V.app[V.menu_app].id : "", V.scroll.value, scroll_max(), find_y() + 13 * V.U,
+                           V.start_app >= 0 ? V.app[V.start_app].id : "", V.menu_app >= 0 ? V.app[V.menu_app].id : "", V.scroll.value, scroll_max(), core_y(),
                            V.keyboard, V.nnote, V.banner_y.target > 0 ? "shown" : "", V.volume, V.muted, V.quiet, V.cards.target);
     for (int k = 0; k < V.nshown; k++) {
         double x, y;

@@ -258,8 +258,8 @@ tap(*CELL)
 check(wait(lambda: st()["scroll"] == 0), "a tap on the bar goes back to the first page", str(st().get("scroll")))
 
 # Search
-tap(360, st()["find_y"] * U)
-check(wait(lambda: st()["searching"] == 1 and st()["keyboard"] == 1), "the pill starts a search and calls the keyboard")
+tap(360, st()["core_y"] * U)
+check(wait(lambda: st()["searching"] == 1 and st()["keyboard"] == 1), "the Core starts a search and calls the keyboard")
 subprocess.run(["wtype", "-d", "60", " se"], check=False)  # wtype's first key is lost
 check(wait(lambda: st()["query"].strip() == "se" and st()["tiles"][0][0] == "nexa-settings"), "typing finds Settings", str(st())[:400])
 time.sleep(0.3)
@@ -267,6 +267,14 @@ shot("hive-10-search.png")
 subprocess.run(["wtype", "-d", "60", " \n"], check=False)
 check(wait(lambda: st()["front"] == "nexa-settings" and st()["searching"] == 0, 12), "Enter opens the first one", str(st())[:200])
 
+# Hold the Core in the dock: Nexa AI
+tap(*CELL)
+wait(lambda: st()["front"] == "")
+core = (360, st()["core_y"] * U)
+finger("move", *core, "wait", 60, "press", "wait", 700, "release")
+check(wait(lambda: st()["front"] == "nexa-ai", 12), "holding the Core opens Nexa AI", str(st())[:200])
+tap(*CELL)
+wait(lambda: st()["front"] == "")
 # Hold the Cell: Nexa AI
 finger("move", *CELL, "wait", 60, "press", "wait", 700, "release")
 check(wait(lambda: st()["front"] == "nexa-ai", 12), "holding the Cell opens Nexa AI", str(st())[:200])
