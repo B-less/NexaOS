@@ -9,7 +9,7 @@ import gi
 from nexa_common import gtk4compat  # noqa: F401,E402  GTK 4, answering to the GTK 3 names used here
 from gi.repository import Gio, GLib, Gtk, Pango
 
-from nexa_common import accessconf, displays, inputconf, notifyconf, sound, wifi
+from nexa_common import accessconf, displays, inputconf, notifyconf, phone, sound, wifi
 
 
 def _bg(work, done):
@@ -67,7 +67,7 @@ def _slider(lo, hi, value, on_change, step=1, width=220, digits=0):
     s.set_value(value)
     s.set_digits(digits)
     s.set_draw_value(False)
-    s.set_size_request(width, -1)
+    s.set_size_request(min(width, 140) if phone.on() else width, -1)
     pending = {"id": 0}
 
     def changed(w):

@@ -17,7 +17,7 @@ mkdir -p /etc/pam.d
 cp /src/lockscreen/nexa-lock.pam /etc/pam.d/nexa-lock
 export XDG_RUNTIME_DIR=/tmp/xdg WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 HOME=/root NEXA_PHONE=1 NEXA_HIVE_HOUR=18
 mkdir -p $XDG_RUNTIME_DIR && chmod 700 $XDG_RUNTIME_DIR
-printf "output * resolution 720x1440\n" > /tmp/sway.conf
+printf "output * resolution 720x1440 scale 2\n" > /tmp/sway.conf
 sway -c /tmp/sway.conf >/tmp/sway.log 2>&1 &
 for i in $(seq 50); do ls $XDG_RUNTIME_DIR/wayland-* >/dev/null 2>&1 && break; sleep 0.2; done
 export WAYLAND_DISPLAY=$(basename $(ls $XDG_RUNTIME_DIR/wayland-* | grep -v lock | head -1))

@@ -15,6 +15,7 @@ sys.path[:0] = [os.path.join(REPO, "store"), os.path.join(REPO, "common")]
 
 import gi  # noqa: E402
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 from gi.repository import Gtk  # noqa: E402
 
 from nexa_store import window as store  # noqa: E402

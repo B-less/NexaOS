@@ -15,6 +15,7 @@ on:
       - 'scripts/mobile/**'
       - 'tools-c/nexa-hive/**'
       - 'tools-c/nexa-locker/phone.h'
+      - 'common/nexa_common/phone.py'
   workflow_dispatch:
 
 permissions:

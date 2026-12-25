@@ -9,10 +9,11 @@ import threading
 
 import gi
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 gi.require_version("Gst", "1.0")
 from gi.repository import Gtk, Gdk, GdkPixbuf, Gio, GLib, Gst, Pango
 
-from nexa_common import magic, singleton
+from nexa_common import magic, phone, singleton
 from nexa_common.titlebar import attach_titlebar
 
 from . import library
@@ -222,6 +223,8 @@ class MusicWindow(Gtk.Window):
         bar.set_border_width(8)
         self.back_btn = self._btn("‹", "Back (Alt+Left)", self.go_back)
         bar.pack_start(self.back_btn, False, False, 0)
+        if phone.on():  # the arrow in the title instead, when there is somewhere to go back to
+            self.back_btn.set_no_show_all(True)
         self.search = Gtk.SearchEntry()
         self.search.set_placeholder_text("Search songs, albums, artists")
         self.search.set_width_chars(30)
@@ -248,9 +251,19 @@ class MusicWindow(Gtk.Window):
             self.nav.add(row)
         self.nav.connect("row-selected", lambda _l, row: row and self.show_view(row.key))
         body.pack_start(self.nav, False, False, 0)
+        tabs = phone.rail(self.nav, self.nav)
+        if tabs is not None:
+            root.pack_start(tabs, False, False, 0)
+            phone.strip(tabs)
+            bar.set_child_packing(self.search, True, True, 0, Gtk.PackType.START)
+            bar.set_child_packing(self.status_label, False, False, 0, Gtk.PackType.START)
         self.stack = Gtk.Stack()
         self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
         self.stack.set_transition_duration(160)
+        if phone.on():
+            self.stack.set_hhomogeneous(False)
+            self.stack.connect("notify::visible-child-name", lambda s, _p: phone.set_back(
+                self, self.go_back if s.get_visible_child_name() == "detail" else None))
         body.pack_start(self.stack, True, True, 0)
         root.pack_start(body, True, True, 0)
 
@@ -272,6 +285,7 @@ class MusicWindow(Gtk.Window):
         s = Gtk.Label(label=text)
         s.get_style_context().add_class("empty")
         s.set_line_wrap(True)
+        s.set_justify(Gtk.Justification.CENTER)
         box.pack_start(t, False, False, 0)
         box.pack_start(s, False, False, 0)
         return box
@@ -423,7 +437,7 @@ class MusicWindow(Gtk.Window):
         self.next_btn = SkipButton(True, "Next (Ctrl+Right)", self.next)
         for w in (self.prev_btn, self.play_btn, self.next_btn):
             w.set_valign(Gtk.Align.CENTER)
-            bar.pack_start(w, False, False, 0)
+            None if phone.on() else bar.pack_start(w, False, False, 0)
         self.elapsed = Gtk.Label(label="0:00")
         self.elapsed.set_name("timelabel")
         self.seek = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 1, 1)
@@ -432,21 +446,53 @@ class MusicWindow(Gtk.Window):
         self.seek.connect("button-release-event", self._on_seek_release)
         self.total = Gtk.Label(label="0:00")
         self.total.set_name("timelabel")
-        bar.pack_start(self.elapsed, False, False, 0)
-        bar.pack_start(self.seek, True, True, 0)
-        bar.pack_start(self.total, False, False, 0)
+        if not phone.on():
+            bar.pack_start(self.elapsed, False, False, 0)
+            bar.pack_start(self.seek, True, True, 0)
+            bar.pack_start(self.total, False, False, 0)
         self.shuffle_btn = self._btn("Shuffle", "Shuffle (S)", lambda: self.set_shuffle(self.shuffle_btn.get_active(), from_button=True), name="transport", toggle=True)
         self.repeat_btn = self._btn("Repeat: Off", "Repeat (R): off, all, one", self.cycle_repeat, name="transport")
-        bar.pack_start(self.shuffle_btn, False, False, 0)
-        bar.pack_start(self.repeat_btn, False, False, 0)
+        if not phone.on():
+            bar.pack_start(self.shuffle_btn, False, False, 0)
+            bar.pack_start(self.repeat_btn, False, False, 0)
         self.volume_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 1, 0.05)
         self.volume_scale.set_draw_value(False)
         self.volume_scale.set_size_request(90, -1)
         self.volume_scale.set_tooltip_text("Volume")
         self.volume_scale.set_value(0.8)
         self.volume_scale.connect("value-changed", lambda s: self.set_volume(s.get_value(), from_scale=True))
+        if phone.on():
+            return self._phone_player(bar, text)
         bar.pack_start(self.volume_scale, False, False, 0)
         return bar
+
+    def _phone_player(self, bar, text):
+        """The same player in three rows: the song, its time line, the
+        buttons (the volume is on the phone's sheet)."""
+        text.set_size_request(-1, -1)
+        bar.set_child_packing(text, True, True, 0, Gtk.PackType.START)
+        times = Gtk.Box(spacing=10)
+        times.pack_start(self.elapsed, False, False, 0)
+        times.pack_start(self.seek, True, True, 0)
+        times.pack_start(self.total, False, False, 0)
+        keys = Gtk.Box(spacing=10)
+        for w in (self.prev_btn, self.play_btn, self.next_btn):
+            keys.pack_start(w, False, False, 0)
+        keys.set_halign(Gtk.Align.CENTER)
+        more = Gtk.Box(spacing=8, homogeneous=True)
+        more.pack_start(self.shuffle_btn, True, True, 0)
+        more.pack_start(self.repeat_btn, True, True, 0)
+        bar.set_name("")
+        bar.set_border_width(0)
+        player = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        player.set_name("playerbar")
+        for row in (bar, times, keys, more):
+            row.set_margin_start(16)
+            row.set_margin_end(16)
+            player.pack_start(row, False, False, 0)
+        bar.set_margin_top(12)
+        more.set_margin_bottom(12)
+        return player
 
     def _pop(self, widget, menu):
         menu.attach_to_widget(widget, None)

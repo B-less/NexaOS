@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 try:
     import gi
     gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
     from gi.repository import Gtk  # noqa: F401
 except (ImportError, ValueError):
     # No GTK on this machine: the logic doesn't need it, so stand-ins do.
@@ -40,7 +41,7 @@ class Label:
 
 
 def calc():
-    c = object.__new__(CalcWindow)
+    c = CalcWindow.__new__(CalcWindow)
     c.display, c.op_label = Label(), Label()
     c._on_clear()
     return c

@@ -26,11 +26,11 @@ def page(search, top=(), bookmarks=(), colors=None):
         sections += f"<h2>Most visited</h2><div class='grid'>{tiles(top)}</div>"
     if bookmarks:
         sections += f"<h2>Bookmarks</h2><div class='grid'>{tiles(bookmarks)}</div>"
-    return f"""<!doctype html><html><head><meta charset="utf-8"><title>New tab</title><style>
+    return f"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>New tab</title><style>
 body {{ margin: 0; background: {c['bg']}; color: {c['text']}; font: 15px Inter, sans-serif; }}
 main {{ max-width: 760px; margin: 12vh auto 0; padding: 0 20px; }}
 form {{ display: flex; background: {c['surface']}; border-radius: 26px; padding: 4px 6px 4px 20px; }}
-input {{ flex: 1; background: none; border: 0; color: {c['text']}; font-size: 17px; padding: 12px 0; outline: none; }}
+input {{ flex: 1; min-width: 0; text-overflow: ellipsis; background: none; border: 0; color: {c['text']}; font-size: 17px; padding: 12px 0; outline: none; }}
 button {{ background: {c['accent']}; border: 0; color: #fff; border-radius: 22px; padding: 0 20px; font-size: 15px; }}
 h2 {{ color: {c['muted']}; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; margin: 34px 0 12px; }}
 .grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 12px; }}
@@ -40,6 +40,7 @@ h2 {{ color: {c['muted']}; font-size: 12px; letter-spacing: .12em; text-transfor
 .ico {{ width: 38px; height: 38px; border-radius: 50%; background: {c['accent']}; color: #fff; display: grid; place-items: center;
        font-weight: 700; }}
 .t {{ font-size: 12px; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }}
+@media (max-width: 480px) {{ main {{ margin-top: 6vh; }} form button {{ display: none; }} form {{ padding-right: 20px; }} }}
 </style></head><body><main>
 <form action="{escape(action, quote=True)}" method="get"><input name="{escape(param, quote=True)}" autofocus
  placeholder="Search with {escape(name)} or type an address"><button>Search</button></form>

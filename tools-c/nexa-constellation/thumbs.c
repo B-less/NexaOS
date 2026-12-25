@@ -197,10 +197,12 @@ static int most_due(int fresh)
     return best;
 }
 
+double thumbs_scale = THUMB_SCALE;
+
 static void capture(int i)
 {
     char scale[16];
-    g_ascii_formatd(scale, sizeof scale, "%.2f", THUMB_SCALE);
+    g_ascii_formatd(scale, sizeof scale, "%.2f", thumbs_scale);
     const char *argv[] = {grim(), "-T", T.t[i].capture, "-s", scale, "-t", "ppm", "-", NULL};
     GError *err = NULL;
     T.job = g_subprocess_newv(argv, G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE, &err);

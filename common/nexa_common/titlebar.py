@@ -5,9 +5,10 @@ import sys
 import gi
 if not gi.get_required_version("Gtk"):  # an app on GTK 4 (gtk4compat) loaded it first
     gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
 from gi.repository import Gio, GLib, Gtk, Gdk
 
-from . import accessconf, compositor, design, magic, themes
+from . import accessconf, compositor, design, magic, phone, themes
 
 GTK4 = Gtk.get_major_version() == 4  # an app moved to GTK 4 (gtk4compat)
 
@@ -25,6 +26,7 @@ _provider = None
 _palette = None
 _base = None            # Hexa 2: stock controls in the theme (below the apps' CSS)
 _global = None          # type, motion and fields (above the apps' CSS)
+_phone = None           # the phone's own look (above both)
 _monitor = None
 _magic_monitor = None
 _access_monitor = None
@@ -53,9 +55,12 @@ def _load_palette(*_args):
         glass = living if glass is None else min(glass, living)
     if access["reduce_transparency"]:
         glass = None    # Settings > Accessibility: every surface solid
-    t = themes.THEMES[settings["theme"]]
+    t = themes.look(settings["theme"])
+    if phone.on():
+        glass = None    # an app fills the phone's screen: nothing to show through it
     blurred = compositor.which() == "hyprland"
-    _palette.load_from_data(themes.app_palette_css(t, glass, settings["glass_tint"], blurred).encode())
+    sheet = themes.app_palette_css(t, glass, settings["glass_tint"], blurred)
+    _palette.load_from_data(sheet.encode())
     # Motion follows Reduce motion live, like the colours.
     if _base is not None and _global is not None:
         _base.load_from_data(design.base_css(access["reduce_motion"]).encode())
@@ -107,6 +112,14 @@ def _ensure_css():
     _global = Gtk.CssProvider()
     _global.load_from_data(_global_css(reduce_motion))
     Gtk.StyleContext.add_provider_for_screen(screen, _global, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+    if phone.on():
+        global _phone
+        _phone = Gtk.CssProvider()
+        _phone.load_from_data(phone.css().encode())
+        Gtk.StyleContext.add_provider_for_screen(screen, _phone, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 2)
+        below = Gtk.CssProvider()
+        below.load_from_data(phone.base_css().encode())
+        Gtk.StyleContext.add_provider_for_screen(screen, below, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION - 1)
     # Follow theme changes made in Settings while the app is open.
     _monitor = Gio.File.new_for_path(themes.settings_path()).monitor_file(Gio.FileMonitorFlags.NONE, None)
     _monitor.connect("changed", _load_palette)
@@ -292,7 +305,7 @@ def _set_app_id():
 
 def on_phone():
     """The session runs on a phone's screen (nexa-desktop sets this)."""
-    return os.environ.get("NEXA_PHONE") == "1"
+    return phone.on()
 
 
 def attach_titlebar(window, title):
@@ -331,13 +344,8 @@ def attach_titlebar(window, title):
 
     if on_phone():
         # A phone has no window buttons: an app fills the screen, the Cell
-        # goes home, and an app is closed from the open apps. A dialog keeps
-        # its close button (nothing else would dismiss it).
-        bar.pack_end(close_btn)
-        close_btn.set_no_show_all(True)
-        close_btn.get_child().show()
-        close_btn.set_visible(False)
-        window.connect("map", lambda w, *_a: close_btn.set_visible(bool(w.get_modal() or w.get_transient_for())))
+        # goes home, and an app is closed from the open apps.
+        phone.window(window, bar, title, close_btn)
     else:
         bar.pack_end(close_btn)
         bar.pack_end(max_btn)

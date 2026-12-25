@@ -3,8 +3,10 @@ import time
 
 import gi
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 from gi.repository import Gtk, Gdk
 
+from nexa_common import phone
 from nexa_common.titlebar import attach_titlebar
 
 CSS = b"""
@@ -79,6 +81,12 @@ class NotesWindow(Gtk.Window):
         text_scroller.add(self.textview)
         editor_box.pack_start(text_scroller, True, True, 0)
         root.pack_start(editor_box, True, True, 0)
+        self._show_list = self._show_note = lambda *_a: None
+        if phone.on():
+            phone.strip(toolbar, bottom=True)
+            show_list, show_note = phone.list_first(self, root, sidebar, editor_box)
+            self._show_list = lambda: (self._save_current(), self._refresh_list(), show_list())
+            self._show_note = lambda: (show_note("Note"), phone.set_back(self, self._show_list, "Note"))
 
         provider = Gtk.CssProvider()
         provider.load_from_data(CSS)
@@ -102,6 +110,7 @@ class NotesWindow(Gtk.Window):
             btn.get_child().set_xalign(0)
             btn.get_child().set_ellipsize(3)
             btn.connect("clicked", self._on_select, path)
+            btn.connect("clicked", lambda _b: self._show_note())
             self.list_box.pack_start(btn, False, False, 0)
             self.note_buttons[path] = btn
         self.list_box.show_all()
@@ -164,6 +173,7 @@ class NotesWindow(Gtk.Window):
         self.current_file = path
         self.textbuffer.set_text("")
         self._refresh_list()
+        self._show_note()
         self.textview.grab_focus()
 
     def _on_delete(self, _btn):
@@ -175,6 +185,7 @@ class NotesWindow(Gtk.Window):
             pass
         self.current_file = None
         self._refresh_list()
+        self._show_list()
 
 
 def main():

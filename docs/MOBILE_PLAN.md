@@ -54,9 +54,9 @@ for phones, stays an option for P1 if rotation or blanking needs it); the Nexa s
 layer-shell clients, as on the PC (the Dock, Nexus, the For you card and the
 drives layer already are). On top:
 
-- **Home: the honeycomb.** Apps as NexaHexa tiles on a hexagon grid (the Hive
-  plan, docs/DESKTOP_PLAN.md, at phone scale), the For you row (Nexa
-  Patterns) at the top, swipe up for Nexus (search, all apps, ask Nexa).
+- **Home.** Apps as hexagons in straight rows, four across, each with its name
+  under it (a staggered honeycomb was built first and dropped: harder to
+  read), the For you row (Nexa Patterns) at the top, swipe up for Nexus (search, all apps, ask Nexa).
 - **Status bar** (time, signal, Wi-Fi, battery) and, swiped down, **quick
   settings**: Wi-Fi, mobile data, Bluetooth, airplane, flashlight,
   brightness, rotation lock, Do not disturb. Glass, edge-lit, the theme's
@@ -70,7 +70,7 @@ drives layer already are). On top:
   suggestions from the on-device model) later.
 - **Its own look, not the PC's** (decided December 2026): the phone doesn't
   copy the PC desktop on a smaller screen. No bar, Orbit, window buttons or
-  wallpaper; a sky that follows the hour, a comb of large coloured tiles and
+  wallpaper; a sky that follows the hour, even rows of coloured hexagons and
   one control, the Cell. The hexagon and the font are what the two share.
 
 ## 4. Phone things the PC never needed
@@ -155,7 +155,13 @@ starts it on Windows.
 - **nexa-hive** (tools-c/nexa-hive, C) is the whole interface: the home, the
   status line, the Cell (tap: home; up: open apps; sideways: next app; hold:
   Nexa AI), the pull-down sheet, notifications as they arrive. Each app has a
-  workspace of its own and fills the screen.
+  workspace of its own and fills the screen. Icons come in three sizes (hold
+  one: 5, 4 or 3 across; kept in `~/.config/nexa/phone-tiles`).
+- **The apps** are the same programs with a layout of their own
+  (common/nexa_common/phone.py): a large title with an arrow back, side lists
+  as a row of pills or as the first page, the actions at the bottom, rows as
+  tall as a finger, the colours of the home's night sky (`PHONE_THEME`).
+  Whatever is still wider than the screen is folded until it fits.
 - **The lock screen** is nexa-locker with a phone layout (phone.h): slide up
   to open; an account with a password gets a PIN comb or letters.
 - **The session:** `nexa-desktop` sees a phone's screen, sets `NEXA_PHONE=1`
@@ -163,9 +169,10 @@ starts it on Windows.
   each part only where it belongs. Apps leave out their window buttons.
 - **On-screen keyboard:** wvkbd in NexaOS's colours, shown by the key beside
   the Cell. It doesn't come up by itself for a text field yet.
-- **Tests:** `scripts/test-hive.sh`, `scripts/test-phone-lock.sh`, and
+- **Tests:** `scripts/test-hive.sh`, `scripts/test-phone-lock.sh`,
+  `scripts/test-phone-apps.sh` (every app and Settings page fits 360 units), and
   `scripts/test-mobile-boot.py` for the whole image.
-- **Not yet:** apps with their own 360 px layouts (P5), rotation, mobile data
+- **Not yet:** rotation, mobile data
   and flashlight switches (they need a phone), swipe from the edge to go back.
 
 ## 8. What it needs from you

@@ -9,10 +9,11 @@ import uuid
 
 import gi
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 gi.require_version("GtkSource", "4")
 from gi.repository import Gtk, Gdk, Gio, GLib, GtkSource
 
-from nexa_common import singleton, themes
+from nexa_common import phone, singleton, themes
 from nexa_common.titlebar import attach_titlebar
 
 from . import engine
@@ -307,6 +308,7 @@ class EditorWindow(Gtk.Window):
         for b in (self.lang_btn, self.enc_btn, self.eol_btn):
             status.pack_end(b, False, False, 0)
         root.pack_start(status, False, False, 0)
+        phone.strip(bar, bottom=True)
 
         accels = Gtk.AccelGroup()
         self.add_accel_group(accels)

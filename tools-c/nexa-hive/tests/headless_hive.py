@@ -1,4 +1,5 @@
-"""The phone's home (nexa-hive) on a 720x1440 headless Sway, used with a
+"""The phone's home (nexa-hive) on a 720x1440 headless Sway at scale 2 (as nexa-desktop
+sets on a phone), used with a
 pointer (nexa-vpointer) as the finger. Run by scripts/test-hive.sh;
 screenshots go to $OUT."""
 import glob
@@ -13,7 +14,7 @@ import time
 HIVE, VP, OUT = "/tmp/bin/nexa-hive", "/src/build/test/nexa-vpointer", os.environ.get("OUT", "/tmp")
 STATE = "/tmp/hive.state"
 W, H = 720, 1440
-U = W / 360
+U = W / 360   # pixels to one of the phone's units (the output's scale): the finger moves in pixels
 HERE = os.path.dirname(os.path.abspath(__file__))
 CELL = (W / 2, H - 20)
 fails = 0
@@ -66,12 +67,16 @@ def notify(app, title, body, desktop=""):
                     "-m", "org.freedesktop.Notifications.Notify", app, "0", "", title, body, "[]", hints, "9000"], check=True, capture_output=True)
 
 
+def at(t):
+    return [t[0], t[1] * U, t[2] * U, t[3]]
+
+
 def tile(app):
-    return next(t for t in st()["tiles"] if t[0] == app)
+    return at(next(t for t in st()["tiles"] if t[0] == app))
 
 
 def toggle(name):
-    return next(t for t in st()["toggles"] if t[0] == name)
+    return at(next(t for t in st()["toggles"] if t[0] == name))
 
 
 def tap_tile(app):
@@ -91,7 +96,7 @@ def workspaces():
     def walk(n, ws):
         ws = n.get("num", ws) if n.get("type") == "workspace" else ws
         if n.get("app_id"):
-            out.setdefault(n["app_id"], []).append((ws, n["rect"]))
+            out.setdefault(n["app_id"], []).append((ws, {k: v * U for k, v in n["rect"].items()}))
         for c in n.get("nodes", []) + n.get("floating_nodes", []):
             walk(c, ws)
     walk(tree, None)
@@ -115,18 +120,18 @@ check(wait(lambda: len(st()["tiles"]) >= 10), "home shows a tile for every app",
 ids = [t[0] for t in st().get("tiles", [])]
 check(ids[:3] == ["nexa-browser", "nexa-files", "nexa-ai"], "the everyday apps come first", str(ids))
 check(not {"nexa-power", "nexa-nexus", "foot-server", "footclient", "nexa-volume"} & set(ids), "PC panels aren't on it", str(ids))
-check(all(20 < t[1] < W - 20 for t in st()["tiles"]), "no tile leaves the screen")
+check(all(20 < t[1] < W / U - 20 for t in st()["tiles"]), "no tile leaves the screen")
+check(st()["across"] == 4 and len({t[2] for t in st()["tiles"][:4]}) == 1 and [t[1] for t in st()["tiles"][4:8]] == [t[1] for t in st()["tiles"][:4]],
+      "four icons in a row, and the next row straight under them", str(st()["tiles"][:5]))
+check(wait(lambda: 40 < st()["glyph_px"] < 90), "glyphs are drawn at the screen's own pixels", str(st()["glyph_px"]))
 time.sleep(0.8)
 shot("hive-1-home.png")
 
-# Scrolling
-swipe(360, 1100, 360, 500)
-check(wait(lambda: st()["scroll"] > 100), "a drag up scrolls the comb", str(st().get("scroll")))
-time.sleep(1.2)
-shot("hive-2-scrolled.png")
+# Medium tiles all fit here: nothing to scroll, and a drag still isn't a tap.
+swipe(360, 1000, 360, 500)
+time.sleep(0.5)
+check(wait(lambda: st()["scroll"] == 0), "the icons spring back", str(st().get("scroll")))
 check(st()["windows"] == 0 and not st()["starting"], "a drag that starts on a tile doesn't open it")
-tap(*CELL)
-check(wait(lambda: abs(st()["scroll"]) < 1), "a tap on the Cell goes back to the top", str(st().get("scroll")))
 
 # Starting an app
 _, fx, fy, _ = tile("nexa-files")
@@ -190,7 +195,7 @@ check(wait(lambda: st()["quiet"] == 1 and "do-not-disturb" in subprocess.run(["n
       "Quiet turns notifications' sounds and banners off")
 tap(qx, qy)
 check(wait(lambda: st()["quiet"] == 0), "and on again")
-ny = st()["notes_y"]
+ny = st()["notes_y"] * U
 swipe(200, ny + 30 * U + 60, 620, ny + 30 * U + 60)
 check(wait(lambda: st()["notes"] == 1), "a note thrown aside goes away", str(st().get("notes")))
 tap(W - 60, ny + 10 * U)
@@ -218,9 +223,30 @@ finger("move", x, y, "wait", 60, "press", "wait", 700, "release")
 check(wait(lambda: st()["menu"] == "nexa-ai"), "holding a tile opens its choices")
 time.sleep(0.3)
 shot("hive-9-menu.png")
+for letter, n in (("L", 3), ("S", 5), ("M", 4)):
+    tap(W - 122 * U + (n - 4) * -66 * U, H - (28 + 160) * U)
+    check(wait(lambda: st()["across"] == n and st()["menu"] == "nexa-ai"), f"{letter} puts {n} tiles in a row, and the choices stay")
+    check(open(os.path.expanduser("~/.config/nexa/phone-tiles")).read() == f"{n}\n", "and is remembered")
+    check(len({t[2] for t in st()["tiles"][:n]}) == 1 and st()["tiles"][n][2] > st()["tiles"][0][2], "the icons are laid out again")
+    time.sleep(0.3)
+    shot(f"hive-9-size-{letter}.png")
 tap(360, H - 118 * U)
 check(wait(lambda: st()["menu"] == "" and [t[0] for t in st()["tiles"]].index("nexa-ai") > 5), "taken off the top, it moves down among the others",
       str([t[0] for t in st()["tiles"]]))
+
+# Large tiles need scrolling.
+finger("move", *tile("nexa-files")[1:3], "wait", 60, "press", "wait", 700, "release")
+wait(lambda: st()["menu"])
+tap(W - 56 * U, H - (28 + 160) * U)
+wait(lambda: st()["across"] == 3)
+tap(360, 300)
+wait(lambda: not st()["menu"])
+swipe(360, 1100, 360, 500)
+check(wait(lambda: st()["scroll"] > 100), "a drag up scrolls the icons", str(st().get("scroll")))
+time.sleep(1.2)
+shot("hive-2-scrolled.png")
+tap(*CELL)
+check(wait(lambda: abs(st()["scroll"]) < 1), "a tap on the Cell goes back to the top", str(st().get("scroll")))
 
 # Search
 tap(360, H - 62 * U)

@@ -26,7 +26,7 @@ mkdir -p $XDG_RUNTIME_DIR /tmp/bin && chmod 700 $XDG_RUNTIME_DIR
 cp /src/build/test/nexa-hive /src/build/native/nexa-signald /src/build/native/nexa-signalctl /tmp/bin/
 export PATH=/tmp/bin:$PATH
 mkdir -p /usr/share/icons && cp -r /src/assets/iconset/NexaHexa /usr/share/icons/
-printf "output * resolution 720x1440 bg #000000 solid_color\nseat * xcursor_theme Adwaita 24\ndefault_border none\ndefault_floating_border none\nworkspace_layout tabbed\nhide_edge_borders --i3 none\n" > /tmp/sway.conf
+printf "output * resolution 720x1440 scale 2 bg #000000 solid_color\nseat * xcursor_theme Adwaita 24\ndefault_border none\ndefault_floating_border none\nworkspace_layout tabbed\nhide_edge_borders --i3 none\n" > /tmp/sway.conf
 exec dbus-run-session -- sh -c "
 sway -c /tmp/sway.conf >/tmp/sway.log 2>&1 &
 for i in \$(seq 50); do ls \$XDG_RUNTIME_DIR/wayland-* >/dev/null 2>&1 && break; sleep 0.2; done

@@ -9,6 +9,7 @@ state_dir = tempfile.mkdtemp()
 os.environ["NEXA_DRIVES_STATE"] = os.path.join(state_dir, "drives.json")
 import gi  # noqa: E402
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 from gi.repository import Gtk  # noqa: E402
 from nexa_shell import drives  # noqa: E402
 

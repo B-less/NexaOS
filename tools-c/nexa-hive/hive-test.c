@@ -11,25 +11,29 @@ static int bad;
 
 int main(int argc, char **argv)
 {
-    struct comb c;
-    comb_init(&c, 720, 28, 12);
+    struct grid g;
     double ax, ay, bx, by, x, y;
-    comb_cell(&c, 0, &ax, &ay);
-    comb_cell(&c, 2, &bx, &by);
-    CHECK(fabs(ax - c.hex_w / 2 - 28) < 0.01 && fabs(bx + c.hex_w / 2 - 692) < 0.01 && ay == by, "three tiles fill the width between the margins");
-    comb_cell(&c, 3, &x, &y);
-    comb_cell(&c, 1, &bx, &by);
-    CHECK(fabs(x - (ax + bx) / 2) < 0.01 && y > ay, "the next row nests between them");
-    CHECK(fabs(hypot(x - ax, y - ay) - (c.hex_w + 12)) < 0.01, "every neighbour is the same distance away");
     int ok = 1;
-    for (int i = 0; i < 23; i++) {
-        comb_cell(&c, i, &x, &y);
-        ok &= comb_hit(&c, 23, x, y) == i && comb_hit(&c, 23, x + c.hex_w * 0.45, y) == i && comb_hit(&c, 23, x, y - c.r * 0.9) == i;
-        ok &= x - c.hex_w / 2 > 27.9 && x + c.hex_w / 2 < 692.1;
+    for (int across = 3; across <= 5; across++) {
+        grid_init(&g, 720, across, 2);
+        grid_cell(&g, 0, &ax, &ay);
+        grid_cell(&g, across - 1, &bx, &by);
+        grid_cell(&g, across, &x, &y);
+        ok = ay == by && fabs(ax + bx - 720) < 0.01;
+        CHECK(ok, "a row is level, and as far from the left edge as from the right");
+        CHECK(x == ax && y - ay > 2 * g.r + g.name_h, "the next row is straight under it, below the names");
+        ok = 1;
+        for (int i = 0; i < 23; i++) {
+            grid_cell(&g, i, &x, &y);
+            ok &= grid_hit(&g, 23, x, y) == i && grid_hit(&g, 23, x + g.r * 0.8, y) == i && grid_hit(&g, 23, x, y + g.r + g.name_h * 0.6) == i;
+            ok &= x - g.r > 10 && x + g.r < 710;
+        }
+        CHECK(ok, "a tap on an icon or its name finds that app, and none leaves the screen");
     }
-    CHECK(ok, "a tap on a tile finds that tile, and none leaves the screen");
-    CHECK(comb_hit(&c, 23, 2, 2) == -1 && comb_hit(&c, 1, 360, c.r) == -1, "a tap beside the comb finds none");
-    CHECK(comb_height(&c, 0) == 0 && comb_height(&c, 5) > comb_height(&c, 3) && comb_height(&c, 5) == comb_height(&c, 4), "height grows by rows");
+    grid_init(&g, 720, 9, 2);
+    CHECK(g.across == 5, "a size that doesn't exist becomes the nearest one");
+    CHECK(grid_hit(&g, 23, 2, 2) == -1 && grid_hit(&g, 1, 360, g.r) == -1, "a tap beside the icons finds none");
+    CHECK(grid_height(&g, 0) == 0 && grid_height(&g, 6) > grid_height(&g, 5) && grid_height(&g, 5) == grid_height(&g, 1), "height grows by rows");
 
     char n[64];
     tile_name("nexa-pulse", "Nexa Pulse", n, sizeof n);

@@ -6,31 +6,26 @@
 #include <stdlib.h>
 #include <string.h>
 
-void comb_init(struct comb *c, double w, double margin, double gap)
+void grid_init(struct grid *g, double w, int across, double unit)
 {
-    c->w = w;
-    c->margin = margin;
-    c->gap = gap;
-    c->hex_w = (w - 2 * margin - 2 * gap) / 3;
-    c->r = c->hex_w / sqrt(3);
-    /* The slanted sides end up `gap` apart too. */
-    c->step = (c->hex_w + gap) * sqrt(3) / 2;
+    static const double part[] = {0.62, 0.66, 0.70};  /* of its column an icon takes */
+    g->across = across = across < 3 ? 3 : across > 5 ? 5 : across;
+    g->margin = 12 * unit;
+    g->cell_w = (w - 2 * g->margin) / across;
+    g->r = g->cell_w * part[across - 3] / sqrt(3);
+    g->name_h = 20 * unit;
+    g->step = 2 * g->r + g->name_h + 3 * unit;
 }
 
-void comb_cell(const struct comb *c, int i, double *x, double *y)
+void grid_cell(const struct grid *g, int i, double *x, double *y)
 {
-    int k = i % 5, row = i / 5 * 2 + (k >= 3), col = k >= 3 ? k - 3 : k;
-    double pitch = c->hex_w + c->gap;
-    *x = c->margin + c->hex_w / 2 + col * pitch + (k >= 3 ? pitch / 2 : 0);
-    *y = c->r + row * c->step;
+    *x = g->margin + (i % g->across + 0.5) * g->cell_w;
+    *y = g->r + i / g->across * g->step;
 }
 
-double comb_height(const struct comb *c, int n)
+double grid_height(const struct grid *g, int n)
 {
-    if (n <= 0) return 0;
-    double x, y;
-    comb_cell(c, n - 1, &x, &y);
-    return y + c->r;
+    return n <= 0 ? 0 : (n - 1) / g->across * g->step + 2 * g->r + g->name_h;
 }
 
 int hex_inside(double x, double y, double r)
@@ -40,12 +35,12 @@ int hex_inside(double x, double y, double r)
     return x <= r * sqrt(3) / 2 && y <= r - x / sqrt(3);
 }
 
-int comb_hit(const struct comb *c, int n, double x, double y)
+int grid_hit(const struct grid *g, int n, double x, double y)
 {
     for (int i = 0; i < n; i++) {
         double cx, cy;
-        comb_cell(c, i, &cx, &cy);
-        if (fabs(y - cy) <= c->r && hex_inside(x - cx, y - cy, c->r + c->gap / 2)) return i;
+        grid_cell(g, i, &cx, &cy);
+        if (fabs(x - cx) <= g->cell_w / 2 && y >= cy - g->r && y < cy + g->r + g->name_h) return i;
     }
     return -1;
 }

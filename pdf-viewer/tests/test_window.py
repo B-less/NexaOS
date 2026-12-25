@@ -24,6 +24,7 @@ sys.path[:0] = [os.path.join(REPO, "pdf-viewer"), os.path.join(REPO, "common")]
 import cairo  # noqa: E402
 import gi  # noqa: E402
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, Gtk  # noqa: E402
 
 from nexa_pdf import window as W  # noqa: E402

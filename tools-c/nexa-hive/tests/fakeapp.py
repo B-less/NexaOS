@@ -7,6 +7,7 @@ from gi.repository import GLib
 GLib.set_prgname(sys.argv[1])  # the Wayland app_id
 import gi
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 from gi.repository import Gtk
 
 if "busy" in sys.argv[2:]:

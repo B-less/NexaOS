@@ -13,8 +13,9 @@ On Linux or a Mac: sh run-mobile.sh NexaOS-Mobile-3.2.0.qcow2
 
 The mouse works as a finger: hold its button and move.
   Slide up on the lock screen          opens the phone
-  Tap a hexagon                        starts that app
-  Hold a hexagon                       keep it at the top, or close the app
+  Tap an icon                          starts that app
+  Hold an icon                         choose the icon size, keep it at the
+                                       top, or close the app
   Drag the home up or down             more apps
   Just type, or tap the search box     find an app, or ask Nexa AI
 The white half hexagon at the bottom is the Cell:
@@ -28,6 +29,8 @@ Pull the line at the top down for quick settings and notifications.
 
 What you change is kept in the .qcow2 file; to start fresh, unzip it again.
 
-Not in this version: the Store has no phone apps yet, and some apps still
-have their PC layout inside. QEMU can't show calls, the camera or battery
+In an app: drag anywhere to scroll, drag a row of buttons sideways to see
+the rest, and use the arrow at the top left to go back.
+
+Not in this version: the Store has no phone apps yet. QEMU can't show calls, the camera or battery
 life.

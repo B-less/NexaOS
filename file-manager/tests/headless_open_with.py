@@ -40,6 +40,7 @@ with open(NOTE, "w") as f:
 
 import gi  # noqa: E402
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 from gi.repository import Gtk  # noqa: E402
 
 from nexa_files import window as W  # noqa: E402

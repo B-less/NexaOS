@@ -197,6 +197,14 @@ not** hard-code other colours, except inside media (a video frame, a photo).
   `Ctrl+O` open, `Ctrl+Q` or `Esc` close, `F11` fullscreen where it makes
   sense. Show shortcuts in tooltips.
 - Works at 360 px wide and up to 4K; text wraps or ellipsises, never clips.
+- On a phone (`from nexa_common import phone`; `phone.on()`),
+  `attach_titlebar()` already gives an app the phone's look and folds what is
+  too wide. An app with a side list **should** say what it becomes:
+  `phone.rail(listbox, holder)` (a row of pills, for a few places) or
+  `phone.list_first(window, root, pane, content)` (the list, then one page
+  with an arrow back). A toolbar goes by the thumb with
+  `phone.strip(toolbar, bottom=True)`. All of them do nothing on a PC.
+  Check with `sh scripts/test-phone-apps.sh OUT_DIR MODULE`.
 - **Words:** plain and short. Say what happened and what to do next ("The
   drive is still in use - close anything using it and try again."). No
   jargon, no error codes on their own, no blame, no exclamation marks.

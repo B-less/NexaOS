@@ -16,11 +16,13 @@ thought (window sizing, title bars) is done in the shared code itself
 
 Shared modules check `GTK4` (below) or `Gtk.get_major_version()`.
 """
+import os
+
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
-from gi.repository import Gdk, GLib, GObject, Gtk  # noqa: E402
+from gi.repository import Gdk, GLib, GObject, Gtk, Pango  # noqa: E402
 
 GTK4 = True
 _done = False
@@ -277,6 +279,11 @@ def _combo_items(self):
     items = getattr(self, "_nexa_items", None)
     if items is None:
         items = self._nexa_items = []
+        if os.environ.get("NEXA_PHONE") == "1":
+            # As wide as its longest choice otherwise (nexa_common/phone.py);
+            # GTK only honours this before anything has been measured.
+            for cell in self.get_cells():
+                cell.set_property("ellipsize", Pango.EllipsizeMode.END)
         GObject.Object.connect(self, "changed", lambda c: _combo_a11y(c))
     return items
 
@@ -484,6 +491,8 @@ def install():
     Gtk.IconSize.DIALOG = Gtk.IconSize.LARGE
     Gtk.Image.new_from_icon_name_4 = Gtk.Image.new_from_icon_name
     Gtk.Image.new_from_icon_name = staticmethod(_image_from_icon_name)
+    new_button = Gtk.Button.new_from_icon_name
+    Gtk.Button.new_from_icon_name = staticmethod(lambda name, _size=None: new_button(name))
     Gtk.Image.set_from_icon_name_4 = Gtk.Image.set_from_icon_name
     Gtk.Image.set_from_icon_name = _set_from_icon_name
     Gtk.Image.new_from_pixbuf_4 = Gtk.Image.new_from_pixbuf

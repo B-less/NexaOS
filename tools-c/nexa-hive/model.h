@@ -1,23 +1,26 @@
-/* nexa-hive: the parts with no screen in them (the comb's geometry, app
+/* nexa-hive: the parts with no screen in them (the grid's geometry, app
  * names, icon files, workspaces, search), unit-tested by hive-test.c. */
 #ifndef NEXA_HIVE_MODEL_H
 #define NEXA_HIVE_MODEL_H
 #include <stddef.h>
 
-/* The comb: rows of 3 and 2 pointy-top hexagons in turn, nested. */
-struct comb {
-    double w;       /* the screen's width */
-    double margin, gap;
-    double hex_w;   /* a hexagon's width; its radius is hex_w / sqrt(3) */
-    double r, step; /* radius; distance between rows */
+/* The home's grid: straight rows and columns of icons (pointy-top hexagons),
+ * each with its name under it. */
+struct grid {
+    int across;     /* icons in a row: 3 (large), 4, 5 (small) */
+    double margin;  /* beside the outer columns */
+    double cell_w, step;  /* from one column, and one row, to the next */
+    double r;       /* an icon's radius */
+    double name_h;  /* the name's room under it */
 };
-void comb_init(struct comb *c, double w, double margin, double gap);
-/* Centre of cell i, from the top left of the comb (row 0's centres are at y = r). */
-void comb_cell(const struct comb *c, int i, double *x, double *y);
-/* Height of a comb with n cells. */
-double comb_height(const struct comb *c, int n);
-/* The cell at (x, y), or -1. */
-int comb_hit(const struct comb *c, int n, double x, double y);
+/* unit: a 360th of the screen's width. */
+void grid_init(struct grid *g, double w, int across, double unit);
+/* Centre of icon i, from the grid's top left (row 0's are at y = r). */
+void grid_cell(const struct grid *g, int i, double *x, double *y);
+/* Height of a grid of n icons. */
+double grid_height(const struct grid *g, int n);
+/* The app at (x, y): its icon, its name or just beside them; or -1. */
+int grid_hit(const struct grid *g, int n, double x, double y);
 /* Inside a pointy-top hexagon of radius r around (0, 0)? */
 int hex_inside(double x, double y, double r);
 

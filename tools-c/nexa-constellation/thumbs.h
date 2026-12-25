@@ -16,7 +16,8 @@
 #include <cairo.h>
 #include <glib.h>
 
-#define THUMB_SCALE 0.3   /* of the window's own size */
+#define THUMB_SCALE 0.3   /* of the window's own size; the default of: */
+extern double thumbs_scale;
 #define THUMB_MAX_PX 4096 /* a picture wider or taller is refused */
 
 /* The windows there are now (capture ids: ext-foreign-toplevel

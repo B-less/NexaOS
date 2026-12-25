@@ -1657,6 +1657,8 @@ phone_screen() {
         w=${mode%%x*} h=${mode#*x}
         h=${h%%[!0-9]*}
         [ "${w:-0}" -gt 0 ] 2>/dev/null && [ $((h * 10)) -ge $((w * 17)) ] || return 1
+        phone_scale=$(((w + 180) / 360))  # 720 wide: 2, 1080: 3
+        [ "$phone_scale" -ge 1 ] || phone_scale=1
         found=0
     done
     return $found
@@ -1666,6 +1668,8 @@ screen_conf() {
     {
         echo "# Written by nexa-desktop at each start, for the screen it found."
         if phone_screen; then
+            echo '# Apps are laid out for a screen 360 wide (docs/WRITING_NEXA_APPS.md).'
+            echo "output * scale $phone_scale"
             echo 'set $floating_apps ^$'
             echo 'workspace_layout tabbed'
             echo '# No tab bar for a single window.'
@@ -1698,6 +1702,7 @@ start_sway() {
     exec sway -c /etc/sway/config
 }
 
+phone_screen && export NEXA_PHONE=1  # the phone has its own colours
 nexa-theme apply --saved --no-reload >/dev/null 2>&1
 # Hyprland refuses to start with a missing sourced file: Settings writes
 # these when something is changed; until then they are empty.

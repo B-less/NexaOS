@@ -10,10 +10,11 @@ import time
 
 import gi
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 
 from . import engine
-from nexa_common import askpass, broker, design, privacy, titlebar
+from nexa_common import askpass, broker, design, phone, privacy, titlebar
 from nexa_common.titlebar import attach_titlebar
 
 R = design.RADIUS
@@ -196,6 +197,10 @@ class StoreWindow(Gtk.Window):
         self.refresh_btn.set_tooltip_text("Check the catalogues for new apps and updates (Ctrl+R)")
         self.refresh_btn.connect("clicked", lambda _b: self.reload(refresh=True))
         top.pack_start(self.refresh_btn, False, False, 0)
+        tabs = phone.rail(self.side, side)
+        if tabs is not None:
+            main.pack_start(tabs, False, False, 0)
+            phone.strip(tabs)
         main.pack_start(top, False, False, 0)
 
         self.pages = Gtk.Stack()

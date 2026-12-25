@@ -12,11 +12,12 @@ import time
 
 import gi
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gtk, Gdk, GdkPixbuf, Gio, GLib, Pango, PangoCairo
 import cairo
 
-from nexa_common import compositor, singleton
+from nexa_common import compositor, phone, singleton
 from nexa_common.titlebar import attach_titlebar
 
 from . import engine
@@ -252,7 +253,15 @@ class ViewerWindow(Gtk.Window):
         self.strip_scroll = sscroll
         self.strip_revealer.add(sscroll)
         root.pack_start(self.strip_revealer, False, False, 0)
-        self.info_btn.set_active(bool(self.settings.get("info")))
+        if phone.on():
+            phone.strip(t, bottom=True)
+            t.set_child_packing(self.name_label, False, False, 0, Gtk.PackType.START)
+            self.name_label.hide()  # it is the title
+            self.name_label.set_no_show_all(True)
+            middle.set_orientation(Gtk.Orientation.VERTICAL)
+            self.info_revealer.set_transition_type(Gtk.RevealerTransitionType.SLIDE_UP)
+            scroll.set_size_request(-1, 280)
+        self.info_btn.set_active(bool(self.settings.get("info")) and not phone.on())
 
     def _pop(self, widget, menu):
         menu.attach_to_widget(widget, None)

@@ -17,10 +17,11 @@ import json
 
 import gi
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 from gi.repository import Gtk, Gdk, Gio, GLib, GdkPixbuf, GObject
 
 from . import engine, fileops, thumbs
-from nexa_common import magic, removable, themes
+from nexa_common import magic, phone, removable, themes
 from nexa_common.titlebar import attach_titlebar
 
 ICON_SIZES = [16, 20, 24, 32, 48, 64]
@@ -169,6 +170,8 @@ class FileManagerWindow(Gtk.Window):
     def _load_prefs(self):
         prefs = {"icon_size_index": DEFAULT_ICON_SIZE_INDEX, "grid_size_index": DEFAULT_GRID_SIZE_INDEX, "view": "grid",
                  "pins": [], "sidebar": True, "starred": []}
+        if phone.on():
+            prefs["grid_size_index"] = 0  # three across
         try:
             with open(CONFIG_PATH) as f:
                 saved = json.load(f)
@@ -270,7 +273,7 @@ class FileManagerWindow(Gtk.Window):
         self.mode_btn.set_label("☰" if mode == "grid" else "▦")
         self.mode_btn.set_tooltip_text("List view (Ctrl+1)" if mode == "grid" else "Grid view (Ctrl+2)")
         (self.grid_item if mode == "grid" else self.list_item).set_active(True)
-        self.grid.set_item_width(GRID_SIZES[self.grid_size_index] + 24)
+        self._grid_width(GRID_SIZES[self.grid_size_index])
         self._save_prefs()
         self._refresh(select=keep)
         self.view.grab_focus()
@@ -462,10 +465,10 @@ class FileManagerWindow(Gtk.Window):
         self.grid.set_text_column(COL_NAME)
         self.grid.set_tooltip_column(COL_TIP)
         self.grid.set_selection_mode(Gtk.SelectionMode.MULTIPLE)
-        self.grid.set_item_padding(6)
-        self.grid.set_column_spacing(6)
+        self.grid.set_item_padding(4 if phone.on() else 6)
+        self.grid.set_column_spacing(0 if phone.on() else 6)
         self.grid.set_row_spacing(10)
-        self.grid.set_margin(12)
+        self.grid.set_margin(4 if phone.on() else 12)
         self.grid.connect("item-activated", lambda _v, path: self._activate_path(path))
         self.grid.connect("selection-changed", self._on_selection_changed)
         self.grid.enable_model_drag_source(Gdk.ModifierType.BUTTON1_MASK, _uri_targets(),
@@ -527,6 +530,9 @@ class FileManagerWindow(Gtk.Window):
         status_row.pack_start(self.cancel_btn, False, False, 0)
         root.pack_start(status_row, False, False, 0)
 
+        if phone.on():
+            self._phone_layout(root, toolbar, files_bar, trash_bar)
+
         self.connect("key-press-event", self._on_key)
         self.connect("button-press-event", self._on_window_button)
 
@@ -535,6 +541,41 @@ class FileManagerWindow(Gtk.Window):
         Gtk.StyleContext.add_provider_for_screen(
             Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
         )
+
+    def _grid_width(self, size):
+        if phone.on():  # as many as fit, sharing the width evenly
+            across = max(1, min(3, 340 // (size + 24)))
+            self.grid.set_columns(across)
+            # GTK makes an item about twice this, less 24.
+            self.grid.set_item_width((336 // across + 20) // 2)
+        else:
+            self.grid.set_item_width(size + 24)
+
+    def _phone_layout(self, root, toolbar, files_bar, trash_bar):
+        """On a phone the folder is the title, with the arrow going back; the
+        places are pills to slide; what can be done is at the bottom."""
+        for w in (self.back_btn, self.forward_btn, self.up_btn, self.home_btn, self.trash_btn, self.devices_btn, self.trail_btn, self.path_entry):
+            w.set_no_show_all(True)
+            w.hide()
+        toolbar.set_child_packing(self.search_entry, True, True, 0, Gtk.PackType.START)
+        self.search_entry.set_placeholder_text("Search")
+        self.mtime_col.set_visible(False)
+        places = phone.rail(self.side, self.side_scroll)
+        root.pack_start(places, False, False, 0)
+        root.reorder_child(places, 0)
+        phone.strip(places)
+        phone.strip(files_bar)
+        phone.strip(trash_bar)
+        root.reorder_child(self.actions, -1)
+        self.actions.get_style_context().add_class("nexa-phone-bottom")
+
+    def _phone_title(self):
+        names = {TRASH: "Trash", RECENT: "Recent", STARRED: "Starred"}
+        if self.path == os.path.expanduser("~"):
+            phone.set_back(self, None)
+        else:
+            phone.set_back(self, lambda: self._on_back(None) if self.back_stack else self._on_home(None),
+                           names.get(self.path) or os.path.basename(self.path) or "This phone")
 
     def _toolbtn(self, label, handler, tip):
         btn = Gtk.Button(label=label)
@@ -725,6 +766,8 @@ class FileManagerWindow(Gtk.Window):
         self._refresh(select=[])
         self._mark_sidebar()
         self._label_tab()
+        if phone.on():
+            self._phone_title()
 
     def _watch(self):
         """Refresh by itself when files change (another app, a download)."""
@@ -1779,7 +1822,7 @@ class FileManagerWindow(Gtk.Window):
         if 0 <= index < len(sizes) and index != current:
             if self.is_grid:
                 self.grid_size_index = index
-                self.grid.set_item_width(GRID_SIZES[index] + 24)
+                self._grid_width(GRID_SIZES[index])
             else:
                 self.icon_size_index = index
             self._save_prefs()

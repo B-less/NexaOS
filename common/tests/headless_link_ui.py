@@ -28,6 +28,7 @@ if PART == "settings":
     from nexa_common import gtk4compat  # noqa: F401,E402  Settings is on GTK 4
 else:
     gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
 from gi.repository import Gtk  # noqa: E402
 
 from nexa_common import link, linkui  # noqa: E402

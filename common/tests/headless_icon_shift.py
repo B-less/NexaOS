@@ -5,6 +5,7 @@ import os, subprocess, sys, time
 sys.path[:0] = ["/src/archive", "/src/common"]
 import gi
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 from gi.repository import Gtk
 from nexa_archive.window import ArchiveWindow
 

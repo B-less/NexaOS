@@ -15,9 +15,11 @@ os.environ.setdefault("WEBKIT_GST_ENABLE_HLS_SUPPORT", "1")
 
 import gi  # noqa: E402
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 gi.require_version("WebKit2", "4.1")
 from gi.repository import Gtk, Gdk, Gio, GLib, Pango, WebKit2  # noqa: E402
 
+from nexa_common import phone  # noqa: E402
 from nexa_common.titlebar import attach_titlebar  # noqa: E402
 
 from . import blocker, downloads, newtab, passwords, reader, session, tor, webdata  # noqa: E402
@@ -521,12 +523,36 @@ class BrowserWindow(Gtk.Window):
         root.pack_start(self.notebook, True, True, 0)
 
         root.pack_start(self._findbar(), False, False, 0)
+        if phone.on():
+            self._phone_bar(root, toolbar)
         self.connect("key-press-event", self._on_key)
 
         provider = Gtk.CssProvider()
         provider.load_from_data(CSS)
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider,
                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+    def _phone_bar(self, root, toolbar):
+        """On a phone the address is at the bottom, over the buttons."""
+        address = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        for w in (self.url_entry, self.reload_btn):
+            toolbar.remove(w)
+            address.pack_start(w, w is self.url_entry, True, 0)
+        # Everything left shares the row evenly.
+        for w in toolbar.get_children():
+            w.set_hexpand(True)
+            toolbar.set_child_packing(w, True, True, 0, Gtk.PackType.START)
+        toolbar.reorder_child(self.menu_btn, -1)
+        toolbar.set_border_width(0)
+        toolbar.set_name("")
+        self.reader_btn.set_label("¶")
+        root.remove(toolbar)
+        both = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        both.pack_start(address, False, False, 0)
+        both.pack_start(toolbar, False, False, 0)
+        both.get_style_context().add_class("nexa-phone-bottom")
+        both.get_style_context().add_class("nexa-phone-tight")
+        root.pack_end(both, False, False, 0)
 
     def _menu_popover(self):
         pop = Gtk.Popover()
@@ -644,7 +670,7 @@ class BrowserWindow(Gtk.Window):
         colors = None
         try:
             from nexa_common import themes
-            pal = themes.app_palette(themes.THEMES[themes.load_settings()["theme"]])
+            pal = themes.app_palette(themes.look(themes.load_settings()["theme"]))
             colors = {k: pal[v] for k, v in (("bg", "bg"), ("surface", "surface"), ("text", "text"), ("muted", "muted"),
                                               ("accent", "accent")) if str(pal.get(v, "")).startswith("#")}
         except Exception:
@@ -849,7 +875,7 @@ class BrowserWindow(Gtk.Window):
     def _theme_colors(self):
         try:
             from nexa_common import themes
-            pal = themes.app_palette(themes.THEMES[themes.load_settings()["theme"]])
+            pal = themes.app_palette(themes.look(themes.load_settings()["theme"]))
             return {k: pal[v] for k, v in (("bg", "bg"), ("surface", "surface"), ("text", "text"), ("muted", "muted"),
                                             ("accent", "accent")) if str(pal.get(v, "")).startswith("#")}
         except Exception:

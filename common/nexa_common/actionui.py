@@ -15,6 +15,7 @@ import time
 import gi
 if not gi.get_required_version("Gtk"):  # an app on GTK 4 (gtk4compat) loaded it first
     gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, GLib, Gtk, Pango, PangoCairo
 

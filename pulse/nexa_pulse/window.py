@@ -8,9 +8,10 @@ from collections import deque
 
 import gi
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 from gi.repository import Gtk, Gdk, GLib, Pango
 
-from nexa_common import brain, compositor, desktopapps, exits, magic, mind, themes
+from nexa_common import brain, compositor, desktopapps, exits, magic, mind, phone, themes
 from nexa_common.titlebar import attach_titlebar
 
 from . import stats
@@ -57,7 +58,7 @@ def _hex_rgb(hex_colour):
 
 
 def _accents():
-    t = themes.THEMES[themes.load_settings()["theme"]]
+    t = themes.look(themes.load_settings()["theme"])
     return _hex_rgb(t["accent"]), _hex_rgb(t["accent2"])
 
 
@@ -252,6 +253,8 @@ class PulseWindow(Gtk.Window):
             column.set_resizable(True)
             if not expand:
                 column.set_min_width(80)
+            if phone.on() and col in (COL_PID, COL_USER):
+                column.set_visible(False)  # no room, and nothing to do with them there
             self.view.append_column(column)
         self._bg_row = None
         self.scroller = Gtk.ScrolledWindow()
@@ -376,6 +379,7 @@ class PulseWindow(Gtk.Window):
             row.pack_start(b, False, False, 0)
             self._why_buttons[topic] = b
         page.pack_start(row, False, False, 0)
+        phone.strip(row)
         self._why_status = Gtk.Label(xalign=0)
         self._why_status.set_name("statusbar")
         page.pack_start(self._why_status, False, False, 0)
@@ -472,7 +476,7 @@ class PulseWindow(Gtk.Window):
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         scroll.set_min_content_height(120)
         scroll.add(view)
-        apps = Card("App starts from the Dock: from the click to the app's window", scroll)
+        apps = Card("App starts, from tap to window" if phone.on() else "App starts from the Dock: from the click to the app's window", scroll)
         apps.value.destroy()
         apps.detail.set_text("“First start” is the first time in a session, when the app is read from the "
                              "disk; later starts are usually faster.")
@@ -561,6 +565,14 @@ class PulseWindow(Gtk.Window):
         self.gpu_card = Card("Graphics card", Graph())
         self.gpu_card.detail.set_text("Looking for the graphics card…")
         grid.attach(self.gpu_card, 0, 2, 2, 1)
+        if phone.on():  # one under the other
+            for i, card in enumerate((self.cpu_card, self.mem_card, self.disk_card, self.net_card, self.gpu_card)):
+                grid.remove(card)
+                grid.attach(card, 0, i, 1, 1)
+            scroller = Gtk.ScrolledWindow()
+            scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            scroller.add(grid)
+            return scroller
         return grid
 
     # ---- Graphics --------------------------------------------------------

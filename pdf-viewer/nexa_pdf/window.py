@@ -17,12 +17,13 @@ from collections import OrderedDict
 
 import gi
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 gi.require_version("Poppler", "0.18")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gtk, Gdk, Gio, GLib, Pango, PangoCairo, Poppler
 import cairo
 
-from nexa_common import singleton
+from nexa_common import phone, singleton
 from nexa_common.titlebar import attach_titlebar
 
 from . import engine
@@ -268,7 +269,15 @@ class PdfWindow(Gtk.Window):
         fb.pack_end(self._btn("Close", "Close (Esc)", self.hide_find), False, False, 0)
         self.find_revealer.add(fb)
         root.pack_start(self.find_revealer, False, False, 0)
-        self.side_btn.set_active(bool(self.settings.get("sidebar")))
+        if phone.on():
+            phone.strip(t, bottom=True)
+            phone.strip(fb)
+            # The pages take the screen while they are picked from.
+            self.side_btn.connect("toggled", lambda b: (self.scroller.set_visible(not b.get_active()),
+                                                        body.set_child_packing(self.side_revealer, b.get_active(), True, 0, Gtk.PackType.START)))
+            for w in (self.thumb_list, self.toc):
+                w.connect_after("row-activated", lambda *_a: self.side_btn.set_active(False))
+        self.side_btn.set_active(bool(self.settings.get("sidebar")) and not phone.on())
 
     def _pop(self, widget, menu):
         menu.attach_to_widget(widget, None)

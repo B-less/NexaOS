@@ -22,7 +22,7 @@ from .system_pages import StartupPage, UpdatesPage, UsersPage, ask_broker
 from .layers_page import LayersPage
 from .device_pages import (AccessibilityPage, DefaultAppsPage, DisplayPage, InputPage, NotificationsPage, SoundPage,
                            WifiPage)
-from nexa_common import accessconf, actionui, compositor, mind, persist, sysconf, themes
+from nexa_common import accessconf, actionui, compositor, mind, persist, phone, sysconf, themes
 from nexa_common.titlebar import attach_titlebar
 
 CSS = b"""
@@ -70,6 +70,22 @@ AI_CONFIG_PATH = "/etc/nexa-ai/config.json"
 PAGES = ("Overview", "Personalization", "Layers", "Display", "Sound", "Mouse & Touchpad", "Wi-Fi", "Bluetooth", "Nexa Link", "VPN",
          "Notifications", "Default Apps", "Magic Layer", "System", "Users", "Updates", "Startup", "Time & Keyboard", "Power",
          "Privacy", "Accessibility", "Assistant", "About")
+NOT_ON_A_PHONE = ("Layers", "Magic Layer", "Mouse & Touchpad")  # desktop things
+# The list on a phone (nexa_common/phone.py) has a sign and a colour for each.
+PAGE_ICONS = {
+    "Overview": ("view-grid-symbolic", "#7a5cff"), "Personalization": ("preferences-desktop-wallpaper-symbolic", "#ee4579"),
+    "Layers": ("view-paged-symbolic", "#8a63f0"), "Display": ("video-display-symbolic", "#3d8bff"),
+    "Sound": ("audio-volume-high-symbolic", "#ff7a59"), "Mouse & Touchpad": ("input-mouse-symbolic", "#6f7f9f"),
+    "Wi-Fi": ("network-wireless-symbolic", "#2f9bff"), "Bluetooth": ("bluetooth-active-symbolic", "#4a74ff"),
+    "Nexa Link": ("phone-symbolic", "#22b59a"), "VPN": ("network-vpn-symbolic", "#2b9f7f"),
+    "Notifications": ("preferences-system-notifications-symbolic", "#ff9f43"), "Default Apps": ("view-app-grid-symbolic", "#5f6fd8"),
+    "Magic Layer": ("starred-symbolic", "#c564e8"), "System": ("computer-symbolic", "#67738f"),
+    "Users": ("system-users-symbolic", "#e0609a"), "Updates": ("software-update-available-symbolic", "#33b26b"),
+    "Startup": ("system-run-symbolic", "#e68a2e"), "Time & Keyboard": ("preferences-system-time-symbolic", "#4aa3a8"),
+    "Power": ("battery-good-symbolic", "#45b04c"), "Privacy": ("security-high-symbolic", "#3f7fd0"),
+    "Accessibility": ("preferences-desktop-accessibility-symbolic", "#2d8fe8"), "Assistant": ("audio-input-microphone-symbolic", "#b45cf0"),
+    "About": ("help-about-symbolic", "#7d7894"),
+}
 
 
 TOPBAR_FILE = os.path.expanduser("~/.config/nexa/topbar")
@@ -119,12 +135,15 @@ class SettingsWindow(Gtk.Window):
         sidebar.set_size_request(180, -1)
         self.nav_buttons = {}
         for name in PAGES:
-            btn = Gtk.Button(label=name)
+            btn = phone.nav_button(name, PAGE_ICONS.get(name)) if phone.on() else Gtk.Button(label=name)
             btn.set_name("navbtn")
             btn.set_relief(Gtk.ReliefStyle.NONE)
             btn.connect("clicked", self._on_nav, name)
             sidebar.pack_start(btn, False, False, 0)
             self.nav_buttons[name] = btn
+            if phone.on() and name in NOT_ON_A_PHONE:
+                btn.set_no_show_all(True)
+                btn.set_visible(False)
         # Scrolls on small screens: there are a dozen pages.
         side_scroll = Gtk.ScrolledWindow()
         side_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -134,9 +153,11 @@ class SettingsWindow(Gtk.Window):
         self.stack = Gtk.Stack()
         self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        content.set_border_width(24)
+        content.set_border_width(16 if phone.on() else 24)
         content.pack_start(self.stack, True, True, 0)
         root.pack_start(content, True, True, 0)
+        if phone.on():
+            self._show_list, self._show_page = phone.list_first(self, root, side_scroll, content)
 
         # The Living Field (docs/LIVING_INTERFACE.md): the front page.
         self.field = LivingField(self)
@@ -177,8 +198,12 @@ class SettingsWindow(Gtk.Window):
             Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
         )
         self._on_nav(None, "Overview")
+        if phone.on():
+            self._show_list()  # every page in a list; one opens over it
 
     def _on_nav(self, _btn, name):
+        if phone.on():
+            self._show_page(name)
         if name == "Privacy":
             self.privacy_page.reload()  # apps may have been installed meanwhile
         elif name == "Users":
@@ -210,6 +235,7 @@ class SettingsWindow(Gtk.Window):
         label.set_name("pagetitle")
         label.set_xalign(0)
         box.pack_start(label, False, False, 0)
+        label.set_visible(not phone.on())  # a phone has it at the top, beside the arrow
         return box
 
     def _field_label(self, text):
@@ -952,7 +978,7 @@ class SettingsWindow(Gtk.Window):
         wordmark.set_name("wordmark")
         wordmark.set_xalign(0)
         page.pack_start(wordmark, False, False, 0)
-        tagline = Gtk.Label(label="A modern desktop, built from scratch.")
+        tagline = Gtk.Label(label="A phone system, built from scratch." if phone.on() else "A modern desktop, built from scratch.")
         tagline.set_xalign(0)
         page.pack_start(tagline, False, False, 0)
 

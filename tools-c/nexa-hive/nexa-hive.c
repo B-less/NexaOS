@@ -3,11 +3,11 @@
  * docs/MOBILE_PLAN.md, section 3. It shares nothing visible with the PC's
  * desktop on purpose.
  *
- *   Home     the clock over a comb of big tiles, one per app, that scrolls;
+ *   Home     the clock over the apps, in straight rows with their names, that scroll;
  *            the sky behind it follows the hour. Hold a tile: keep the app
  *            at the top, or close it.
  *   Line     the status line at the top. Pull it down: the sheet.
- *   Sheet    quick settings as a comb, volume, brightness, notifications.
+ *   Sheet    quick settings as hexagons, volume, brightness, notifications.
  *   Cell     the half hexagon at the bottom. Tap: home. Drag up: open
  *            apps. Drag sideways: the app before / after. Hold: Nexa AI.
  *   Open     the open apps as cards: tap one, or throw it up to close it.
@@ -73,8 +73,9 @@ static struct {
     int napp, shown[MAX_APPS], nshown;   /* after the search */
     char first[MAX_APPS][128];
     int nfirst;
-    struct comb comb;
-    double comb_top;
+    struct grid grid;
+    int across;                          /* the tile size chosen: 3, 4 or 5 in a row */
+    double grid_top;
     nexa_spring scroll;
     double fling;
     struct wm_win win[WM_MAX_WIN];
@@ -130,7 +131,7 @@ static struct {
     double anim_at;
     int ev_fd;
     GDBusConnection *sys;
-    char conf_path[600];
+    char conf_path[600], size_path[600];
 } V = {.front = -1, .start_app = -1, .menu_app = -1, .down_app = -1, .down_card = -1, .down_note = -1, .lift_card = -1, .ev_fd = -1, .bright = -1, .sky_kind = -1};
 
 static const rgb WHITE = {1, 1, 1}, INK = {0.09, 0.06, 0.16};
@@ -255,12 +256,14 @@ static void paint_sky(cairo_t *cr)
 
 /* ---------- apps ---------- */
 
-static int glyph_px(void) { return (int)(V.comb.r * 0.72); }
+static int glyph_px(void) { return (int)(V.grid.r * 0.88 + 0.5); }
+/* Pixels to a unit: glyphs are drawn once, and must stay sharp on a dense screen. */
+static int dense(void) { return V.ahome ? gtk_widget_get_scale_factor(V.ahome) : 1; }
 
 /* The glyph and colours of an icon name; NULL glyph if there's no file. */
 static void load_glyph(struct app *a, const char *icon_name)
 {
-    int px = glyph_px();
+    int k2 = dense(), px = glyph_px() * k2;
     GtkIconTheme *theme = gtk_icon_theme_get_default();
     GtkIconInfo *ii = NULL;
     const char *file = NULL;
@@ -292,7 +295,7 @@ static void load_glyph(struct app *a, const char *icon_name)
     }
     if (ii) g_object_unref(ii);
     if (p) {
-        a->glyph = gdk_cairo_surface_create_from_pixbuf(p, 1, NULL);
+        a->glyph = gdk_cairo_surface_create_from_pixbuf(p, k2, NULL);
         g_object_unref(p);
     }
     a->top = hex(top);
@@ -527,10 +530,11 @@ static void kbd_setup(gpointer d) { prctl(PR_SET_PDEATHSIG, SIGTERM); }
 static void kbd_gone(GPid pid, gint status, gpointer d);
 static gboolean start_keyboard(gpointer d)
 {
-    char height[16];
+    char height[16], font[24];
     if (V.kbd_pid || V.kbd_starts++ > 5) return G_SOURCE_REMOVE;
     snprintf(height, sizeof height, "%d", (int)(210 * V.U));
-    char *argv[] = {"wvkbd-mobintl", "--hidden", "-H", height, "-L", height, "-R", "14", "--fn", "Inter 17", "--bg", "160f26f5", "--fg", "3a2d5a",
+    snprintf(font, sizeof font, "Inter %d", (int)(10 * V.U));
+    char *argv[] = {"wvkbd-mobintl", "--hidden", "-H", height, "-L", height, "-R", "9", "--fn", font, "--bg", "160f26f5", "--fg", "3a2d5a",
                     "--fg-sp", "281d42", "--press", "ee4579", "--press-sp", "ee4579", "--swipe", "ee4579", "--swipe-sp", "ee4579",
                     "--text", "ffffff", "--text-sp", "ffffff", "-l", "simple,special,emoji", NULL};
     if (g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
@@ -654,7 +658,9 @@ static void draw_tile_shape(cairo_t *cr, const struct app *a, double cx, double 
 static void draw_glyph(cairo_t *cr, const struct app *a, double cx, double cy, double scale)
 {
     if (!a->glyph) return;
-    double w = cairo_image_surface_get_width(a->glyph), h = cairo_image_surface_get_height(a->glyph);
+    double sx = 1, sy = 1;
+    cairo_surface_get_device_scale(a->glyph, &sx, &sy);
+    double w = cairo_image_surface_get_width(a->glyph) / sx, h = cairo_image_surface_get_height(a->glyph) / sy;
     cairo_save(cr);
     cairo_translate(cr, cx, cy);
     cairo_scale(cr, scale, scale);
@@ -665,48 +671,28 @@ static void draw_glyph(cairo_t *cr, const struct app *a, double cx, double cy, d
 
 static void draw_tile(cairo_t *cr, const struct app *a, double cx, double cy)
 {
-    double r = V.comb.r * (1 - 0.07 * a->press), U = V.U;
-    hexagon(cr, cx, cy + 3 * U, r, r * 0.2);
-    ink(cr, INK, 0.22);
+    double r = V.grid.r * (1 - 0.07 * a->press), U = V.U;
+    hexagon(cr, cx, cy + 2.5 * U, r, r * 0.2);
+    ink(cr, INK, 0.24);
     cairo_fill(cr);
     draw_tile_shape(cr, a, cx, cy, r);
-    draw_glyph(cr, a, cx, cy - r * 0.18, r / V.comb.r);
-    /* Darkened a little under the name, so white reads on yellow too. */
-    cairo_save(cr);
-    hexagon(cr, cx, cy, r, r * 0.2);
-    cairo_clip(cr);
-    cairo_pattern_t *g = cairo_pattern_create_linear(0, cy - r * 0.35, 0, cy + r);
-    static const double fall[6][2] = {{0, 0}, {0.2, 0.06}, {0.4, 0.24}, {0.55, 0.4}, {0.75, 0.47}, {1, 0.5}};
-    for (int i = 0; i < 6; i++) cairo_pattern_add_color_stop_rgba(g, fall[i][0], INK.r, INK.g, INK.b, fall[i][1]);
-    cairo_set_source(cr, g);
-    cairo_paint(cr);
-    cairo_pattern_destroy(g);
-    cairo_restore(cr);
-    PangoLayout *l = pango_cairo_create_layout(cr);
-    PangoFontDescription *d = pango_font_description_from_string("Inter Semi-Bold");
-    pango_font_description_set_absolute_size(d, 11.5 * U * PANGO_SCALE);
-    pango_layout_set_font_description(l, d);
-    pango_font_description_free(d);
-    pango_layout_set_text(l, a->name, -1);
-    pango_layout_set_width(l, (int)(V.comb.hex_w * 0.86 * PANGO_SCALE));
-    pango_layout_set_alignment(l, PANGO_ALIGN_CENTER);
-    pango_layout_set_ellipsize(l, PANGO_ELLIPSIZE_END);
-    int th;
-    pango_layout_get_pixel_size(l, NULL, &th);
-    ink(cr, WHITE, 1);
-    cairo_move_to(cr, cx - V.comb.hex_w * 0.43, cy + r * 0.40 - th / 2.0);
-    pango_cairo_show_layout(cr, l);
-    g_object_unref(l);
-    if (a->open) {  /* open: a drop of light in the bottom corner */
-        hexagon(cr, cx, cy + r * 0.76, 4 * U, 1 * U);
-        ink(cr, WHITE, 0.95);
+    draw_glyph(cr, a, cx, cy, r / V.grid.r);
+    static const double size[] = {13.5, 12.5, 11};  /* large, medium, small icons */
+    double w = V.grid.cell_w - 4 * U, y = cy + V.grid.r + 11 * U, dot = a->open ? 9 * U : 0;
+    const char *font = "Inter Medium";
+    double tw = text_box(cr, font, size[V.grid.across - 3] * U, a->name, 0, 0, 0, w - dot, 1, WHITE, 0);
+    double x = cx - (tw + dot) / 2;
+    if (a->open) {  /* open: a drop of light before its name */
+        hexagon(cr, x + 3 * U, y, 3 * U, 0.6 * U);
+        ink(cr, WHITE, 1);
         cairo_fill(cr);
     }
+    text_box(cr, font, size[V.grid.across - 3] * U, a->name, x + dot, y, 0, w - dot, 1, WHITE, 1);
 }
 
 static double scroll_max(void)
 {
-    double bottom = V.comb_top + comb_height(&V.comb, V.nshown) + (CELL_H + 62) * V.U;
+    double bottom = V.grid_top + grid_height(&V.grid, V.nshown) + (CELL_H + 62) * V.U;
     return fmax(0, bottom - V.H);
 }
 
@@ -717,15 +703,25 @@ static void menu_rects(GdkRectangle *a, GdkRectangle *b)
     *b = (GdkRectangle){a->x, (int)(V.H - (CELL_H + 64) * U), a->width, a->height};
 }
 
+/* The icon sizes offered when one is held: three hexagons, each as big as
+ * it makes the tiles look beside the others. */
+static void size_choice(int across, double *x, double *y, double *r)
+{
+    double U = V.U;
+    *x = V.W - 122 * U + (across - 4) * -66 * U;
+    *y = V.H - (CELL_H + 160) * U;
+    *r = (across == 3 ? 27 : across == 4 ? 22 : 17) * U;
+}
+
 static void draw_start(cairo_t *cr)
 {
     const struct app *a = &V.app[V.start_app];
     double k = clamp(V.start_grow.value, 0, 1), U = V.U, t = now_s() - V.start_at;
     double cx = V.start_x + (V.W / 2 - V.start_x) * k, cy = V.start_y + (V.H * 0.46 - V.start_y) * k;
-    draw_tile_shape(cr, a, cx, cy, V.comb.r + (V.H * 1.35 - V.comb.r) * k * k);
-    draw_glyph(cr, a, cx, cy - V.comb.r * 0.18 * (1 - k), 1 + 0.5 * k);
+    draw_tile_shape(cr, a, cx, cy, V.grid.r + (V.H * 1.35 - V.grid.r) * k * k);
+    draw_glyph(cr, a, cx, cy, 1 + 0.5 * k);
     if (k < 0.8) return;
-    double al = (k - 0.8) * 5, R = V.comb.r * 1.15;
+    double al = (k - 0.8) * 5, R = V.grid.r * 1.15;
     hexagon(cr, cx, cy, R, R * 0.2);
     cairo_set_line_width(cr, 3 * U);
     ink(cr, WHITE, 0.22 * al);
@@ -766,13 +762,13 @@ static gboolean draw_home(GtkWidget *w, cairo_t *cr, gpointer d)
     }
     for (int k = 0; k < V.nshown; k++) {
         double x, y;
-        comb_cell(&V.comb, k, &x, &y);
-        y += V.comb_top - sc;
-        if (y + V.comb.r < 0 || y - V.comb.r > V.H) continue;
+        grid_cell(&V.grid, k, &x, &y);
+        y += V.grid_top - sc;
+        if (y + V.grid.r < 0 || y - V.grid.r > V.H) continue;
         draw_tile(cr, &V.app[V.shown[k]], x, y);
     }
     if (V.searching) {
-        if (!V.nshown) text(cr, "Inter Semi-Bold", 16 * U, "No app with that name", V.W / 2, V.comb_top + 60 * U, 1, WHITE, 0.95);
+        if (!V.nshown) text(cr, "Inter Semi-Bold", 16 * U, "No app with that name", V.W / 2, V.grid_top + 60 * U, 1, WHITE, 0.95);
         pill(cr, 16 * U, 40 * U, V.W - 32 * U, 50 * U, 25 * U);
         ink(cr, WHITE, 0.97);
         cairo_fill(cr);
@@ -787,7 +783,7 @@ static gboolean draw_home(GtkWidget *w, cairo_t *cr, gpointer d)
         cairo_fill(cr);
         text(cr, "Inter Semi-Bold", 13 * U, "Ask Nexa", V.W - 67.5 * U, 65 * U, 1, WHITE, 1);
     } else if (V.menu_app < 0) {
-        /* The comb fades out into the sky under the search pill. */
+        /* The grid fades out into the sky under the search pill. */
         double y = V.H - (CELL_H + 58) * U;
         cairo_save(cr);
         cairo_rectangle(cr, 0, y - 34 * U, V.W, V.H - y + 34 * U);
@@ -817,10 +813,31 @@ static gboolean draw_home(GtkWidget *w, cairo_t *cr, gpointer d)
         const struct app *a = &V.app[V.menu_app];
         GdkRectangle m, n;
         menu_rects(&m, &n);
-        ink(cr, INK, 0.55);
+        /* The apps stay in sight above, to see a size being tried; the one
+         * held stays lit, unless it is behind the choices. */
+        ink(cr, INK, 0.5);
         cairo_paint(cr);
-        double cy = m.y - V.comb.r - 40 * U;
-        draw_tile(cr, a, V.W / 2, cy);
+        double sx, sy, sr, x, y;
+        size_choice(4, &sx, &sy, &sr);
+        double top = sy - 98 * U;
+        for (int k = 0; k < V.nshown; k++) {
+            if (V.shown[k] != V.menu_app) continue;
+            grid_cell(&V.grid, k, &x, &y);
+            y += V.grid_top - sc;
+            if (y + V.grid.r < top) draw_tile(cr, a, x, y);
+        }
+        pill(cr, 0, top, V.W, V.H - top + 40 * U, 28 * U);
+        ink(cr, mix(INK, hex(0x3a1c66), 0.55), 1);
+        cairo_fill(cr);
+        text(cr, "Inter Display Bold", 20 * U, a->name, 30 * U, top + 32 * U, 0, WHITE, 1);
+        text(cr, "Inter Medium", 14 * U, "Icon size", 30 * U, sy, 0, WHITE, 0.8);
+        for (int n = 3; n <= 5; n++) {
+            size_choice(n, &sx, &sy, &sr);
+            hexagon(cr, sx, sy, sr, sr * 0.2);
+            ink(cr, WHITE, n == V.grid.across ? 1 : 0.18);
+            cairo_fill(cr);
+            text(cr, "Inter Semi-Bold", 12 * U, n == 3 ? "L" : n == 4 ? "M" : "S", sx, sy, 1, n == V.grid.across ? INK : WHITE, 1);
+        }
         pill(cr, m.x, m.y, m.width, m.height, m.height / 2.0);
         ink(cr, WHITE, 1);
         cairo_fill(cr);
@@ -1174,7 +1191,7 @@ static void draw_sheet_open(cairo_t *cr)
         /* Its tile and name on the card's top edge. */
         if (i >= 0) {
             draw_tile_shape(cr, &V.app[i], x0 + 26 * U, y0 - 6 * U, 25 * U);
-            draw_glyph(cr, &V.app[i], x0 + 26 * U, y0 - 6 * U, 25 * U / V.comb.r * 1.2);
+            draw_glyph(cr, &V.app[i], x0 + 26 * U, y0 - 6 * U, 25 * U / V.grid.r);
         }
         text_box(cr, "Inter Semi-Bold", 15 * U, i >= 0 ? V.app[i].name : V.win[w].title, x0 + 58 * U, y0 - 17 * U, 0, cw - 66 * U, 1, WHITE, 1);
         cairo_restore(cr);
@@ -1520,7 +1537,7 @@ static void start_anim(void)
 
 static int tile_under(double x, double y)
 {
-    int k = comb_hit(&V.comb, V.nshown, x, y - V.comb_top + V.scroll.value);
+    int k = grid_hit(&V.grid, V.nshown, x, y - V.grid_top + V.scroll.value);
     return k < 0 ? -1 : V.shown[k];
 }
 
@@ -1672,6 +1689,30 @@ static void send_signal(const char *cmd, unsigned id, const char *rest)
     g_output_stream_write_all(g_io_stream_get_output_stream(G_IO_STREAM(V.conn)), line, (gsize)n, NULL, NULL, NULL);
 }
 
+static void lay_grid(void)
+{
+    grid_init(&V.grid, V.W, V.across, V.U);
+}
+
+static void set_size(int across)
+{
+    char id[128] = "", n[8];
+    if (V.menu_app >= 0) memcpy(id, V.app[V.menu_app].id, sizeof id);
+    V.across = across;
+    snprintf(n, sizeof n, "%d\n", across);
+    char *dir = g_path_get_dirname(V.size_path);
+    g_mkdir_with_parents(dir, 0700);
+    g_file_set_contents(V.size_path, n, -1, NULL);
+    g_free(dir);
+    lay_grid();
+    load_apps();  /* its glyphs at the new size */
+    for (int i = 0; i < V.napp; i++) if (!strcmp(V.app[i].id, id)) V.menu_app = i;
+    V.scroll.target = clamp(V.scroll.target, 0, scroll_max());
+    start_anim();
+    redraw(V.ahome);
+    write_state();
+}
+
 static void home_tap(double x, double y)
 {
     double U = V.U;
@@ -1680,6 +1721,14 @@ static void home_tap(double x, double y)
         GdkRectangle a, b;
         menu_rects(&a, &b);
         struct app *p = &V.app[V.menu_app];
+        for (int n = 3; n <= 5; n++) {
+            double sx, sy, sr;
+            size_choice(n, &sx, &sy, &sr);
+            if (fabs(x - sx) < 33 * U && fabs(y - sy) < 30 * U) {
+                set_size(n);  /* and stay, to try another */
+                return;
+            }
+        }
         if (in(&a, x, y)) {
             if (p->first) {
                 int n = 0;
@@ -1716,8 +1765,8 @@ static void home_tap(double x, double y)
         for (int k = 0; k < V.nshown; k++)
             if (V.shown[k] == V.down_app) {
                 double cx, cy;
-                comb_cell(&V.comb, k, &cx, &cy);
-                open_app(V.down_app, cx, cy + V.comb_top - V.scroll.value);
+                grid_cell(&V.grid, k, &cx, &cy);
+                open_app(V.down_app, cx, cy + V.grid_top - V.scroll.value);
                 return;
             }
     }
@@ -1883,7 +1932,7 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer d)
     else if (e->keyval == GDK_KEY_BackSpace) {
         if (n) *g_utf8_find_prev_char(V.query, V.query + n) = 0;
     } else if (e->keyval == GDK_KEY_Return || e->keyval == GDK_KEY_KP_Enter) {
-        if (V.nshown && V.query[0]) open_app(V.shown[0], V.W / 2, V.comb_top + V.comb.r);
+        if (V.nshown && V.query[0]) open_app(V.shown[0], V.W / 2, V.grid_top + V.grid.r);
         return TRUE;
     } else {
         gunichar c = gdk_keyval_to_unicode(e->keyval);
@@ -1916,7 +1965,7 @@ static gboolean draw_banner(GtkWidget *w, cairo_t *cr, gpointer d)
     cairo_stroke(cr);
     if (i >= 0) {
         draw_tile_shape(cr, &V.app[i], 44 * U, 4 * U + h / 2, 23 * U);
-        draw_glyph(cr, &V.app[i], 44 * U, 4 * U + h / 2, 23 * U / V.comb.r * 1.2);
+        draw_glyph(cr, &V.app[i], 44 * U, 4 * U + h / 2, 23 * U / V.grid.r);
     } else {
         hexagon(cr, 44 * U, 4 * U + h / 2, 23 * U, 5 * U);
         ink(cr, CORAL2, 1);
@@ -2058,17 +2107,17 @@ static void write_state(void)
     const char *path = g_getenv("NEXA_HIVE_STATE");
     if (!path || !V.W) return;
     GString *s = g_string_new(NULL);
-    g_string_append_printf(s, "{\"screen\": [%.0f, %.0f], \"home\": %d, \"front\": \"%s\", \"ws\": %d, \"windows\": %d, \"sheet\": \"%s\", \"pull\": %.2f, "
+    g_string_append_printf(s, "{\"screen\": [%.0f, %.0f], \"across\": %d, \"glyph_px\": %d, \"home\": %d, \"front\": \"%s\", \"ws\": %d, \"windows\": %d, \"sheet\": \"%s\", \"pull\": %.2f, "
                            "\"searching\": %d, \"query\": \"%s\", \"starting\": \"%s\", \"menu\": \"%s\", \"scroll\": %.0f, \"scroll_max\": %.0f, "
                            "\"keyboard\": %d, \"notes\": %d, \"banner\": \"%s\", \"volume\": %d, \"muted\": %d, \"quiet\": %d, \"card\": %.1f, \"tiles\": [",
-                           V.W, V.H, V.front < 0, V.front >= 0 ? V.win[V.front].app_id : "", V.ws, V.nwin,
+                           V.W, V.H, V.grid.across, glyph_px() * dense(), V.front < 0, V.front >= 0 ? V.win[V.front].app_id : "", V.ws, V.nwin,
                            V.mode == S_PULL ? "quick" : V.mode == S_OPEN ? "open" : "", V.pull.value, V.searching, strpbrk(V.query, "\"\\") ? "?" : V.query,
                            V.start_app >= 0 ? V.app[V.start_app].id : "", V.menu_app >= 0 ? V.app[V.menu_app].id : "", V.scroll.value, scroll_max(),
                            V.keyboard, V.nnote, V.banner_y.target > 0 ? "shown" : "", V.volume, V.muted, V.quiet, V.cards.target);
     for (int k = 0; k < V.nshown; k++) {
         double x, y;
-        comb_cell(&V.comb, k, &x, &y);
-        g_string_append_printf(s, "%s[\"%s\", %.0f, %.0f, %d]", k ? ", " : "", V.app[V.shown[k]].id, x, y + V.comb_top - V.scroll.value, V.app[V.shown[k]].open);
+        grid_cell(&V.grid, k, &x, &y);
+        g_string_append_printf(s, "%s[\"%s\", %.0f, %.0f, %d]", k ? ", " : "", V.app[V.shown[k]].id, x, y + V.grid_top - V.scroll.value, V.app[V.shown[k]].open);
     }
     g_string_append(s, "], \"toggles\": [");
     for (int i = 0; i < NTOGGLES; i++) {
@@ -2092,8 +2141,8 @@ static void on_size(GtkWidget *w, GdkRectangle *a, gpointer d)
     V.W = a->width;
     V.H = a->height;
     V.U = V.W / 360;
-    comb_init(&V.comb, V.W, 10 * V.U, 6 * V.U);
-    V.comb_top = 196 * V.U;
+    lay_grid();
+    V.grid_top = 188 * V.U;
     gtk_widget_set_size_request(V.aline, -1, (int)(LINE_H * V.U));
     gtk_widget_set_size_request(V.acell, -1, (int)(CELL_H * V.U));
     gtk_widget_set_size_request(V.abanner, -1, (int)(76 * V.U));
@@ -2105,6 +2154,8 @@ static void on_size(GtkWidget *w, GdkRectangle *a, gpointer d)
     start_keyboard(NULL);
     write_state();
 }
+
+static void on_scale(GObject *o, GParamSpec *p, gpointer d) { if (V.W) load_apps(); }
 
 static GtkWidget *surface(const char *name, GtkLayerShellLayer layer, int top, int bottom, int zone, int which, gboolean (*draw)(GtkWidget *, cairo_t *, gpointer), GtkWidget **area)
 {
@@ -2147,6 +2198,7 @@ int main(int argc, char **argv)
     }
     signal(SIGPIPE, SIG_IGN);
     snprintf(V.conf_path, sizeof V.conf_path, "%s/nexa/phone-home", g_get_user_config_dir());
+    snprintf(V.size_path, sizeof V.size_path, "%s/nexa/phone-tiles", g_get_user_config_dir());
     gboolean on = TRUE;
     g_object_get(gtk_settings_get_default(), "gtk-enable-animations", &on, NULL);
     V.animations = on;
@@ -2158,6 +2210,10 @@ int main(int argc, char **argv)
     nexa_spring_init(&V.lift, NEXA_SPRING_SMOOTH, 0);
     nexa_spring_init(&V.cell_pull, NEXA_SPRING_SNAPPY, 0);
     nexa_spring_init(&V.banner_y, NEXA_SPRING_SNAPPY, 0);
+    char *sz = NULL;
+    V.across = 4;
+    if (g_file_get_contents(V.size_path, &sz, NULL, NULL) && sz[0] >= '3' && sz[0] <= '5') V.across = sz[0] - '0';
+    g_free(sz);
     load_first();
     V.home = surface("nexa-hive-home", GTK_LAYER_SHELL_LAYER_BOTTOM, TRUE, TRUE, -1, HOME, draw_home, &V.ahome);
     /* A tap on home gives it the keyboard (for the search). Sway knows
@@ -2170,6 +2226,8 @@ int main(int argc, char **argv)
     g_signal_connect(V.ahome, "size-allocate", G_CALLBACK(on_size), NULL);
     g_signal_connect(V.ahome, "scroll-event", G_CALLBACK(on_wheel), NULL);
     g_signal_connect(V.home, "key-press-event", G_CALLBACK(on_key), NULL);
+    g_signal_connect(V.ahome, "notify::scale-factor", G_CALLBACK(on_scale), NULL);
+    thumbs_scale = 1.2;  /* the cards are big, and a phone's screen is dense */
     thumbs_on_change(on_thumb);
     read_status();
     g_signal_connect(g_app_info_monitor_get(), "changed", G_CALLBACK(on_apps_changed), NULL);

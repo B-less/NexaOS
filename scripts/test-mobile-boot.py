@@ -186,7 +186,7 @@ def main(argv):
         for app in ("nexa-files", "nexa-settings"):
             vm.run(as_user(f"swaymsg exec {app}"))
             where = vm.run(f"for i in $(seq 60); do {as_user('swaymsg -t get_tree')} | python3 -c '{WINDOW}' {app} && break; sleep 2; done", 300)
-            ok = where == "0 720"
+            ok = where == "0 360"
             failed += not ok
             print(f"{'ok  ' if ok else 'FAIL'} {app} fills the screen" + ("" if ok else f": {where!r}"), flush=True)
             time.sleep(10)

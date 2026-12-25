@@ -59,7 +59,7 @@ win.show_all()
 f = win.field
 check("Settings opens on the Living Field", win.stack.get_visible_child_name() == "Overview")
 pump(8, until=lambda: all(c.summary != "…" for c in f.cells.values()))
-check("all 15 objects are there", len(f.cells) == 15, str(list(f.cells)))
+check("every object is there", set(f.cells) == set(F.BY_KEY) and len(f.cells) >= 15, str(list(f.cells)))
 check("every object shows a live summary", all(c.summary != "…" for c in f.cells.values()),
       str({k: c.summary for k, c in f.cells.items() if c.summary == "…"}))
 perf = f.cells["performance"].summary

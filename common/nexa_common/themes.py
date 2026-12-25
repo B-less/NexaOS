@@ -83,6 +83,25 @@ THEMES = {
     },
 }
 DEFAULT_THEME = "horizon"
+
+# A phone's own colours (Nexa Mobile): nexa-hive's sky at night. They stand in
+# for the default theme there; a theme picked in Settings stays.
+PHONE_THEME = {
+    "label": "Hive", "tagline": "The phone's own", "dark": True,
+    "bg": (24, 14, 44), "surface": (52, 34, 88),
+    "text": "#ffffff", "muted": "#bfb0dc",
+    "accent": "#ff6f91", "accent2": "#ffb86b",
+    "warn": "#ffc46b", "crit": "#ff5d6c",
+    "term": ["#180e2c", "#ff5d6c", "#7fe0a3", "#ffc46b", "#8fb4ff", "#c79bff", "#7fe0dc", "#f3ecff"],
+}
+
+
+def look(name):
+    """The colours of the theme called `name`, on this screen."""
+    if name == DEFAULT_THEME and os.environ.get("NEXA_PHONE") == "1":
+        return PHONE_THEME
+    return THEMES[name]
+
 DEFAULT_OPACITY = 0.72
 DEFAULT_GLASS = True  # app windows let the (blurred) desktop show through
 # How glass looks: "tinted" (the theme's colour, calmer; the default) or
@@ -394,6 +413,7 @@ def app_palette(t, glass=None, tint=DEFAULT_GLASS_TINT, blurred=False):
         "bg": _mix(bg, surface, 0.35),
         "bg_deep": bg,
         "surface": _mix(bg, surface, 0.7),
+        "phone_top": _mix(bg, surface, 0.75) if t["dark"] else _hex(t["surface"]),  # top of a phone's app (phone.py)
         "surface_hi": _mix(surface, lift, 0.06),
         "hover": _mix(surface, lift, 0.13),
         "field": _mix(bg, surface, 0.55),
@@ -510,6 +530,7 @@ def follow_icon_theme(home=None):
         import gi
         if not gi.get_required_version("Gtk"):  # an app on GTK 4 (gtk4compat) loaded it first
             gi.require_version("Gtk", "3.0")
+            gi.require_version("Gdk", "3.0")
         from gi.repository import Gtk
         settings = Gtk.Settings.get_default()
     except (ImportError, ValueError):
@@ -710,7 +731,7 @@ def apply(name=None, opacity=None, home=None, reload=True, glass=None, icon_styl
     glass = current["glass"] if glass is None else bool(glass)
     icon_style = icon_style if icon_style in ICON_STYLES else current["icon_style"]
     glass_tint = glass_tint if glass_tint in GLASS_TINTS else current["glass_tint"]
-    t = THEMES[name]
+    t = look(name)
     cfg = _config_dir(home)
     from . import accessconf
     access = accessconf.load(home)

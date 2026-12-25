@@ -22,6 +22,7 @@ sys.path[:0] = [os.path.join(REPO, "music-player"), os.path.join(REPO, "common")
 
 import gi  # noqa: E402
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 gi.require_version("Gst", "1.0")
 from gi.repository import GdkPixbuf, Gio, GLib, GObject, Gst, Gtk  # noqa: E402
 

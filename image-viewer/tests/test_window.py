@@ -22,6 +22,7 @@ sys.path[:0] = [os.path.join(REPO, "image-viewer"), os.path.join(REPO, "common")
 
 import gi  # noqa: E402
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GdkPixbuf, Gtk  # noqa: E402
 
 from nexa_viewer import engine, window as W  # noqa: E402

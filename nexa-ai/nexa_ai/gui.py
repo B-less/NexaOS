@@ -2,11 +2,12 @@ import threading
 
 import gi
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 from gi.repository import Gtk, GLib, Gdk
 
 from . import agent, client, local_fallback, tools, voice
 from .cli import backend_label, load_config, make_logger, pick_backend
-from nexa_common import actionui, design, magic
+from nexa_common import actionui, design, magic, phone
 from nexa_common.titlebar import attach_titlebar
 
 CSS = b"""
@@ -73,7 +74,7 @@ class NexaAssistantWindow(Gtk.Window):
         header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         header.set_name("header")
         header.set_border_width(10)
-        title = Gtk.Label(label="NexaOS Assistant")
+        title = Gtk.Label(label="" if phone.on() else "NexaOS Assistant")
         title.set_xalign(0)
         header.pack_start(title, True, True, 0)
 
