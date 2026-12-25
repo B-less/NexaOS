@@ -48,10 +48,8 @@ def shot(name):
 
 
 def key(widget, keyval):
-    ev = Gdk.Event.new(Gdk.EventType.KEY_PRESS)
-    ev.keyval, ev.window = keyval, widget.get_window()
-    ev.set_device(Gdk.Display.get_default().get_default_seat().get_keyboard())
-    return widget.emit("key-press-event", ev)
+    """GTK 4 has no key events to make up: ask the widget's own controller."""
+    return widget._nexa_controllers[0].emit("key-pressed", keyval, 0, Gdk.ModifierType(0))
 
 
 win = SW.SettingsWindow()
@@ -92,6 +90,12 @@ if combo:
 f.close_panel()
 f.cells["performance"].grab_focus()
 pump(0.2)
+key(f, Gdk.KEY_w)
+pump(0.3)
+check("typing a letter starts a search with it", f.search.get_text() == "w", f.search.get_text())
+f.search.set_text("")
+win.nav_buttons["Overview"].grab_focus()
+pump(0.3)
 key(f, Gdk.KEY_Right)
 pump(0.2)
 check("Right arrow moves to the next cluster (Connections)", f.selected in ("network", "bluetooth", "nexa"), str(f.selected))

@@ -8,6 +8,7 @@ from gi.repository import Gtk, GLib
 
 from . import privileged
 from nexa_common import bluetooth as bt
+from nexa_common import phone
 from nexa_common import wgconf
 
 SEARCH_SECONDS = 30
@@ -178,7 +179,7 @@ class BluetoothPage:
         elif kind == "confirm" and value:
             text, buttons = f"Does {device} show the code {value}?", Gtk.ButtonsType.YES_NO
         elif kind == "confirm":
-            text, buttons = f"Allow {device} to pair with this computer?", Gtk.ButtonsType.YES_NO
+            text, buttons = f"Allow {device} to pair with this {phone.here()}?", Gtk.ButtonsType.YES_NO
         else:
             return self._ask_pin(device)
         dialog = Gtk.MessageDialog(transient_for=self.win, modal=True, message_type=Gtk.MessageType.QUESTION,

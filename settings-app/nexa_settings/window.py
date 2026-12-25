@@ -12,6 +12,7 @@ from gi.repository import Gtk, Gdk, GdkPixbuf, GLib
 
 from . import privileged
 from .connections import BluetoothPage, VpnPage
+from . import phone_pages
 from .field import CSS as FIELD_CSS, LivingField
 from .link_page import LinkPage
 from .sight_section import SightSection
@@ -22,7 +23,7 @@ from .system_pages import StartupPage, UpdatesPage, UsersPage, ask_broker
 from .layers_page import LayersPage
 from .device_pages import (AccessibilityPage, DefaultAppsPage, DisplayPage, InputPage, NotificationsPage, SoundPage,
                            WifiPage)
-from nexa_common import accessconf, actionui, compositor, mind, persist, phone, sysconf, themes
+from nexa_common import accessconf, actionui, compositor, mind, persist, phone, phoneconf, sysconf, themes
 from nexa_common.titlebar import attach_titlebar
 
 CSS = b"""
@@ -70,22 +71,6 @@ AI_CONFIG_PATH = "/etc/nexa-ai/config.json"
 PAGES = ("Overview", "Personalization", "Layers", "Display", "Sound", "Mouse & Touchpad", "Wi-Fi", "Bluetooth", "Nexa Link", "VPN",
          "Notifications", "Default Apps", "Magic Layer", "System", "Users", "Updates", "Startup", "Time & Keyboard", "Power",
          "Privacy", "Accessibility", "Assistant", "About")
-NOT_ON_A_PHONE = ("Layers", "Magic Layer", "Mouse & Touchpad")  # desktop things
-# The list on a phone (nexa_common/phone.py) has a sign and a colour for each.
-PAGE_ICONS = {
-    "Overview": ("view-grid-symbolic", "#7a5cff"), "Personalization": ("preferences-desktop-wallpaper-symbolic", "#ee4579"),
-    "Layers": ("view-paged-symbolic", "#8a63f0"), "Display": ("video-display-symbolic", "#3d8bff"),
-    "Sound": ("audio-volume-high-symbolic", "#ff7a59"), "Mouse & Touchpad": ("input-mouse-symbolic", "#6f7f9f"),
-    "Wi-Fi": ("network-wireless-symbolic", "#2f9bff"), "Bluetooth": ("bluetooth-active-symbolic", "#4a74ff"),
-    "Nexa Link": ("phone-symbolic", "#22b59a"), "VPN": ("network-vpn-symbolic", "#2b9f7f"),
-    "Notifications": ("preferences-system-notifications-symbolic", "#ff9f43"), "Default Apps": ("view-app-grid-symbolic", "#5f6fd8"),
-    "Magic Layer": ("starred-symbolic", "#c564e8"), "System": ("computer-symbolic", "#67738f"),
-    "Users": ("system-users-symbolic", "#e0609a"), "Updates": ("software-update-available-symbolic", "#33b26b"),
-    "Startup": ("system-run-symbolic", "#e68a2e"), "Time & Keyboard": ("preferences-system-time-symbolic", "#4aa3a8"),
-    "Power": ("battery-good-symbolic", "#45b04c"), "Privacy": ("security-high-symbolic", "#3f7fd0"),
-    "Accessibility": ("preferences-desktop-accessibility-symbolic", "#2d8fe8"), "Assistant": ("audio-input-microphone-symbolic", "#b45cf0"),
-    "About": ("help-about-symbolic", "#7d7894"),
-}
 
 
 TOPBAR_FILE = os.path.expanduser("~/.config/nexa/topbar")
@@ -134,16 +119,15 @@ class SettingsWindow(Gtk.Window):
         # around the sidebar whenever the window was solid.
         sidebar.set_size_request(180, -1)
         self.nav_buttons = {}
-        for name in PAGES:
-            btn = phone.nav_button(name, PAGE_ICONS.get(name)) if phone.on() else Gtk.Button(label=name)
+        for name in () if phone.on() else PAGES:
+            btn = Gtk.Button(label=name)
             btn.set_name("navbtn")
             btn.set_relief(Gtk.ReliefStyle.NONE)
             btn.connect("clicked", self._on_nav, name)
             sidebar.pack_start(btn, False, False, 0)
             self.nav_buttons[name] = btn
-            if phone.on() and name in NOT_ON_A_PHONE:
-                btn.set_no_show_all(True)
-                btn.set_visible(False)
+        if phone.on():
+            self.nav_buttons = phone_pages.fill_list(self, sidebar)
         # Scrolls on small screens: there are a dozen pages.
         side_scroll = Gtk.ScrolledWindow()
         side_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -156,14 +140,21 @@ class SettingsWindow(Gtk.Window):
         content.set_border_width(16 if phone.on() else 24)
         content.pack_start(self.stack, True, True, 0)
         root.pack_start(content, True, True, 0)
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS + FIELD_CSS)
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+        )
+        self.device_pages = {}
         if phone.on():
             self._show_list, self._show_page = phone.list_first(self, root, side_scroll, content)
+            self._show_list()  # every page in a list; one opens over it
+            return
 
         # The Living Field (docs/LIVING_INTERFACE.md): the front page.
         self.field = LivingField(self)
         self.stack.add_named(self.field, "Overview")
         self.stack.add_named(self._scrolled(self._build_appearance_page()), "Personalization")
-        self.device_pages = {}
         for cls in (DisplayPage, SoundPage, InputPage, WifiPage, NotificationsPage, DefaultAppsPage, AccessibilityPage):
             page = cls(self)
             self.device_pages[cls.title] = page
@@ -191,19 +182,37 @@ class SettingsWindow(Gtk.Window):
         self.stack.add_named(self._scrolled(self.privacy_page.page), "Privacy")
         self.stack.add_named(self._scrolled(self._build_assistant_page()), "Assistant")
         self.stack.add_named(self._scrolled(self._build_about_page()), "About")
-
-        provider = Gtk.CssProvider()
-        provider.load_from_data(CSS + FIELD_CSS)
-        Gtk.StyleContext.add_provider_for_screen(
-            Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
-        )
         self._on_nav(None, "Overview")
-        if phone.on():
-            self._show_list()  # every page in a list; one opens over it
+
+    def _phone_page(self, name):
+        """A phone's page, built when it's first opened. Those with a
+        reload() are looked at again each time after."""
+        P = phone_pages
+        made = {
+            "Wi-Fi": lambda: P.PhoneWifiPage(self), "Bluetooth": lambda: BluetoothPage(self), "Nexa Link": lambda: LinkPage(self),
+            "VPN": lambda: VpnPage(self), "Home screen": lambda: P.HomeScreenPage(self), "Display": lambda: P.PhoneDisplayPage(self),
+            "Sound": lambda: SoundPage(self), "Notifications": lambda: NotificationsPage(self),
+            "Screen lock": lambda: P.ScreenLockPage(self, SKIP_LOGIN_LOCK), "Battery": lambda: P.BatteryPage(self),
+            "Storage": lambda: P.StoragePage(self), "Keyboard": lambda: P.KeyboardPage(self), "Date & time": lambda: P.DateTimePage(self),
+            "Default Apps": lambda: DefaultAppsPage(self), "Privacy": lambda: PrivacyPage(self),
+            "Accessibility": lambda: AccessibilityPage(self), "Assistant": self._build_assistant_page, "Updates": lambda: UpdatesPage(self),
+            "About phone": lambda: P.AboutPhonePage(self, _system_info()),
+        }[name]()
+        self.device_pages[name] = made
+        page = made if isinstance(made, Gtk.Widget) else made.page
+        self.stack.add_named(self._scrolled(page), name)
+        self.stack.get_child_by_name(name).show_all()
+        phone.fit(self)
 
     def _on_nav(self, _btn, name):
         if phone.on():
+            if name not in self.device_pages:
+                self._phone_page(name)
+            elif hasattr(self.device_pages[name], "reload"):
+                self.device_pages[name].reload()
+            self.stack.set_visible_child_name(name)
             self._show_page(name)
+            return
         if name == "Privacy":
             self.privacy_page.reload()  # apps may have been installed meanwhile
         elif name == "Users":
@@ -558,27 +567,7 @@ class SettingsWindow(Gtk.Window):
         page = self._page("Time & Keyboard")
 
         page.pack_start(self._field_label("Time zone"), False, False, 0)
-        self._zone_regions = {}
-        for zone in sysconf.list_zones():
-            region, _, city = zone.partition("/")
-            if not city:
-                region, city = "Other", zone
-            self._zone_regions.setdefault(region, []).append((city, zone))
-        self._city_zones = []
-        zone_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        self.region_combo = Gtk.ComboBoxText()
-        self.city_combo = Gtk.ComboBoxText()
-        for region in sorted(self._zone_regions):
-            self.region_combo.append_text(region)
-        self.region_combo.connect("changed", self._on_region_changed)
-        apply_zone = Gtk.Button(label="Apply")
-        apply_zone.set_name("actionbtn")
-        apply_zone.connect("clicked", self._on_apply_zone)
-        zone_row.pack_start(self.region_combo, False, False, 0)
-        zone_row.pack_start(self.city_combo, True, True, 0)
-        zone_row.pack_start(apply_zone, False, False, 0)
-        page.pack_start(zone_row, False, False, 0)
-        self._select_zone(sysconf.current_zone())
+        page.pack_start(self._zone_row(), False, False, 0)
 
         page.pack_start(Gtk.Box(), False, False, 6)
         page.pack_start(self._field_label("Keyboard layout"), False, False, 0)
@@ -599,23 +588,8 @@ class SettingsWindow(Gtk.Window):
 
         page.pack_start(Gtk.Box(), False, False, 6)
         page.pack_start(self._field_label("Date and time"), False, False, 0)
-        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        row.pack_start(Gtk.Label(label="Set the time automatically (from the internet)", xalign=0), True, True, 0)
-        self.ntp_switch = Gtk.Switch()
-        self.ntp_switch.set_active(os.path.exists("/run/openrc/started/ntpd"))
-        self.ntp_switch.connect("notify::active", self._on_ntp_toggled)
-        row.pack_start(self.ntp_switch, False, False, 0)
-        page.pack_start(row, False, False, 0)
-        manual = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.date_entry = Gtk.Entry(text=time.strftime("%Y-%m-%d"), width_chars=11)
-        self.clock_entry = Gtk.Entry(text=time.strftime("%H:%M"), width_chars=6)
-        self.set_time_btn = Gtk.Button(label="Set")
-        self.set_time_btn.set_name("actionbtn")
-        self.set_time_btn.connect("clicked", self._on_set_time)
-        for w in (self.date_entry, self.clock_entry, self.set_time_btn):
-            manual.pack_start(w, False, False, 0)
-        page.pack_start(manual, False, False, 0)
-        self._manual_time_sensitive()
+        page.pack_start(self._ntp_row(), False, False, 0)
+        page.pack_start(self._manual_time_row(), False, False, 0)
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         row.pack_start(Gtk.Label(label="24-hour clock", xalign=0), True, True, 0)
         self.clock24_switch = Gtk.Switch()
@@ -629,6 +603,51 @@ class SettingsWindow(Gtk.Window):
         self.time_status.set_line_wrap(True)
         page.pack_start(self.time_status, False, False, 0)
         return page
+
+    def _zone_row(self):
+        self._zone_regions = {}
+        for zone in sysconf.list_zones():
+            region, _, city = zone.partition("/")
+            if not city:
+                region, city = "Other", zone
+            self._zone_regions.setdefault(region, []).append((city, zone))
+        self._city_zones = []
+        zone_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        self.region_combo = Gtk.ComboBoxText()
+        self.city_combo = Gtk.ComboBoxText()
+        for region in sorted(self._zone_regions):
+            self.region_combo.append_text(region)
+        self.region_combo.connect("changed", self._on_region_changed)
+        apply_zone = Gtk.Button(label="Apply")
+        apply_zone.set_name("actionbtn")
+        apply_zone.connect("clicked", self._on_apply_zone)
+        zone_row.pack_start(self.region_combo, False, False, 0)
+        zone_row.pack_start(self.city_combo, True, True, 0)
+        zone_row.pack_start(apply_zone, False, False, 0)
+        self._select_zone(sysconf.current_zone())
+        return zone_row
+
+    def _ntp_row(self):
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        row.pack_start(Gtk.Label(label="Set the time automatically (from the internet)", xalign=0), True, True, 0)
+        self.ntp_switch = Gtk.Switch()
+        self.ntp_switch.set_valign(Gtk.Align.CENTER)
+        self.ntp_switch.set_active(os.path.exists("/run/openrc/started/ntpd"))
+        self.ntp_switch.connect("notify::active", self._on_ntp_toggled)
+        row.pack_start(self.ntp_switch, False, False, 0)
+        return row
+
+    def _manual_time_row(self):
+        manual = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.date_entry = Gtk.Entry(text=time.strftime("%Y-%m-%d"), width_chars=11)
+        self.clock_entry = Gtk.Entry(text=time.strftime("%H:%M"), width_chars=6)
+        self.set_time_btn = Gtk.Button(label="Set")
+        self.set_time_btn.set_name("actionbtn")
+        self.set_time_btn.connect("clicked", self._on_set_time)
+        for w in (self.date_entry, self.clock_entry, self.set_time_btn):
+            manual.pack_start(w, False, False, 0)
+        self._manual_time_sensitive()
+        return manual
 
     def _manual_time_sensitive(self):
         manual = not self.ntp_switch.get_active()
@@ -719,8 +738,10 @@ class SettingsWindow(Gtk.Window):
         except privileged.PrivilegedError as e:
             self._set_label(self.time_status, f"Couldn't set time zone: {e}", error=True)
             return
-        # The bar's clock resolves the zone once at startup.
-        self._restart_background("waybar", ["waybar"])
+        if phone.on():
+            phoneconf.set_clock24(phoneconf.clock24())  # nexa-hive looks at the clock again
+        else:  # the bar's clock resolves the zone once at startup
+            self._restart_background("waybar", ["waybar"])
         self._set_label(self.time_status, f"Time zone set to {zone}.", error=False)
 
     def _on_apply_layout(self, _btn):
@@ -808,8 +829,8 @@ class SettingsWindow(Gtk.Window):
         cfg = _load_ai_config()
 
         # Nexa Mind: the assistant on this computer (nexa-mindd, no internet).
-        page.pack_start(self._field_label("Nexa Mind — the assistant on this computer"), False, False, 0)
-        intro = Gtk.Label(label="Answers and acts without the internet; nothing you ask leaves this computer. "
+        page.pack_start(self._field_label(f"Nexa Mind — the assistant on this {phone.here()}"), False, False, 0)
+        intro = Gtk.Label(label=f"Answers and acts without the internet; nothing you ask leaves this {phone.here()}. "
                                 "Needs a one-time download of the model.", xalign=0)
         intro.set_line_wrap(True)
         intro.set_name("value")
@@ -829,8 +850,8 @@ class SettingsWindow(Gtk.Window):
 
         page.pack_start(self._field_label("Which assistant answers"), False, False, 0)
         self.backend_combo = Gtk.ComboBoxText()
-        for key, label in (("auto", "Automatic: this computer if the model is installed, else Claude"),
-                           ("local", "Only this computer (never online)"),
+        for key, label in (("auto", f"Automatic: this {phone.here()} if the model is installed, else Claude"),
+                           ("local", f"Only this {phone.here()} (never online)"),
                            ("claude", "Only Claude (online)")):
             self.backend_combo.append(key, label)
         self.backend_combo.set_active_id(cfg.get("backend", "auto"))
@@ -978,7 +999,7 @@ class SettingsWindow(Gtk.Window):
         wordmark.set_name("wordmark")
         wordmark.set_xalign(0)
         page.pack_start(wordmark, False, False, 0)
-        tagline = Gtk.Label(label="A phone system, built from scratch." if phone.on() else "A modern desktop, built from scratch.")
+        tagline = Gtk.Label(label="A modern desktop, built from scratch.")
         tagline.set_xalign(0)
         page.pack_start(tagline, False, False, 0)
 
@@ -1050,6 +1071,10 @@ def main():
     # `nexa-settings bluetooth` (or vpn, power, ...) opens that page.
     wanted = {p.lower().split()[0]: p for p in PAGES}
     for arg in sys.argv[1:]:
-        if arg.lower() in wanted:
+        if phone.on():
+            page = phone_pages.find(arg)
+            if page:
+                win._on_nav(None, page)
+        elif arg.lower() in wanted:
             win._on_nav(None, wanted[arg.lower()])
     Gtk.main()

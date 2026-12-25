@@ -191,6 +191,18 @@ def main(argv):
             print(f"{'ok  ' if ok else 'FAIL'} {app} fills the screen" + ("" if ok else f": {where!r}"), flush=True)
             time.sleep(10)
             vm.shot(os.path.join(shots, f"{app}.png"))
+        for page in ("wi-fi", "battery", "display"):
+            vm.run(as_user("pkill -f nexa_settings; sleep 2; swaymsg exec 'nexa-settings " + page + "'"))
+            vm.run("sleep 45", 200)
+            vm.shot(os.path.join(shots, f"settings-{page}.png"))
+        # A choice from Settings > Keyboard reaches the running keyboard.
+        conf = "/home/user/.config/nexa/phone-keyboard"
+        vm.run(as_user(f"echo size=l > {conf}"))
+        got = vm.run("for i in $(seq 30); do pgrep -a wvkbd | grep -c -- ' 250 ' && break; sleep 1; done", 100)
+        ok = got is not None and got.strip().endswith("1")
+        failed += not ok
+        print(f"{'ok  ' if ok else 'FAIL'} the keyboard follows Settings" + ("" if ok else f": {got!r}"), flush=True)
+        vm.run(f"rm -f {conf}")
         # The Cell: a slide up shows the open apps, a tap goes home.
         vm.slide((360, 1425), (360, 900))
         time.sleep(6)

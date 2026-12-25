@@ -11,7 +11,7 @@ import gi
 from nexa_common import gtk4compat  # noqa: F401,E402  GTK 4, answering to the GTK 3 names used here
 from gi.repository import Gtk, Pango
 
-from nexa_common import desktopapps, patterns
+from nexa_common import desktopapps, patterns, phone
 
 
 def _label(text, *classes, wrap=True):
@@ -30,9 +30,10 @@ class PatternsSection:
         self.box.get_style_context().add_class("nx-card")
         self.box.pack_start(_label("Patterns", "nx-card-title"), False, False, 0)
         self.box.pack_start(_label(
-            "NexaOS can learn which apps you use when and after what, on this computer only, and suggest what "
-            "you'll open next - on the desktop and in Nexus. Window titles, file contents and anything you type "
-            "are never recorded, nor are private browser windows. Nothing leaves this computer.", "nx-card-line"), False, False, 0)
+            f"NexaOS can learn which apps you use when and after what, on this {phone.here()} only, and "
+            + ("have the next one ready" if phone.on() else "suggest what you'll open next - on the desktop and in Nexus")
+            + ". Window titles, file contents and anything you type "
+            "are never recorded, nor are private browser windows. Nothing leaves this " + phone.here() + ".", "nx-card-line"), False, False, 0)
         self._building = True
         self.enabled = self._switch_row("Learn how I use NexaOS", lambda on: self._set(enabled=on))
         self.desktop = self._switch_row("Show suggestions on the desktop", lambda on: self._set(desktop_card=on))
@@ -46,6 +47,10 @@ class PatternsSection:
         self.position.connect("changed", lambda c: self._building or self._set(card_position=c.get_active_id()))
         pos_row.pack_start(self.position, False, False, 0)
         self.box.pack_start(pos_row, False, False, 0)
+        if phone.on():  # its home has no such card
+            for row in (self.desktop.get_parent(), pos_row):
+                row.set_no_show_all(True)
+                row.set_visible(False)
         self.status = _label("", "nx-card-status")
         self.box.pack_start(self.status, False, False, 0)
         self.apps_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -56,6 +61,8 @@ class PatternsSection:
             b = Gtk.Button(label=text)
             b.connect("clicked", handler)
             buttons.pack_start(b, False, False, 0)
+        if phone.on():
+            buttons.set_orientation(Gtk.Orientation.VERTICAL)
         self.box.pack_start(buttons, False, False, 4)
         self._building = False
         self.reload()
@@ -96,7 +103,7 @@ class PatternsSection:
             st = patterns.request("status", timeout=1)
             learned = patterns.request("apps", timeout=1)["apps"]
         except patterns.PatternsError:
-            self.status.set_text("Patterns isn't running right now (it starts with the desktop).")
+            self.status.set_text("Patterns isn't running right now (it starts with NexaOS).")
             return
         if not cfg["enabled"]:
             self.status.set_text("Off: nothing is being learned." + (f" {len(learned)} apps are still remembered - "

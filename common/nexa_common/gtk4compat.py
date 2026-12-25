@@ -176,6 +176,7 @@ def _connect(self, signal, handler, *args):
         def on_key(_c, keyval, keycode, state):
             ev = _Event()
             ev.keyval, ev.hardware_keycode, ev.state = keyval, keycode, state
+            ev.string = chr(Gdk.keyval_to_unicode(keyval)) if Gdk.keyval_to_unicode(keyval) else ""
             ev.get_keyval = lambda: (True, keyval)
             ev.get_state = lambda: (True, state)
             return bool(handler(self, ev, *args))

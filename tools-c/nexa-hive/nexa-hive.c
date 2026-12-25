@@ -132,6 +132,7 @@ static struct {
     int ev_fd;
     GDBusConnection *sys;
     char conf_path[600], size_path[600];
+    char kbd_size, kbd_layers[96];       /* the keyboard as chosen: s, m or l; its layouts */
 } V = {.front = -1, .start_app = -1, .menu_app = -1, .down_app = -1, .down_card = -1, .down_note = -1, .lift_card = -1, .ev_fd = -1, .bright = -1, .sky_kind = -1};
 
 static const rgb WHITE = {1, 1, 1}, INK = {0.09, 0.06, 0.16};
@@ -525,6 +526,33 @@ static void keyboard(int on)
     redraw(V.acell);
 }
 
+/* The keyboard as chosen in Settings > Keyboard (~/.config/nexa/phone-keyboard):
+ * "size=s|m|l" and "layouts=greek,arabic,..." (added to the Latin one). */
+static void read_kbd_prefs(char *size, char *layers, size_t n)
+{
+    static const char *const extra[] = {"cyrillic", "greek", "arabic", "persian", "hebrew", "georgian"};
+    char *p = g_build_filename(g_get_user_config_dir(), "nexa", "phone-keyboard", NULL), *t = NULL;
+    *size = 'm';
+    g_strlcpy(layers, "simple,special,emoji", n);
+    if (g_file_get_contents(p, &t, NULL, NULL)) {
+        char **l = g_strsplit(t, "\n", 8);
+        for (char **q = l; *q; q++) {
+            if (g_str_has_prefix(*q, "size=") && (*q)[5] && strchr("sml", (*q)[5])) *size = (*q)[5];
+            if (!g_str_has_prefix(*q, "layouts=")) continue;
+            char **w = g_strsplit(*q + 8, ",", 12);
+            for (size_t i = 0; i < G_N_ELEMENTS(extra); i++)
+                if (g_strv_contains((const char *const *)w, extra[i])) {
+                    g_strlcat(layers, ",", n);
+                    g_strlcat(layers, extra[i], n);
+                }
+            g_strfreev(w);
+        }
+        g_strfreev(l);
+        g_free(t);
+    }
+    g_free(p);
+}
+
 /* The on-screen keyboard (wvkbd) waits hidden; it goes when we go. */
 static void kbd_setup(gpointer d) { prctl(PR_SET_PDEATHSIG, SIGTERM); }
 static void kbd_gone(GPid pid, gint status, gpointer d);
@@ -532,11 +560,12 @@ static gboolean start_keyboard(gpointer d)
 {
     char height[16], font[24];
     if (V.kbd_pid || V.kbd_starts++ > 5) return G_SOURCE_REMOVE;
-    snprintf(height, sizeof height, "%d", (int)(210 * V.U));
+    read_kbd_prefs(&V.kbd_size, V.kbd_layers, sizeof V.kbd_layers);
+    snprintf(height, sizeof height, "%d", (int)((V.kbd_size == 's' ? 180 : V.kbd_size == 'l' ? 250 : 210) * V.U));
     snprintf(font, sizeof font, "Inter %d", (int)(10 * V.U));
     char *argv[] = {"wvkbd-mobintl", "--hidden", "-H", height, "-L", height, "-R", "9", "--fn", font, "--bg", "160f26f5", "--fg", "3a2d5a",
                     "--fg-sp", "281d42", "--press", "ee4579", "--press-sp", "ee4579", "--swipe", "ee4579", "--swipe-sp", "ee4579",
-                    "--text", "ffffff", "--text-sp", "ffffff", "-l", "simple,special,emoji", NULL};
+                    "--text", "ffffff", "--text-sp", "ffffff", "-l", V.kbd_layers, NULL};
     if (g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
                       kbd_setup, NULL, &V.kbd_pid, NULL))
         g_child_watch_add(V.kbd_pid, kbd_gone, NULL);
@@ -748,10 +777,10 @@ static gboolean draw_home(GtkWidget *w, cairo_t *cr, gpointer d)
     if (!V.searching) {
         double fade = clamp(1 - sc / (120 * U), 0, 1), y = 88 * U - sc * 0.6;
         if (fade > 0) {
-            strftime(buf, sizeof buf, "%H", &tm);
-            double hw = text(cr, "Inter Display Black", 92 * U, buf, 18 * U, y, 0, WHITE, fade);
-            strftime(buf, sizeof buf, "%M", &tm);
-            text(cr, "Inter Display Thin", 92 * U, buf, 24 * U + hw, y, 0, WHITE, fade);
+            char hh[4], mm[4];
+            nexa_clock(&tm, hh, mm);
+            double hw = text(cr, "Inter Display Black", 92 * U, hh, 18 * U, y, 0, WHITE, fade);
+            text(cr, "Inter Display Thin", 92 * U, mm, 24 * U + hw, y, 0, WHITE, fade);
             strftime(buf, sizeof buf, "%A, %-d %B", &tm);
             text(cr, "Inter Semi-Bold", 16 * U, buf, 22 * U, y + 62 * U, 0, WHITE, fade);
             if (V.nrecent) snprintf(buf, sizeof buf, "%d app%s open", V.nrecent, V.nrecent == 1 ? "" : "s");
@@ -906,7 +935,9 @@ static gboolean draw_line(GtkWidget *w, cairo_t *cr, gpointer d)
     localtime_r(&t, &tm);
     /* Home and the sheet have a big clock already. */
     if (V.front >= 0 && V.pull.value < 0.05) {
-        strftime(b, sizeof b, "%H:%M", &tm);
+        char hh[4], mm[4];
+        nexa_clock(&tm, hh, mm);
+        snprintf(b, sizeof b, "%s:%s", hh, mm);
         text(cr, "Inter Bold", 13 * U, b, 16 * U, y, 0, WHITE, 1);
     }
     line_items(cr, V.W - 14 * U, y, U);
@@ -1063,10 +1094,10 @@ static void draw_sheet_quick(cairo_t *cr)
     time_t t = time(NULL);
     struct tm tm;
     localtime_r(&t, &tm);
-    strftime(b, sizeof b, "%H", &tm);
-    double hw = text(cr, "Inter Display Black", 58 * U, b, 18 * U, 78 * U, 0, WHITE, 1);
-    strftime(b, sizeof b, "%M", &tm);
-    text(cr, "Inter Display Thin", 58 * U, b, 22 * U + hw, 78 * U, 0, WHITE, 1);
+    char hh[4], mm[4];
+    nexa_clock(&tm, hh, mm);
+    double hw = text(cr, "Inter Display Black", 58 * U, hh, 18 * U, 78 * U, 0, WHITE, 1);
+    text(cr, "Inter Display Thin", 58 * U, mm, 22 * U + hw, 78 * U, 0, WHITE, 1);
     strftime(b, sizeof b, "%A, %-d %B", &tm);
     text(cr, "Inter Medium", 14 * U, b, 20 * U, 120 * U, 0, WHITE, 0.9);
     for (int i = 0; i < NTOGGLES; i++) {
@@ -2086,6 +2117,57 @@ static void read_status(void)
     if (f) fclose(f);
 }
 
+/* ---------- choices made in Settings (~/.config/nexa) ---------- */
+
+static gboolean read_prefs(gpointer d)
+{
+    char *sz = NULL, (*was)[128] = g_memdup2(V.first, sizeof V.first);
+    int nwas = V.nfirst, across = V.across;
+    *(guint *)d = 0;
+    if (g_file_get_contents(V.size_path, &sz, NULL, NULL) && sz[0] >= '3' && sz[0] <= '5') across = sz[0] - '0';
+    g_free(sz);
+    load_first();
+    int same = across == V.across && nwas == V.nfirst;
+    for (int i = 0; same && i < nwas; i++) same = !strcmp(was[i], V.first[i]);
+    if (!same) {
+        V.across = across;
+        lay_grid();
+        load_apps();
+        V.scroll.target = clamp(V.scroll.target, 0, scroll_max());
+        start_anim();
+    }
+    g_free(was);
+    /* Settings > Accessibility: GTK reads its own copy only at the start. */
+    char *ap = g_build_filename(g_get_user_config_dir(), "nexa", "accessibility.json", NULL), *at = NULL;
+    if (g_file_get_contents(ap, &at, NULL, NULL)) V.animations = !strstr(at, "\"reduce_motion\": true");
+    g_free(ap);
+    g_free(at);
+    char size, layers[sizeof V.kbd_layers];
+    read_kbd_prefs(&size, layers, sizeof layers);
+    if (V.kbd_pid > 0 && (size != V.kbd_size || strcmp(layers, V.kbd_layers))) {
+        V.kbd_starts = 0;
+        kill(V.kbd_pid, SIGTERM);  /* kbd_gone starts it again, as chosen */
+    }
+    redraw_all();  /* the sky, the clock */
+    write_state();
+    return G_SOURCE_REMOVE;
+}
+static void on_prefs(GFileMonitor *m, GFile *f, GFile *o, GFileMonitorEvent e, gpointer d)
+{
+    static guint soon;
+    if (!soon) soon = g_timeout_add(150, read_prefs, &soon);
+}
+static void watch_prefs(void)
+{
+    char *p = g_build_filename(g_get_user_config_dir(), "nexa", NULL);
+    g_mkdir_with_parents(p, 0700);
+    GFile *f = g_file_new_for_path(p);
+    GFileMonitor *m = g_file_monitor_directory(f, G_FILE_MONITOR_NONE, NULL, NULL);  /* kept for good */
+    if (m) g_signal_connect(m, "changed", G_CALLBACK(on_prefs), NULL);
+    g_object_unref(f);
+    g_free(p);
+}
+
 /* On the minute: the clock, the sky, the battery. */
 static gboolean minute(gpointer d)
 {
@@ -2107,10 +2189,15 @@ static void write_state(void)
     const char *path = g_getenv("NEXA_HIVE_STATE");
     if (!path || !V.W) return;
     GString *s = g_string_new(NULL);
-    g_string_append_printf(s, "{\"screen\": [%.0f, %.0f], \"across\": %d, \"glyph_px\": %d, \"home\": %d, \"front\": \"%s\", \"ws\": %d, \"windows\": %d, \"sheet\": \"%s\", \"pull\": %.2f, "
+    time_t now = time(NULL);
+    struct tm tm;
+    char hh[4], mm[4];
+    localtime_r(&now, &tm);
+    nexa_clock(&tm, hh, mm);
+    g_string_append_printf(s, "{\"screen\": [%.0f, %.0f], \"across\": %d, \"sky\": %d, \"kbd\": \"%c %s\", \"kbd_pid\": %d, \"clock\": \"%s:%s\", \"animations\": %d, \"glyph_px\": %d, \"home\": %d, \"front\": \"%s\", \"ws\": %d, \"windows\": %d, \"sheet\": \"%s\", \"pull\": %.2f, "
                            "\"searching\": %d, \"query\": \"%s\", \"starting\": \"%s\", \"menu\": \"%s\", \"scroll\": %.0f, \"scroll_max\": %.0f, "
                            "\"keyboard\": %d, \"notes\": %d, \"banner\": \"%s\", \"volume\": %d, \"muted\": %d, \"quiet\": %d, \"card\": %.1f, \"tiles\": [",
-                           V.W, V.H, V.grid.across, glyph_px() * dense(), V.front < 0, V.front >= 0 ? V.win[V.front].app_id : "", V.ws, V.nwin,
+                           V.W, V.H, V.grid.across, sky_now(), V.kbd_size ? V.kbd_size : '-', V.kbd_layers, (int)V.kbd_pid, hh, mm, V.animations, glyph_px() * dense(), V.front < 0, V.front >= 0 ? V.win[V.front].app_id : "", V.ws, V.nwin,
                            V.mode == S_PULL ? "quick" : V.mode == S_OPEN ? "open" : "", V.pull.value, V.searching, strpbrk(V.query, "\"\\") ? "?" : V.query,
                            V.start_app >= 0 ? V.app[V.start_app].id : "", V.menu_app >= 0 ? V.app[V.menu_app].id : "", V.scroll.value, scroll_max(),
                            V.keyboard, V.nnote, V.banner_y.target > 0 ? "shown" : "", V.volume, V.muted, V.quiet, V.cards.target);
@@ -2236,6 +2323,7 @@ int main(int argc, char **argv)
     if (open_events(NULL)) g_timeout_add(1000, open_events, NULL);
     if (connect_signals(NULL)) g_timeout_add(1000, connect_signals, NULL);
     read_volume();
+    watch_prefs();
     minute(NULL);
     g_timeout_add_seconds(10, every_10s, NULL);
     gtk_main();

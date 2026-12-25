@@ -2,8 +2,10 @@
 # Warns once at 15% and once at 5% while discharging (re-arms after charging).
 warned=100
 while :; do
-    for bat in /sys/class/power_supply/BAT*; do
-        [ -r "$bat/capacity" ] || continue
+    for bat in /sys/class/power_supply/*; do
+        # A phone's isn't called BAT0; one with scope Device is a mouse's or a headset's.
+        [ "$(cat "$bat/type" 2>/dev/null)" = Battery ] && [ -r "$bat/capacity" ] || continue
+        [ "$(cat "$bat/scope" 2>/dev/null)" != Device ] || continue
         cap=$(cat "$bat/capacity")
         status=$(cat "$bat/status" 2>/dev/null)
         if [ "$status" != "Discharging" ]; then

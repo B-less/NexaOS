@@ -12,7 +12,7 @@ import gi
 from nexa_common import gtk4compat  # noqa: F401,E402  GTK 4, answering to the GTK 3 names used here
 from gi.repository import GLib, Gtk, Pango
 
-from nexa_common import accounts, actionui, askpass, broker, sessions
+from nexa_common import accounts, actionui, askpass, broker, phone, sessions
 
 CSS = b"""
 .nx-intro { color: @nexa_muted; }
@@ -472,7 +472,7 @@ class UpdatesPage:
         self.update_btn.set_sensitive(bool(pkgs))
 
     def _update(self, _b):
-        if not _confirm(self.window, "Update now?", "This can take a few minutes. Keep the computer on and "
+        if not _confirm(self.window, "Update now?", f"This can take a few minutes. Keep the {phone.here()} on and "
                         "plugged in; some apps may need restarting afterwards.", "Update"):
             return
         self._busy(True, "Updating… this can take a few minutes.")

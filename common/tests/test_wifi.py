@@ -97,6 +97,12 @@ try:
     check("status after disconnect", wifi.status()["connected_to"] is None)
     check("list_known reports saved networks", "SavedNet" in [k["ssid"] for k in wifi.list_known()])
 
+    check("the radio is on", wifi.radio() is True)
+    wifi.set_radio(False)
+    check("the radio goes off", wifi.radio() is False)
+    wifi.set_radio(True)
+    check("...and on again, with its networks", wifi.radio() is True and len(wifi.list_networks()) == 4)
+
     mock.terminate(); mock.wait(5)
     e = raises(wifi.WifiError, wifi.status)
     check("iwd not running -> friendly error", e is not None and "isn't running" in str(e), str(e))

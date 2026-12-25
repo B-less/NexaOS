@@ -19,7 +19,7 @@ import gi
 from nexa_common import gtk4compat  # noqa: F401,E402  GTK 4, answering to the GTK 3 names used here
 from gi.repository import Gdk, GLib, Gtk, Pango
 
-from nexa_common import brain, link, patterns, phone, sysconf, themes
+from nexa_common import brain, link, patterns, sysconf, themes
 
 REFRESH_S = 5
 PREFS = os.path.expanduser("~/.config/nexa/field.json")
@@ -50,7 +50,7 @@ OBJECTS = [
 ]
 BY_KEY = {o[0]: o for o in OBJECTS}
 SHAPES = {"ok": "●", "warn": "▲", "off": "■", "unknown": "○"}
-CELL_W, CELL_H = (144, 124) if phone.on() else (150, 128)
+CELL_W, CELL_H = 150, 128
 
 
 def load_prefs():
@@ -349,7 +349,7 @@ class Cell(Gtk.Button):
 def draw_threads(f, area, cr):
     """The lines between related objects, drawn on the field itself before
     its cells (so they run under them)."""
-    if not phone.on():
+    if True:
         pal = f.colours
         drawn = set()
         for key, cell in f.cells.items():
@@ -386,14 +386,13 @@ class LivingField(Gtk.Box):
         left.set_border_width(6)
         title = Gtk.Label(label="Your computer", xalign=0)
         title.set_name("pagetitle")
-        if not phone.on():
-            left.pack_start(title, False, False, 0)
+        left.pack_start(title, False, False, 0)
         hint = Gtk.Label(label="Everything NexaOS is made of. Select something to change it here; "
-                               + ("the arrow goes back to every setting." if phone.on() else "the list on the left has every setting too."), xalign=0)
+                               "the list on the left has every setting too.", xalign=0)
         hint.set_name("fieldlabel")
         hint.set_line_wrap(True)
         left.pack_start(hint, False, False, 0)
-        self.search = Gtk.SearchEntry(placeholder_text="Find a setting" if phone.on() else "Find a setting, or say what you want (“dim the screen”)")
+        self.search = Gtk.SearchEntry(placeholder_text="Find a setting, or say what you want (“dim the screen”)")
         self.search.connect("search-changed", lambda *_a: self._filter())
         self.search.connect("activate", lambda *_a: self._search_go())
         left.pack_start(self.search, False, False, 0)
@@ -416,13 +415,11 @@ class LivingField(Gtk.Box):
         scroller.add(under)
         left.pack_start(scroller, True, True, 0)
         self.pack_start(left, True, True, 0)
-        self.left = left
         self.panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         self.panel.set_border_width(14)
         self.panel.set_size_request(320, -1)
         self.panel.get_style_context().add_class("lf-panel")
         self.panel.set_no_show_all(True)
-        self.panel.hide()  # GTK 4 shows everything from the start
         self.pack_start(self.panel, False, False, 0)
         self._build_clusters()
         self.connect("key-press-event", self._on_key)
@@ -431,7 +428,7 @@ class LivingField(Gtk.Box):
 
     # ---- layout -----------------------------------------------------------
     def _load_colours(self):
-        t = themes.look(themes.load_settings()["theme"])
+        t = themes.THEMES[themes.load_settings()["theme"]]
 
         def rgb(h):
             h = h.lstrip("#")
@@ -452,19 +449,10 @@ class LivingField(Gtk.Box):
             head = Gtk.Label(label=cname.upper(), xalign=0)
             head.get_style_context().add_class("lf-cluster")
             col.pack_start(head, False, False, 6)
-            pairs = None
             for i, key in enumerate(keys):
                 if key in self.cells:
                     continue  # pinned ones aren't repeated in their own cluster
                 cell = Cell(self, key)
-                if phone.on():  # straight rows of two
-                    if pairs is None or len(pairs.get_children()) == 2:
-                        pairs = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-                        pairs.set_margin_bottom(6)
-                        col.pack_start(pairs, False, False, 0)
-                    pairs.pack_start(cell, False, False, 0)
-                    self.cells[key] = cell
-                    continue
                 # Honeycomb: every other cell half a cell to the right.
                 cell.set_margin_start(CELL_W // 2 if i % 2 else 0)
                 cell.set_margin_end(0 if i % 2 else CELL_W // 2)
@@ -520,9 +508,6 @@ class LivingField(Gtk.Box):
 
     def close_panel(self):
         self.panel.hide()
-        if phone.on():
-            self.left.show()
-            self.win._show_page("Overview")
         if self.selected in self.cells:
             self.cells[self.selected].grab_focus()
 
@@ -571,8 +556,10 @@ class LivingField(Gtk.Box):
             self._move(*moves[key])
             return True
         if not self.search.has_focus() and event.string and event.string.isprintable() and event.string.strip():
-            self.search.grab_focus_without_selecting()
-            return self.search.event(event)
+            self.search.set_text(self.search.get_text() + event.string)
+            self.search.grab_focus()
+            self.search.set_position(-1)
+            return True
         return False
 
     def _move(self, dx, dy):
@@ -604,9 +591,6 @@ class LivingField(Gtk.Box):
     def _panel_reset(self, title):
         for child in self.panel.get_children():
             child.destroy()
-        self.panel_title = title
-        if phone.on():
-            return
         head = Gtk.Box(spacing=8)
         t = Gtk.Label(label=title, xalign=0)
         t.set_name("pagetitle")
@@ -676,8 +660,6 @@ class LivingField(Gtk.Box):
             except brain.BrainError as e:
                 self._after(str(e))
             return
-        if phone.on():
-            self.close_panel()
         self.win._on_nav(None, page)
 
     def _pin_button(self, key):
@@ -722,9 +704,6 @@ class LivingField(Gtk.Box):
         for child in self.panel.get_children():
             child.show_all()
         self.panel.show()
-        if phone.on():  # over the field, with the arrow to go back
-            self.left.hide()
-            phone.set_back(self.win, self.close_panel, self.panel_title)
 
     # Each object's real controls.
     def _fill_performance(self, d):

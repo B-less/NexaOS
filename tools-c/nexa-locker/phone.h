@@ -172,10 +172,10 @@ static void draw_phone(cairo_t *cr, struct output *o, double W, double H) {
     localtime_r(&wall, &tmv);
     double y = -(up * 120 + gone * 260) * U;
     if (a > 0) {
-        strftime(buf, sizeof buf, "%H", &tmv);
-        text(cr, "Inter Display Black", 168 * U, 0, buf, 14 * U, y + 118 * U, 0, P_WHITE, a);
-        strftime(buf, sizeof buf, "%M", &tmv);
-        text(cr, "Inter Display Thin", 168 * U, 0, buf, 14 * U, y + 252 * U, 0, P_WHITE, a);
+        char hh[4], mm[4];
+        nexa_clock(&tmv, hh, mm);
+        text(cr, "Inter Display Black", 168 * U, 0, hh, 14 * U, y + 118 * U, 0, P_WHITE, a);
+        text(cr, "Inter Display Thin", 168 * U, 0, mm, 14 * U, y + 252 * U, 0, P_WHITE, a);
         strftime(buf, sizeof buf, "%A, %e %B", &tmv);
         for (char *q = buf; *q; q++) if (q[0] == ' ' && q[1] == ' ') memmove(q, q + 1, strlen(q));
         text(cr, "Inter Semi-Bold", 17 * U, 0, buf, 22 * U, y + 344 * U, 0, P_WHITE, a);
@@ -211,7 +211,9 @@ static void draw_phone(cairo_t *cr, struct output *o, double W, double H) {
     double off = (1 - up) * 90 * U - gone * 60 * U, top = P.page ? H - 420 * U : H - 540 * U;
     cairo_save(cr);
     cairo_translate(cr, 0, off);
-    strftime(buf, sizeof buf, "%H:%M", &tmv);
+    char h2[4], m2[4];
+    nexa_clock(&tmv, h2, m2);
+    snprintf(buf, sizeof buf, "%s:%s", h2, m2);
     text(cr, "Inter Semi-Bold", 14 * U, 0, buf, W / 2, 40 * U - off, 1, P_WHITE, pa);
     text(cr, "Inter Display Bold", 25 * U, 0, A.display_name, W / 2, top, 1, P_WHITE, pa);
     rgb sc = P_WHITE;

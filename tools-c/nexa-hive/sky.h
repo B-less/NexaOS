@@ -4,14 +4,45 @@
 #ifndef NEXA_SKY_H
 #define NEXA_SKY_H
 #include <cairo.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 
 #include "model.h"
 
-/* The sky of this hour (NEXA_HIVE_HOUR=<0-23>: of that one). */
+/* A choice made in Settings: the first word of ~/.config/nexa/NAME. */
+static inline const char *nexa_pref(const char *name, char *buf, size_t n)
+{
+    char p[600];
+    const char *c = getenv("XDG_CONFIG_HOME"), *h = getenv("HOME");
+    if (c && *c) snprintf(p, sizeof p, "%s/nexa/%s", c, name);
+    else snprintf(p, sizeof p, "%s/.config/nexa/%s", h ? h : "", name);
+    FILE *f = fopen(p, "r");
+    if (!f || !fgets(buf, (int)n, f)) buf[0] = 0;
+    if (f) fclose(f);
+    buf[strcspn(buf, " \t\r\n")] = 0;
+    return buf;
+}
+
+/* The time as Settings > Date & time wants it (~/.config/nexa/clock: "12h",
+ * else 24 hours): the hour and the minutes. */
+static inline void nexa_clock(const struct tm *tm, char hour[4], char min[4])
+{
+    char v[16];
+    int h = tm->tm_hour, twelve = !strcmp(nexa_pref("clock", v, sizeof v), "12h");
+    snprintf(hour, 4, twelve ? "%d" : "%02d", (unsigned char)(twelve ? (h + 11) % 12 + 1 : h));
+    snprintf(min, 4, "%02d", (unsigned char)tm->tm_min);
+}
+
+/* The sky of this hour, or the one chosen in Settings > Home screen
+ * (~/.config/nexa/phone-sky). NEXA_HIVE_HOUR=<0-23>: of that hour. */
 static inline int nexa_sky_now(void)
 {
+    static const char *const name[] = {"dawn", "day", "dusk", "night"};
+    char v[16];
+    nexa_pref("phone-sky", v, sizeof v);
+    for (int i = 0; i < 4; i++) if (!strcmp(v, name[i])) return i;
     const char *h = getenv("NEXA_HIVE_HOUR");
     time_t t = time(NULL);
     struct tm tm;

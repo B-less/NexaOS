@@ -162,6 +162,14 @@ starts it on Windows.
   as a row of pills or as the first page, the actions at the bottom, rows as
   tall as a finger, the colours of the home's night sky (`PHONE_THEME`).
   Whatever is still wider than the screen is folded until it fits.
+- **Settings** has a list of its own (settings-app/nexa_settings/phone_pages.py)
+  with a search over it. Left out: Overview, Personalization, Layers, Magic
+  Layer, Mouse & Touchpad, System, Users, Startup, and the screen's resolution,
+  rate and place. Added: Home screen, Screen lock, Battery, Storage, Keyboard,
+  Date & time, About phone, brightness, and airplane mode. The PC's names still
+  open the page that took over (`nexa-settings power`: Battery). What is chosen
+  goes to `~/.config/nexa` (common/nexa_common/phoneconf.py); nexa-hive watches
+  that folder and follows at once.
 - **The lock screen** is nexa-locker with a phone layout (phone.h): slide up
   to open; an account with a password gets a PIN comb or letters.
 - **The session:** `nexa-desktop` sees a phone's screen, sets `NEXA_PHONE=1`
@@ -170,10 +178,11 @@ starts it on Windows.
 - **On-screen keyboard:** wvkbd in NexaOS's colours, shown by the key beside
   the Cell. It doesn't come up by itself for a text field yet.
 - **Tests:** `scripts/test-hive.sh`, `scripts/test-phone-lock.sh`,
-  `scripts/test-phone-apps.sh` (every app and Settings page fits 360 units), and
+  `scripts/test-phone-apps.sh` (every app and Settings page fits 360 units),
+  `scripts/test-phone-settings.sh` (each setting changes something), and
   `scripts/test-mobile-boot.py` for the whole image.
-- **Not yet:** rotation, mobile data
-  and flashlight switches (they need a phone), swipe from the edge to go back.
+- **Not yet:** settings for the SIM and mobile data, vibration, rotation and
+  the flashlight (they need a phone, so there are no switches for them), swipe from the edge to go back.
 
 ## 8. What it needs from you
 

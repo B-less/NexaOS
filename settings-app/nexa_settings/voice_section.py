@@ -9,7 +9,7 @@ import gi
 from nexa_common import gtk4compat  # noqa: F401,E402  GTK 4, answering to the GTK 3 names used here
 from gi.repository import Gtk, GLib
 
-from nexa_common import mind, voiceconf
+from nexa_common import mind, phone, voiceconf
 
 MODELS = (
     ("whisper-base.en", "Hearing", "turns what you say into text"),
@@ -90,8 +90,8 @@ class VoiceSection(Gtk.Box):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self._set_label = set_label
         self.pack_start(field_label("Voice: talk to Nexa, and hear it answer"), False, False, 0)
-        intro = Gtk.Label(label="Press the microphone in the assistant (or Ctrl+M) and speak. Both models run on "
-                                "this computer; what you say never leaves it.", xalign=0)
+        intro = Gtk.Label(label="Press the microphone in the assistant" + ("" if phone.on() else " (or Ctrl+M)")
+                                + f" and speak. Both models run on this {phone.here()}; what you say never leaves it.", xalign=0)
         intro.set_line_wrap(True)
         intro.set_name("value")
         self.pack_start(intro, False, False, 0)

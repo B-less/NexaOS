@@ -6,6 +6,8 @@ import gi
 from nexa_common import gtk4compat  # noqa: F401,E402  GTK 4, answering to the GTK 3 names used here
 from gi.repository import Gtk, GLib
 
+from nexa_common import phone
+
 from .voice_section import ModelRows
 
 MODELS = (
@@ -18,9 +20,10 @@ class SightSection(Gtk.Box):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.pack_start(field_label("Using apps: Nexa can press buttons and fill in forms for you"), False, False, 0)
         intro = Gtk.Label(label="Nexa reads an app's buttons by their names and presses them; it asks first before "
-                                "anything that deletes, buys or sends, and never types passwords. Press Super+Escape "
-                                "to stop it at any time. For web pages it looks at the window with a vision model "
-                                "that runs on this computer: no screenshot leaves it.", xalign=0)
+                                "anything that deletes, buys or sends, and never types passwords. "
+                                + ("" if phone.on() else "Press Super+Escape to stop it at any time. ")
+                                + "For web pages it looks at the window with a vision model "
+                                f"that runs on this {phone.here()}: no screenshot leaves it.", xalign=0)
         intro.set_line_wrap(True)
         intro.set_name("value")
         self.pack_start(intro, False, False, 0)

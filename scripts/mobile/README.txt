@@ -32,5 +32,9 @@ What you change is kept in the .qcow2 file; to start fresh, unzip it again.
 In an app: drag anywhere to scroll, drag a row of buttons sideways to see
 the rest, and use the arrow at the top left to go back.
 
-Not in this version: the Store has no phone apps yet. QEMU can't show calls, the camera or battery
-life.
+Settings has what a phone needs: airplane mode, the home's icon size and sky,
+a PIN, battery saver, storage, the keyboard's size and alphabets. In QEMU,
+Brightness, Battery, Wi-Fi and Bluetooth say that there is nothing to set.
+
+Not in this version: the Store has no phone apps yet. QEMU can't show calls,
+the camera or battery life.

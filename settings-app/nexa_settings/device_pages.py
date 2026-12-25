@@ -39,6 +39,8 @@ def _row(title, widget, subtitle=None):
     words.pack_start(_label(title), False, False, 0)
     if subtitle:
         words.pack_start(_label(subtitle, dim=True), False, False, 0)
+    if phone.on():  # controls are taller than a line there
+        words.set_valign(Gtk.Align.CENTER)
     row.pack_start(words, True, True, 0)
     widget.set_valign(Gtk.Align.CENTER)
     row.pack_start(widget, False, False, 0)
@@ -86,6 +88,8 @@ class _Page:
         self.win = win
         self.page = win._page(self.title)
         self.status = _label("", dim=True)
+        self.status.set_no_show_all(phone.on())
+        self.status.set_visible(not phone.on())
 
     def heading(self, text):
         self.page.pack_start(self.win._field_label(text), False, False, 0)
@@ -95,6 +99,8 @@ class _Page:
 
     def say(self, text, error=False):
         self.win._set_label(self.status, text, error)
+        if phone.on():  # no gap for a line that says nothing
+            self.status.set_visible(bool(text))
 
 
 # ---------------------------------------------------------------- Display
@@ -522,16 +528,17 @@ class NotificationsPage(_Page):
         super().__init__(win)
         self.p = notifyconf.load()
         self.dnd = _switch(notifyconf.dnd_on(), self._dnd)
-        self.add(_row("Do not disturb", self.dnd, "Pop-ups are kept quiet; they're still in Deck's Signals card"))
+        self.add(_row("Do not disturb", self.dnd, "Pop-ups are kept quiet; " + ("pull down from the top to see them" if phone.on() else "they're still in Deck's Signals card")))
         times = [(0, "Until I close them"), (3, "3 seconds"), (6, "6 seconds"), (10, "10 seconds"), (20, "20 seconds")]
         if self.p["timeout"] not in dict(times):
             times.append((self.p["timeout"], f"{self.p['timeout']} seconds"))
         self.add(_row("Pop-ups stay", _combo(times, self.p["timeout"], lambda v: self.set(timeout=int(v)))))
-        self.add(_row("Where pop-ups appear", _combo(list(notifyconf.POSITIONS.items()), self.p["position"],
-                                                     lambda v: self.set(position=v))))
+        if not phone.on():  # there they always drop from the top
+            self.add(_row("Where pop-ups appear", _combo(list(notifyconf.POSITIONS.items()), self.p["position"],
+                                                         lambda v: self.set(position=v))))
         self.add(_row("On the lock screen", _combo(list(notifyconf.LOCK_SCREEN.items()), self.p["lock_screen"],
                                                    lambda v: self.set(lock_screen=v)),
-                      "What anyone can see while this computer is locked"))
+                      f"What anyone can see while this {phone.here()} is locked"))
         self.add(Gtk.Separator(), 6)
         self.heading("Apps")
         self.add(_label("Switch an app off to hide its pop-ups.", dim=True))
@@ -632,7 +639,8 @@ class AccessibilityPage(_Page):
         self.add(_row("Text size", _combo([(f"{s:g}", f"{round(s * 100)} %") for s in accessconf.TEXT_SCALES], f"{a['text_scale']:g}",
                                           lambda v: self.set(text_scale=float(v))), "In every app"))
         sizes = dict(zip(accessconf.CURSOR_SIZES, ("Normal", "Large", "Larger", "Largest")))
-        self.add(_row("Pointer size", _combo(list(sizes.items()), a["cursor_size"], lambda v: self.set(cursor_size=int(v)))))
+        if not phone.on():
+            self.add(_row("Pointer size", _combo(list(sizes.items()), a["cursor_size"], lambda v: self.set(cursor_size=int(v)))))
         self.add(_row("High contrast", _switch(a["high_contrast"], lambda v: self.set(high_contrast=v)),
                       "White on black with yellow highlights"))
         self.add(_row("Reduce motion", _switch(a["reduce_motion"], lambda v: self.set(reduce_motion=v)),

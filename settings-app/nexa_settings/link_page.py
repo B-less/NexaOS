@@ -265,7 +265,7 @@ class LinkPage:
     def _show(self, result, error):
         if error:
             self.me_label.set_text("Nexa Link")
-            self._say(f"{error} It starts with the desktop; signing out and in again starts it.", error=True)
+            self._say(f"{error} It starts with NexaOS: a restart brings it back.", error=True)
             return
         me, status, devices, nearby = result
         self.me_label.set_text(f"This device: {me.get('name')}")

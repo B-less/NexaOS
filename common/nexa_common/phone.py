@@ -32,6 +32,11 @@ WIDTH = 360          # what apps are laid out for (docs/WRITING_NEXA_APPS.md)
 SLOP = 10            # a finger that moves more than this drags
 
 
+def here():
+    """What NexaOS runs on, for sentences: "this computer" or "this phone"."""
+    return "phone" if on() else "computer"
+
+
 def on():
     """The session runs on a phone's screen."""
     return os.environ.get("NEXA_PHONE") == "1"
@@ -61,6 +66,7 @@ button:disabled {{ background-color: alpha(@nexa_text_strong, 0.05); color: alph
 button:disabled label {{ color: alpha(@nexa_text_strong, 0.34); }}
 button.suggested-action, #actionbtn, #primary, #send {{ background-color: @nexa_accent; color: @nexa_on_accent; font-weight: 700; }}
 button.suggested-action label, #actionbtn label, #primary label, #send label {{ color: @nexa_on_accent; font-weight: 700; }}
+button.nx-btn {{ border-radius: 999px; border: none; padding: 0 17px; }}
 button.destructive-action {{ background-color: @nexa_crit; color: @nexa_on_accent; }}
 #actionbtn:disabled, #primary:disabled {{ background-color: alpha(@nexa_text_strong, 0.05); }}
 spinbutton button, notebook tab button, treeview button {{ min-height: 0; border-radius: 0; background-color: transparent; }}
@@ -98,7 +104,7 @@ menu, .menu, popover.background, popover > contents {{ border-radius: 20px; }}
 
 /* Fields */
 entry {{ min-height: 44px; border-radius: 22px; padding: 0 16px; border: none; background-color: alpha(@nexa_text_strong, 0.10); font-size: 15px; }}
-entry:focus {{ box-shadow: inset 0 0 0 2px @nexa_accent; }}
+entry:focus{", entry:focus-within" if GTK4 else ""} {{ outline: none; box-shadow: inset 0 0 0 2px @nexa_accent; }}
 spinbutton, spinbutton entry {{ min-height: 42px; border-radius: 16px; }}
 scale {{ min-height: 40px; }}
 scale trough {{ min-height: 8px; }}

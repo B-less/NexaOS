@@ -116,7 +116,7 @@ def _ensure_css():
         global _phone
         _phone = Gtk.CssProvider()
         _phone.load_from_data(phone.css().encode())
-        Gtk.StyleContext.add_provider_for_screen(screen, _phone, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 2)
+        Gtk.StyleContext.add_provider_for_screen(screen, _phone, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 3)  # over actionui's too
         below = Gtk.CssProvider()
         below.load_from_data(phone.base_css().encode())
         Gtk.StyleContext.add_provider_for_screen(screen, below, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION - 1)

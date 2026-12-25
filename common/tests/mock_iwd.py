@@ -40,11 +40,14 @@ def managed_objects():
         DEV: {
             "net.connman.iwd.Device": {
                 "Name": V("s", "wlan0"), "Address": V("s", "02:00:00:00:00:00"),
-                "Powered": V("b", True), "Mode": V("s", "station"),
+                "Powered": V("b", state.get("powered", True)), "Mode": V("s", "station"),
             },
             "net.connman.iwd.Station": dev_station,
         }
     }
+    if not state.get("powered", True):  # like iwd: a radio that's off is no station and sees nothing
+        del objs[DEV]["net.connman.iwd.Station"]
+        return objs
     for name, n in NETS.items():
         props = {
             "Name": V("s", name), "Type": V("s", n["type"]),
@@ -82,6 +85,12 @@ def handle(conn, sender, path, iface, method, params, inv):
             return
         state["scanning"] = True
         GLib.timeout_add(800, lambda: state.update(scanning=False) or False)
+        inv.return_value(None)
+    elif method == "Set":
+        _iface, name, value = params.unpack()
+        if path == DEV and name == "Powered":
+            state["powered"] = value
+            state["connected"] = None
         inv.return_value(None)
     elif method == "Disconnect":
         if not state["connected"]:
@@ -148,6 +157,9 @@ def on_bus(conn, _name):
     conn.register_object(DEV, xml("net.connman.iwd.Station", [
         '<method name="Scan"/>', '<method name="Disconnect"/>',
         '<method name="GetOrderedNetworks"><arg type="a(on)" direction="out"/></method>']), handle, None, None)
+    conn.register_object(DEV, xml("org.freedesktop.DBus.Properties", [
+        '<method name="Set"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="in"/></method>']),
+        handle, None, None)
     for p in PATH_TO_NET:
         conn.register_object(p, xml("net.connman.iwd.Network", ['<method name="Connect"/>']), handle, None, None)
     for p in PATH_TO_KNOWN:

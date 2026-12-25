@@ -61,6 +61,10 @@ class WifiError(Exception):
     pass
 
 
+class WifiOff(WifiError):
+    pass
+
+
 class PassphraseRequired(WifiError):
     pass
 
@@ -70,7 +74,7 @@ _bus_factory = lambda: Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
 
 def _friendly(err):
     if "ServiceUnknown" in (err.message or "") or "was not provided by any .service" in (err.message or ""):
-        return "The Wi-Fi service isn't running. If this keeps happening, restart the computer."
+        return "The Wi-Fi service isn't running. If this keeps happening, restart NexaOS."
     m = _REMOTE_ERROR_RE.search(err.message or "")
     if m:
         name, detail = m.group(1), m.group(2).strip()
@@ -137,14 +141,31 @@ def _station_devices(objects):
     return sorted(devices, key=lambda d: (_is_simulated(d["address"]), d["name"] or ""))
 
 
+def radio(bus=None):
+    """Is the Wi-Fi radio on? None when there is no Wi-Fi hardware."""
+    devices = _station_devices(_objects(bus))
+    return devices[0]["powered"] if devices else None
+
+
+def set_radio(on, bus=None):
+    devices = _station_devices(_objects(bus))
+    if not devices:
+        raise WifiError("No Wi-Fi hardware found.")
+    _call(devices[0]["path"], "org.freedesktop.DBus.Properties", "Set",
+          GLib.Variant("(ssv)", (IFACE_DEVICE, "Powered", GLib.Variant("b", bool(on)))), bus=bus)
+
+
 def _is_simulated(address):
     return (address or "").lower().startswith("02:00:00:00:")
 
 
 def _pick_device(objects, name=None):
-    for d in _station_devices(objects):
-        if d["station"] and (name is None or d["name"] == name):
+    devices = [d for d in _station_devices(objects) if name is None or d["name"] == name]
+    for d in devices:
+        if d["station"]:
             return d
+    if devices and not devices[0]["powered"]:
+        raise WifiOff("Wi-Fi is off.")
     raise WifiError("No Wi-Fi adapter found." if name is None else f"No Wi-Fi adapter named {name}.")
 
 

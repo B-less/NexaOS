@@ -368,11 +368,21 @@ static void read_telemetry(void) {
 
     t->bat = -1;
     glob_t g;
-    if (glob("/sys/class/power_supply/BAT*/capacity", 0, NULL, &g) == 0 && g.gl_pathc) {
-        if (read_line(g.gl_pathv[0], buf, sizeof buf) == 0) t->bat = atoi(buf);
-        char sp[300];
-        snprintf(sp, sizeof sp, "%.*s/status", (int)(strlen(g.gl_pathv[0]) - strlen("/capacity")), g.gl_pathv[0]);
-        if (read_line(sp, buf, sizeof buf) == 0) snprintf(t->bat_state, sizeof t->bat_state, "%.23s", buf);
+    if (glob("/sys/class/power_supply/*/capacity", 0, NULL, &g) == 0) {
+        for (size_t i = 0; i < g.gl_pathc; i++) {
+            char sp[300];
+            int dir = (int)(strlen(g.gl_pathv[i]) - strlen("/capacity"));
+            /* A phone's battery isn't called BAT0; scope Device is a mouse's own. */
+            snprintf(sp, sizeof sp, "%.*s/type", dir, g.gl_pathv[i]);
+            if (read_line(sp, buf, sizeof buf) != 0 || strncmp(buf, "Battery", 7)) continue;
+            snprintf(sp, sizeof sp, "%.*s/scope", dir, g.gl_pathv[i]);
+            if (read_line(sp, buf, sizeof buf) == 0 && !strncmp(buf, "Device", 6)) continue;
+            if (read_line(g.gl_pathv[i], buf, sizeof buf) != 0) continue;
+            t->bat = atoi(buf);
+            snprintf(sp, sizeof sp, "%.*s/status", dir, g.gl_pathv[i]);
+            if (read_line(sp, buf, sizeof buf) == 0) snprintf(t->bat_state, sizeof t->bat_state, "%.23s", buf);
+            break;
+        }
     }
     globfree(&g);
 

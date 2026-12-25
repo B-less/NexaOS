@@ -267,6 +267,40 @@ wait(lambda: st()["sheet"] == "open" and st()["pull"] > 0.98)
 tap(360, H - 74 * U)
 check(wait(lambda: st()["windows"] == 0 and st()["sheet"] == ""), "Close all closes them all", str(st())[:200])
 
+# Settings writes these; the home follows at once.
+nexa = os.path.expanduser("~/.config/nexa")
+
+
+def choose(name, text):
+    with open(os.path.join(nexa, name + ".new"), "w") as f:
+        f.write(text)
+    os.replace(os.path.join(nexa, name + ".new"), os.path.join(nexa, name))
+
+
+choose("phone-tiles", "5\n")
+check(wait(lambda: st()["across"] == 5), "Settings > Home screen: small icons", str(st().get("across")))
+for i, kind in enumerate(("dawn", "day", "dusk", "night")):
+    choose("phone-sky", kind + "\n")
+    check(wait(lambda: st()["sky"] == i), f"...the sky of {kind}", str(st().get("sky")))
+choose("phone-sky", "auto\n")
+check(wait(lambda: st()["sky"] == 2), "...and the hour's own again (18:00: dusk)", str(st().get("sky")))
+choose("clock", "12h\n")
+hour12 = str((time.localtime().tm_hour + 11) % 12 + 1)
+check(wait(lambda: st()["clock"].split(":")[0] == hour12), "Settings > Date & time: a 12-hour clock", st().get("clock", ""))
+time.sleep(0.4)
+shot("hive-11-chosen.png")
+choose("clock", "24h\n")
+check(wait(lambda: st()["clock"].split(":")[0] == time.strftime("%H")), "...and 24 hours again", st().get("clock", ""))
+was = st()["kbd_pid"]
+choose("phone-keyboard", "size=l\nlayouts=greek,nonsense\n")
+check(wait(lambda: st()["kbd_pid"] not in (0, was) and st()["kbd"] == "l simple,special,emoji,greek", 10),
+      "Settings > Keyboard: it starts again, large and with Greek", str((was, st().get("kbd_pid"), st().get("kbd"))))
+time.sleep(1)
+cmd = open(f"/proc/{st()['kbd_pid']}/cmdline").read().split("\0")
+check("250" in cmd and "simple,special,emoji,greek" in cmd, "...which the running keyboard has", str(cmd))
+choose("accessibility.json", '{\n "reduce_motion": true\n}\n')
+check(wait(lambda: st()["animations"] == 0), "Settings > Accessibility: Reduce motion stops the springs")
+
 check(hive.poll() is None, "nexa-hive is still running", open("/tmp/hive.err").read()[-300:])
 rss = int(next(l for l in open(f"/proc/{hive.pid}/status") if l.startswith("VmRSS")).split()[1]) / 1024
 print(f"     {rss:.0f} MB")

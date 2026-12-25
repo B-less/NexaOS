@@ -94,8 +94,7 @@ def steps():
     if taps:
         return taps
     if hasattr(win, "nav_buttons") and hasattr(win, "_on_nav"):
-        return [("Panel", lambda: win._on_nav(None, "Overview") or win.field.open("power")),
-                ("Back", lambda: win.field.close_panel())] * (not only) + [(p, lambda p=p: win._on_nav(None, p)) for p, b in win.nav_buttons.items() if b.get_visible() and (not only or p in only)]
+        return [(p, lambda p=p: win._on_nav(None, p)) for p, b in win.nav_buttons.items() if not only or p in only]
     book = getattr(win, "notebook", None)
     if isinstance(book, Gtk.Notebook) and book.get_n_pages() > 1:
         return [(book.get_tab_label_text(book.get_nth_page(i)) or str(i), lambda i=i: book.set_current_page(i))
