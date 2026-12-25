@@ -44,6 +44,9 @@ pub enum Tok {
     RBrace,
     LBracket,
     RBracket,
+    /// `<` and `>` around types: `Stack<int>` (0.13)
+    LAngle,
+    RAngle,
     Comma,
     Colon,
     Dot,
@@ -145,9 +148,9 @@ impl Tok {
             Tok::Percent => "%",
             Tok::EqEq => "==",
             Tok::NotEq => "!=",
-            Tok::Lt => "<",
+            Tok::Lt | Tok::LAngle => "<",
             Tok::Le => "<=",
-            Tok::Gt => ">",
+            Tok::Gt | Tok::RAngle => ">",
             Tok::Ge => ">=",
             Tok::Assign => "=",
             Tok::PlusEq => "+=",
@@ -197,6 +200,8 @@ struct Lexer {
     col: u32,
     /// Nesting of ( and [ ; newlines inside them don't end statements.
     depth: u32,
+    /// Open `<` around types.
+    angles: u32,
     toks: Vec<Token>,
     /// true for the sub-lexer of a `{...}` inside a string.
     nested: bool,
@@ -231,7 +236,7 @@ pub fn lex(src: &str) -> Result<Vec<Token>, Diag> {
 
 impl Lexer {
     fn new(chars: Vec<char>, line: u32, col: u32, nested: bool) -> Lexer {
-        Lexer { chars, pos: 0, line, col, depth: 0, toks: Vec::new(), nested, ranges: Vec::new(), comments: Vec::new() }
+        Lexer { chars, pos: 0, line, col, depth: 0, angles: 0, toks: Vec::new(), nested, ranges: Vec::new(), comments: Vec::new() }
     }
     fn peek(&self) -> Option<char> {
         self.chars.get(self.pos).copied()
@@ -281,6 +286,7 @@ impl Lexer {
                     | Tok::RParen
                     | Tok::RBracket
                     | Tok::RBrace
+                    | Tok::RAngle
                     | Tok::Question
             )
         )
@@ -293,6 +299,7 @@ impl Lexer {
                 '\n' => {
                     if self.depth == 0 && !self.nested && self.ends_statement() {
                         self.push(Tok::Semi, start);
+                        self.angles = 0;
                     }
                     self.bump();
                 }
@@ -336,6 +343,24 @@ impl Lexer {
         Ok(())
     }
 
+    /// Whether a `<` here opens types and isn't "less than": it follows a
+    /// type's name (values never start with a capital letter) or the name
+    /// of a function being written, and something that can start a type
+    /// follows it.
+    fn opens_types(&self) -> bool {
+        let n = self.toks.len();
+        let before = |k: usize| n.checked_sub(k).map(|i| &self.toks[i].tok);
+        let after_name = match before(1) {
+            Some(Tok::Ident(name)) => {
+                before(2) == Some(&Tok::Fn)
+                    || (name.starts_with(|c: char| c.is_ascii_uppercase()) && before(2) != Some(&Tok::Dot))
+            }
+            _ => false,
+        };
+        let next = self.chars[self.pos..].iter().find(|c| !matches!(c, ' ' | '\t'));
+        after_name && next.is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, '[' | '{' | '?' | '!' | '>'))
+    }
+
     fn punct(&mut self, start: Span) -> Result<(), Diag> {
         let c = self.bump().unwrap();
         let next = self.peek();
@@ -376,6 +401,14 @@ impl Lexer {
             ('=', Some('>')) => two(self, Tok::FatArrow),
             ('?', _) => Tok::Question,
             ('!', Some('=')) => two(self, Tok::NotEq),
+            ('<', _) if self.opens_types() => {
+                self.angles += 1;
+                Tok::LAngle
+            }
+            ('>', _) if self.angles > 0 => {
+                self.angles -= 1;
+                Tok::RAngle
+            }
             ('<', Some('=')) => two(self, Tok::Le),
             ('>', Some('=')) => two(self, Tok::Ge),
             ('+', _) => Tok::Plus,

@@ -370,6 +370,218 @@ NX_RT void nx_arr_pop(nx_arr *a, void *out, int line) {
     memcpy(out, a->data + a->len * a->esz, (size_t)a->esz);
 }
 
+/* ---- dictionaries (0.13) ----
+   Pairs are kept in the order they were put in, so a program's output is
+   the same every time. `slot` finds a pair by its key: open addressing,
+   each slot holding a pair's number + 1, or 0. A removed pair stays as a
+   gap (dead) until the pairs are moved together. Text keys are hashed with
+   SipHash-2-4 and a random seed, so data from outside (JSON, a web server)
+   can't be chosen to make a dictionary slow. */
+typedef struct {
+    int64_t rc, live, used, cap; /* used counts the gaps too */
+    int64_t ksz, vsz;
+    bool text;                   /* keys are str, not int */
+    unsigned char *keys, *vals;
+    uint64_t *hash;
+    bool *dead;
+    int64_t *slot;
+    int64_t slots;               /* a power of two, more than used; or 0 */
+    nx_efn retain, release;      /* per value; NULL when values own nothing */
+} nx_dict;
+
+/* A key on its way into or through a dictionary. */
+typedef union { int64_t i; nx_str s; } nx_key;
+
+NX_RT uint64_t nx_rotl(uint64_t x, int b) { return (x << b) | (x >> (64 - b)); }
+NX_RT void nx_sip_round(uint64_t v[4]) {
+    v[0] += v[1]; v[1] = nx_rotl(v[1], 13); v[1] ^= v[0]; v[0] = nx_rotl(v[0], 32);
+    v[2] += v[3]; v[3] = nx_rotl(v[3], 16); v[3] ^= v[2];
+    v[0] += v[3]; v[3] = nx_rotl(v[3], 21); v[3] ^= v[0];
+    v[2] += v[1]; v[1] = nx_rotl(v[1], 17); v[1] ^= v[2]; v[2] = nx_rotl(v[2], 32);
+}
+NX_RT uint64_t nx_hash_bytes(const void *p, size_t n) {
+    static uint64_t seed[2];
+    static bool seeded;
+    if (!seeded) {
+        FILE *f = fopen("/dev/urandom", "rb");
+        if (!f || fread(seed, sizeof seed, 1, f) != 1) {
+            struct timespec ts;
+            clock_gettime(CLOCK_REALTIME, &ts);
+            seed[0] = (uint64_t)ts.tv_nsec * UINT64_C(0x9E3779B97F4A7C15);
+            seed[1] = (uint64_t)ts.tv_sec ^ ((uint64_t)getpid() << 32);
+        }
+        if (f) fclose(f);
+        seeded = true;
+    }
+    uint64_t v[4] = {seed[0] ^ UINT64_C(0x736f6d6570736575), seed[1] ^ UINT64_C(0x646f72616e646f6d),
+                     seed[0] ^ UINT64_C(0x6c7967656e657261), seed[1] ^ UINT64_C(0x7465646279746573)};
+    const unsigned char *b = p;
+    uint64_t last = (uint64_t)n << 56, m;
+    for (; n >= 8; n -= 8, b += 8) {
+        memcpy(&m, b, 8);
+        v[3] ^= m; nx_sip_round(v); nx_sip_round(v); v[0] ^= m;
+    }
+    for (size_t i = 0; i < n; i++) last |= (uint64_t)b[i] << (8 * i);
+    v[3] ^= last; nx_sip_round(v); nx_sip_round(v); v[0] ^= last;
+    v[2] ^= 0xff;
+    for (int i = 0; i < 4; i++) nx_sip_round(v);
+    return v[0] ^ v[1] ^ v[2] ^ v[3];
+}
+NX_RT uint64_t nx_dict_hash(const nx_dict *d, const nx_key *k) {
+    if (!d->text) return nx_hash_bytes(&k->i, sizeof k->i);
+    return nx_hash_bytes(k->s.p, (size_t)k->s.len);
+}
+NX_RT nx_dict *nx_dict_new(int64_t ksz, int64_t vsz, bool text, nx_efn retain, nx_efn release) {
+    nx_dict *d = nx_alloc(sizeof *d);
+    memset(d, 0, sizeof *d);
+    d->rc = 1;
+    d->ksz = ksz;
+    d->vsz = vsz;
+    d->text = text;
+    d->retain = retain;
+    d->release = release;
+    return d;
+}
+NX_RT int64_t nx_dict_len(const nx_dict *d) { return d->live; }
+NX_RT void *nx_dict_key(nx_dict *d, int64_t i) { return d->keys + i * d->ksz; }
+NX_RT void *nx_dict_value(nx_dict *d, int64_t i) { return d->vals + i * d->vsz; }
+/* The first pair at or after i, or -1. */
+NX_RT int64_t nx_dict_next(const nx_dict *d, int64_t i) {
+    while (i < d->used && d->dead[i]) i++;
+    return i < d->used ? i : -1;
+}
+NX_RT nx_dict *nx_dict_retain(nx_dict *d) { d->rc++; return d; }
+NX_RT void nx_dict_free_parts(nx_dict *d) {
+    nx_free(d->keys); nx_free(d->vals); nx_free(d->hash); nx_free(d->dead); nx_free(d->slot);
+}
+NX_RT void nx_dict_release(nx_dict *d) {
+    if (--d->rc > 0) return;
+    for (int64_t i = 0; i < d->used; i++) {
+        if (d->dead[i]) continue;
+        if (d->text) nx_str_release(*(nx_str *)nx_dict_key(d, i));
+        if (d->release) d->release(nx_dict_value(d, i));
+    }
+    nx_dict_free_parts(d);
+    nx_free(d);
+}
+NX_RT void nx_dict_eretain(void *p) { (void)nx_dict_retain(*(nx_dict **)p); }
+NX_RT void nx_dict_erelease(void *p) { nx_dict_release(*(nx_dict **)p); }
+/* Give d new space for `cap` pairs, moving the pairs together. The old
+   space is left to the caller, which has a copy of *d. */
+NX_RT void nx_dict_rebuild(nx_dict *d, int64_t cap) {
+    nx_dict old = *d;
+    int64_t slots = 8;
+    while (slots < cap * 2) slots *= 2;
+    d->keys = nx_alloc((size_t)(cap * d->ksz));
+    d->vals = nx_alloc((size_t)(cap * d->vsz));
+    d->hash = nx_alloc((size_t)cap * sizeof *d->hash);
+    d->dead = nx_alloc((size_t)cap * sizeof *d->dead);
+    d->slot = nx_alloc((size_t)slots * sizeof *d->slot);
+    memset(d->dead, 0, (size_t)cap * sizeof *d->dead);
+    memset(d->slot, 0, (size_t)slots * sizeof *d->slot);
+    d->cap = cap;
+    d->slots = slots;
+    d->used = 0;
+    for (int64_t i = 0; i < old.used; i++) {
+        if (old.dead[i]) continue;
+        int64_t n = d->used++;
+        memcpy(nx_dict_key(d, n), old.keys + i * d->ksz, (size_t)d->ksz);
+        memcpy(nx_dict_value(d, n), old.vals + i * d->vsz, (size_t)d->vsz);
+        d->hash[n] = old.hash[i];
+        uint64_t s = old.hash[i] & (uint64_t)(slots - 1);
+        while (d->slot[s]) s = (s + 1) & (uint64_t)(slots - 1);
+        d->slot[s] = n + 1;
+    }
+}
+/* Make *pd safe to change: if it's shared, give it its own copy. */
+NX_RT nx_dict *nx_dict_mut(nx_dict **pd) {
+    nx_dict *d = *pd;
+    if (d->rc == 1) return d;
+    nx_dict *c = nx_alloc(sizeof *c);
+    *c = *d;
+    c->rc = 1;
+    if (d->used) nx_dict_rebuild(c, d->live > 4 ? d->live : 4);
+    for (int64_t i = 0; i < c->used; i++) {
+        if (c->text) (void)nx_str_retain(*(nx_str *)nx_dict_key(c, i));
+        if (c->retain) c->retain(nx_dict_value(c, i));
+    }
+    d->rc--;
+    *pd = c;
+    return c;
+}
+NX_RT int64_t nx_dict_find_hash(nx_dict *d, const nx_key *k, uint64_t h) {
+    if (!d->slots) return -1;
+    uint64_t mask = (uint64_t)(d->slots - 1);
+    for (uint64_t s = h & mask; d->slot[s]; s = (s + 1) & mask) {
+        int64_t i = d->slot[s] - 1;
+        if (d->dead[i] || d->hash[i] != h) continue;
+        if (d->text ? nx_str_eq(*(nx_str *)nx_dict_key(d, i), k->s)
+                    : *(int64_t *)nx_dict_key(d, i) == k->i)
+            return i;
+    }
+    return -1;
+}
+NX_RT int64_t nx_dict_find(nx_dict *d, const nx_key *k) {
+    return d->live ? nx_dict_find_hash(d, k, nx_dict_hash(d, k)) : -1;
+}
+/* Moves the key and the value in. A key that's there keeps its place. */
+NX_RT void nx_dict_set(nx_dict *d, const nx_key *k, const void *v, int line) {
+    uint64_t h = nx_dict_hash(d, k);
+    int64_t i = nx_dict_find_hash(d, k, h);
+    if (i >= 0) {
+        if (d->text) nx_str_release(k->s);
+        /* `v` holds its own references, so the old value can go first */
+        void *at = nx_dict_value(d, i);
+        if (d->release) d->release(at);
+        memcpy(at, v, (size_t)d->vsz);
+        return;
+    }
+    if (d->used == d->cap) {
+        /* grow, or only close the gaps when there are many */
+        int64_t cap = d->live < 4 ? 8 : d->live * 2;
+        int64_t big = d->vsz > d->ksz ? d->vsz : d->ksz;
+        if (cap > INT64_MAX / big / 32) nx_trap(line, "the dictionary is too big");
+        nx_dict old = *d;
+        nx_dict_rebuild(d, cap);
+        nx_dict_free_parts(&old);
+    }
+    i = d->used++;
+    memcpy(nx_dict_key(d, i), k, (size_t)d->ksz);
+    memcpy(nx_dict_value(d, i), v, (size_t)d->vsz);
+    d->hash[i] = h;
+    d->dead[i] = false;
+    uint64_t mask = (uint64_t)(d->slots - 1), s = h & mask;
+    while (d->slot[s]) s = (s + 1) & mask;
+    d->slot[s] = i + 1;
+    d->live++;
+}
+NX_RT bool nx_dict_remove(nx_dict *d, const nx_key *k) {
+    int64_t i = nx_dict_find(d, k);
+    if (i < 0) return false;
+    d->dead[i] = true;
+    d->live--;
+    /* `k` may be this very key, so it isn't used after this */
+    if (d->text) nx_str_release(*(nx_str *)nx_dict_key(d, i));
+    if (d->release) d->release(nx_dict_value(d, i));
+    return true;
+}
+NX_RT nx_arr *nx_dict_keys(nx_dict *d, int line) {
+    nx_arr *a = nx_arr_new(d->ksz, d->live, d->text ? nx_str_eretain : NULL, d->text ? nx_str_erelease : NULL);
+    for (int64_t i = 0; (i = nx_dict_next(d, i)) >= 0; i++) {
+        if (a->retain) a->retain(nx_dict_key(d, i));
+        nx_arr_push(a, nx_dict_key(d, i), line);
+    }
+    return a;
+}
+NX_RT nx_arr *nx_dict_values(nx_dict *d, int line) {
+    nx_arr *a = nx_arr_new(d->vsz, d->live, d->retain, d->release);
+    for (int64_t i = 0; (i = nx_dict_next(d, i)) >= 0; i++) {
+        if (a->retain) a->retain(nx_dict_value(d, i));
+        nx_arr_push(a, nx_dict_value(d, i), line);
+    }
+    return a;
+}
+
 /* ---- built-in text functions (nx_b_<name>) ---- */
 NX_RT bool nx_is_cont(nx_str s, int64_t i) {
     return i > 0 && i < s.len && ((unsigned char)s.p[i] & 0xC0) == 0x80;

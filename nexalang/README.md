@@ -1,6 +1,6 @@
 # NexaLang: the programming language of NexaOS
 
-Started 2026-11-16. Current version **0.10** (compiler `nexac`, in `nexalang/`).
+Started 2026-11-16. Current version **0.13** (compiler `nexac`, in `nexalang/`).
 
 NexaLang is a small, safe, readable language for writing NexaOS programs.
 The compiler `nexac` (Rust, no dependencies) turns a `.nx` file into C11
@@ -226,12 +226,14 @@ and for the compiler itself.
 | **The written program names each part after its words and its kind** (`save_button`, `your_name_field`, `row1`) (0.7) | Readable for a beginner, and the ending (`_button`, `_field`, a number) means a name can never be a NexaLang word, a name the program already uses (`page`, `id`, `text`, `on`, `index`) or another part's name. Texts are escaped (`\` `"` `{` `}`), so words like `{Save}` stay words | Numbered names (`button3`: unreadable); names from the words alone (could be `if` or `page`) |
 | **Window Designer needs only `files.documents`** (0.7) | Exporting saves where the person picks, and installed it can only be Documents; Copy (Ctrl+Shift+C) needs no permission at all. It explains this when a save elsewhere fails | No permissions (Export could only save in its own hidden folder); `files.home` |
 | **The code editor is its own standard module, `editor`; only programs that `use editor` need GtkSourceView 4** (0.8) | The same rule as GTK for `ui` (0.4): a program says what it needs at the top, `nexac` adds `pkg-config gtksourceview-4`'s flags only then (argument lists, after every hardened flag), and every other window program, and its package, stays as it was (no new `depends`). The editor is still a widget in `ui`'s table: `get_text`, `set_text`, `focus`, `remove` work on it | Functions in `ui` (every window program would link GtkSourceView, and every package would need it); an editing widget over plain GtkTextView (no colours, undo or indentation: hundreds of lines to write and get right that GtkSourceView already has) |
+| **`files` grew copy/move/recursive-delete/trash and the home folders, but the confinement is still NexaOS's, not the language's** (0.12) | A file manager or a tidy-up app needs more than read/write: `copy` and `move` (all-or-nothing, with a cross-filesystem copy for a plain file), `remove_all` (a whole tree, never following a symlink out of it), `modified_time`, and the usual home folders (`downloads()`, `pictures()`, …, each the XDG setting if the desktop exported one, else the English name). `trash`/`restore` follow the freedesktop.org home-trash spec (`~/.local/share/Trash/{files,info}`, a percent-encoded `Path=` and a `DeletionDate=`), so the desktop's own Trash and NexaLang agree, and `trash` returns the entry name for an undo. None of this widens what an app may touch: like every `files.*` call it runs plain syscalls, and `nexa-run`'s Landlock still confines an installed app to the folders its permissions name — so `files.downloads()` returns a path, but reading it needs the `files.downloads` permission | A `trash` that just deletes (no restore, and the desktop Trash wouldn't see it); encoding the trash path in NexaLang (byte-level percent-encoding is fussy and easy to get wrong; the runtime does it in C next to the atomic rename); a permission check inside `files` (confinement belongs in one place, `nexa-run`, not scattered through the standard library) |
+| **The web view is its own module, `web`, and shows local content only** (0.11) | Same rule as `editor`: only programs that `use web` link webkit2gtk-4.1 (119 MB), and NexaOS pulls it in when such an app is installed rather than shipping it in every image. The network is turned off in the view itself (a proxy that goes nowhere) and navigation to anything but the page given is ignored, so an app shows its own HTML and CSS but can never quietly reach the internet or follow a link out; an app that wants web data uses `network` (its own permission, HTTPS-only, size and time limits) and renders the HTML it builds. Without the `network` permission nexa-run's Landlock already blocks every TCP connect, so this is defence in depth | Loading arbitrary URLs (an embedded browser: untrusted remote content, a navigation and download policy, far more to secure); shipping webkit in the base ISO (+119 MB for everyone, most of whom never open a web-view app) |
 | **NexaLang's colours and the Horizon fallback scheme are built into the program** (0.8) | `nexalang.lang` and a fallback copy of the theme's editor colours are compiled in and written to the app's own cache folder (`$XDG_CACHE_HOME/<id>/nexalang/`, only when they differ, all-or-nothing), searched before the system's. So an editor always colours with the language file of the compiler that built it, installed or not. The theme's own scheme (`nexa.xml`, which `nexa-theme` writes) wins when it's there, and is followed live; nexa-run now lets apps read it (read-only, like `gtk.css`) | Depending on `/usr/share/.../nexalang.lang` (an older or missing file colours wrongly); a GtkSourceView scheme with hard-coded colours only (WRITING_NEXA_APPS.md §4: follow the person's theme) |
 | **`Edited(id)` carries no text, and only one waits at a time** (0.8) | Copying a whole file into every key press's event would be megabytes per second for a big file; the program asks with `ui.get_text` when it needs the text (Code Studio: 0.4 s after the last key). However fast the person types or pastes, the queue holds at most one `Edited` per editor. Like every event, only the person's changes count (`set_text`, `replace_text` never send one) | `Changed(id, text)` as text fields do (text copied on every key press) |
 | **Other programs are started from the window's own loop: `ui.start_program(folder, args, input) -> !int`, then `Output(n, text)` and `Finished(n, code)` events** (0.8) | Code Studio must run `nexac` without freezing the window and must be able to stop a program that never ends; the event loop programs already have is where that fits (no threads, no callbacks). An argument list, never a shell (WRITING_NEXA_APPS.md §1); the first word is looked up where the system keeps programs. Output and errors come together, in the order printed, in whole lines (a line longer than 64 KiB in pieces, never cutting a letter in half; zero bytes as U+FFFD), so text is always valid NexaLang text. After 8 MB the rest is read and dropped, with a note, so a program printing forever can't fill memory. Each program gets its own process group: `stop_program` sends SIGTERM to it and all it started, then SIGKILL 2 s later; stopping one that has just finished does nothing (a race the person can't avoid). At most 8 at once. When the window's program ends (or is stopped by a signal), the ones still running are stopped | `popen`/`system` (a shell); a blocking `run` (no Stop, frozen window); stdout and stderr as two event kinds (order lost); killing only the program started (`nexac run`'s child would keep running) |
 | **Input goes through a socket written with `MSG_NOSIGNAL`** (0.8) | A program that stops reading its input early must not kill the window with SIGPIPE, and ignoring SIGPIPE for the whole process would change it for every program started too | `signal(SIGPIPE, SIG_IGN)` (inherited by every program it starts); blocking writes (a deadlock when the program writes before it reads) |
 | **`start_program` comes back as an `int`, with the reason in a second call, turned into `!int` in `ui.nx`** (0.8) | The same choice as `files.size` (0.5): no new C result type for the code generator to keep right | An `nx_R_i` in the runtime |
-| **New kinds of event are added to `UiEvent`, so `match`es that list every kind must list them too** (0.8) | 0.4 chose exhaustive `match` so that a new kind of event shows every place to update: the compiler names `Edited`, `Output` and `Finished` in each such `match` (Focus Timer, Window Designer and `examples/ui/tasks.nx` got three lines each; programs with `_ => { }` didn't change) | A second event type and a second `wait` (two loops to keep in step) |
+| **New kinds of event are added to `UiEvent`, so `match`es that list every kind must list them too** (0.8) | 0.4 chose exhaustive `match` so that a new kind of event shows every place to update: the compiler names `Edited`, `Output` and `Finished` in each such `match` (Focus Timer, Window Designer and `examples/ui/tasks.nx` got three lines each; programs with `_ => { }` didn't change) 0.11 added `Moved` (slider, number box) the same way | A second event type and a second `wait` (two loops to keep in step) |
 | **`nexac run` deletes the program it built as soon as it has started, and asks it for its output line by line** (0.8) | A Stop button stops `nexac` and the program together; with the file already gone nothing is left in `/tmp`. Output through a pipe is normally sent 4 KB at a time, so a program would look silent in an editor until it ends; `NEXALANG_LINE_OUTPUT=1` (set by `nexac run` only) makes it line by line. `nexac build` programs are unchanged | Cleaning up after a signal (Rust's std has no signal handlers); a pseudo-terminal (much more code) |
 | **Code Studio uses `nexac check --json`, `fmt --stdin`, `explain --json` and `run`, not the language server** (0.8) | Each is one short program run (a few ms) with the same answers as the command line, already tested by 0.6's fuzzing; there's no session to keep in step. The language server needs a long-running process and JSON-RPC framing written in NexaLang: more to go wrong for no new information. VS Code (0.9) uses the language server | A language server client in NexaLang |
 | **Code Studio needs only `files.documents`, and installed it can't Run** (0.8) | Programs are opened and saved through the chooser, which runs inside the app, so it can only reach what the app may: Documents. `nexa-run` (Landlock) gives an app no folder it can both write and run programs from, so a program it builds can't be started; checking, laying out and explaining work, and Run shows `nexac`'s message saying so. That's NexaOS's protection against apps running what they download or write; loosening it for one app is a decision for NexaOS's author (a "developer tools" permission), not a side effect of an editor | `files.home`; adding an executable folder to nexa-run for this app; running the built program through the dynamic loader (a way around Landlock's check: never) |
@@ -259,13 +261,18 @@ and for the compiler itself.
 | **`nexac build` strips the program** (0.10) | What you hand out shouldn't carry your function names or the build machine's paths, and needn't: runtime errors come from the runtime's own file-and-line table. `nexac run` and `--check-memory` keep the symbols (debuggers, sanitizers), as does `NEXAC_KEEP_SYMBOLS=1`. The `.nx` file's name (not its folder) stays in, for those error messages | Leaving symbols in (easier to read back); obfuscation (security by obscurity, and harder to debug real crashes) |
 | **`NEXALANG_TEST_CA` for tests** (0.10) | The tests need a local HTTPS server with its own certificate. Like `NEXA_BROKER_SOCKET` it only changes the program's own requests, and checking stays on: it names the certificates to trust, it doesn't switch trust off | An option in the language (it would end up in apps) |
 | **Passwords are asked for by `ui`, checked by the broker** (0.4) | `ui.broker_call` shows a password dialog when the broker asks, three tries, the way `nexa_common/broker.py` does; the password goes only into the request to the broker. Apps never check or keep it | Apps asking with their own dialogs |
+| **Functions live inside a type; there is no inheritance** (0.13) | `team.add("Ama")` reads better than `add(team, "Ama")` and keeps a type's functions with it. `self` reads, `var self` may change the value, so a call that changes something needs a `var`, the same rule as assignment. Classes that extend each other hide where behaviour comes from; protocols (0.14) cover the useful part | Classes and inheritance; functions added to a type from another file (nobody can tell where one comes from) |
+| **`var self` is passed by address; everything read earlier in the same expression is kept first** (0.13) | No copy of the value for each call. `show(t.name, t.rename("x"), t.name)` gives the old name, then the new one: values are read left to right and can't be freed while they're in use. Only expressions that change something pay for it | Leaving the order undefined, as C does |
+| **Default values are constants; named values keep the parameters' order** (0.13) | A default that runs code would hide work and could fail at a call that doesn't show it. Keeping the order means what's written left to right is what runs left to right | Any expression as a default; any order |
+| **Generic code is checked once, with its limits, then copied for each type** (0.13) | A mistake is reported in the generic function itself, not deep inside someone's call of it (C++'s templates). The copies are ordinary functions, as fast as handwritten ones. Four limits (`Equal`, `Ordered`, `Text`, `Key`) say what a type must be able to do. A program that would need endless types is refused | Checking each copy (errors in the wrong place); one copy working through pointers (slower, and more unsafe C) |
+| **A dictionary remembers the order keys were put in, and reading gives a `?` value** (0.13) | The same program always prints the same thing. A missing key can't be forgotten: `match` or `.unwrap_or(...)` is needed. `d[k] += 1` is refused, since the key may be missing. Text keys are hashed with SipHash and a random seed, so hostile input can't be made to slow a program down | Stopping the program on a missing key; an order that changes from run to run |
 
-## 2. The language (v0.10: no changes since 0.5; `ui` grew in 0.7 and 0.8; `editor` is 0.8's, `network` 0.10's)
+## 2. The language (v0.13; `ui` grew in 0.7, 0.8 and 0.11; `ui` grew in 0.7, 0.8 and 0.11; `editor` is 0.8's, `network` 0.10's, `web` 0.11's, `files` grew in 0.12)
 
 **Types:** `int` (64-bit, checked), `float` (64-bit), `bool`, `str`
 (immutable UTF-8 text), `[T]` (growable list), `?T` (a `T` or `none`),
 `!T` (a `T` or an error message; `!void` for "worked or failed"),
-`struct`s and `enum`s.
+`{K: V}` (a dictionary; 0.13), `struct`s and `enum`s.
 
 **Values:** `42`, `1_000_000`, `0xff`, `3.14`, `2e-3`, `true`, `"text"`,
 `[1, 2, 3]`, `Point { x: 1, y: 2 }`, `Shape.Circle(2.0)`, `Light.Red`,
@@ -325,6 +332,78 @@ let n = parse_number(s)? // the value, or return the error/none to the caller
 return value
 ```
 
+**Functions inside a type** (0.13), after its fields or variants:
+```nx
+struct Team {
+    name: str
+    members: [str] = []              // a default value
+
+    fn named(name: str) -> Team {    // no `self`: Team.named("Red")
+        return Team { name: name }
+    }
+
+    fn size(self) -> int {           // team.size()
+        return self.members.len()
+    }
+
+    fn add(var self, who: str) {     // may change the team: needs a `var`
+        self.members.push(who)
+    }
+}
+```
+A function can't have a field's name. Other modules can call the ones
+marked `pub`. Every built-in function whose first value fits can be called
+this way too: `text.trim()`, `names.push("Ama")`, `names.join(", ")`,
+`maybe.unwrap_or(0)` (all but `assert` and `exit`).
+
+**Default values and names** (0.13):
+```nx
+fn greet(name: str, greeting: str = "Hello", mark: str = "!") -> str { ... }
+
+greet("Ama")
+greet("Ama", "Hi")
+greet("Ama", mark: "?")      // skips `greeting`
+```
+A default is a constant (a number, text without `{...}`, `true`, `none`,
+`[]`, `{}`, or a list, dictionary or enum value made of constants).
+Parameters with one come last. Values with names come after the ones
+without, in the parameters' order. Built-in functions take no names.
+
+**Any type: generics** (0.13):
+```nx
+struct Stack<T> {
+    items: [T] = []
+
+    fn push(var self, item: T) { self.items.push(item) }
+}
+
+fn larger<T: Ordered>(a: T, b: T) -> T {
+    if a > b { return a }
+    return b
+}
+
+var s: Stack<int> = Stack { }        // or Stack<int> { }
+larger("pear", "apple")              // T is found from the values
+```
+`struct`, `enum` and `fn` can have type names. Limits say what a type must
+be able to do: `Equal` (`==`, `!=`), `Ordered` (also `<`, `>`), `Text` (can
+go into text), `Key` (can be a dictionary's key); join them with `+`.
+
+**Dictionaries** (0.13): `{"Ama": 31}` is a `{str: int}`. Keys are `int` or
+`str`; values can be anything, all of one type.
+```nx
+var ages = {"Ama": 31, "Kofi": 27}
+ages["Esi"] = 45                     // put in, or replace
+ages["Ama"].unwrap_or(0)             // reading gives a `?int`
+ages.has("Ama")   ages.remove("Ama") // remove: true if it was there
+ages.keys()   ages.values()   ages.len()
+for name, age in ages { }            // in the order they were put in
+for i, item in list { }              // with a list: its position and item
+```
+Like lists, dictionaries are values: a copy is separate. In the first line
+of an `if`, `while`, `for` or `match`, put `( )` around a written-out
+dictionary.
+
 **`?`** works on `!T` inside a function that returns a `!` type, and on
 `?T` inside one that returns a `?` type. `fn main() -> !void` may use it
 too: an error reaching the end of `main` is printed (`error: ...`) and the
@@ -357,6 +436,8 @@ Integer `/` rounds toward zero; `%` takes the sign of the left side.
 | Lists | `push(list, x)`, `pop(list)` |
 | Maybe | `some(x)`, `unwrap_or(maybe, default)` |
 | Text | `slice(s, start, end)`, `find(s, part) -> ?int`, `contains`, `starts_with`, `ends_with`, `split(s, sep) -> [str]`, `join(list, sep)`, `trim`, `to_upper`, `to_lower`, `replace(s, from, to)`, `repeat(s, n)` |
+| Text (more, 0.11) | `char_count(s) -> int` (letters, not bytes), `reverse(s)`, `pad_start(s, width, pad)`, `pad_end(s, width, pad)` (pad to `width` letters) |
+| Numbers (0.11) | whole: `abs(int)`, `min(int, int)`, `max(int, int)`; real: `sqrt`, `pow(a, b)`, `floor`, `ceil`, `round`, `absf`, `minf(a, b)`, `maxf(a, b)` (all `float -> float`) |
 | Reading | `parse_int(s) -> ?int`, `parse_float(s) -> ?float` (strict: no spaces, hex, `nan` or `inf`) |
 | Input | `read_line() -> ?str` (`none` at end of input), `args() -> [str]` |
 | Results | `ok(x)`, `ok()`, `err(message)`; `unwrap_or` works on `!T` too |
@@ -366,7 +447,7 @@ Integer `/` rounds toward zero; `%` takes the sign of the left side.
 
 | Module | Functions |
 |---|---|
-| `files` | `read(path) -> !str`, `read_lines -> ![str]`, `size(path) -> !int` (bytes; 0.5), `write(path, text) -> !void` (all-or-nothing), `append`, `exists`, `is_dir`, `list(dir) -> ![str]` (sorted names), `make_dir` (with parents), `remove` (a file or an *empty* folder; never contents), `join_path(a, b)`, `name(path)`, `home()`, `config_dir(id)`, `data_dir(id)`, `cache_dir(id)` (the app's XDG folders; ids follow nexa.toml's rules) |
+| `files` | `read(path) -> !str`, `read_lines -> ![str]`, `size(path) -> !int` (bytes; 0.5), `write(path, text) -> !void` (all-or-nothing), `append`, `exists`, `is_dir`, `list(dir) -> ![str]` (sorted names), `make_dir` (with parents), `remove` (a file or an *empty* folder; never contents), `remove_all` (a file, or a folder and all it holds; 0.12), `copy(from, to)` (a file; all-or-nothing; 0.12), `move(from, to)` (rename, across filesystems for a plain file; 0.12), `modified_time(path) -> !int` (Unix seconds; 0.12), `trash(path) -> !str` (to the desktop Trash; returns the entry name; 0.12), `restore(entry)` (put a trashed entry back; 0.12), `join_path(a, b)`, `name(path)`, `home()`, `desktop()`, `downloads()`, `documents()`, `pictures()`, `videos()`, `music()` (the home folders, XDG if set else the English name; 0.12), `config_dir(id)`, `data_dir(id)`, `cache_dir(id)` (the app's XDG folders; ids follow nexa.toml's rules) |
 | `time` | `now() -> int` (Unix seconds), `millis()` (for measuring), `sleep_ms(n)`, `format(t, "%Y-%m-%d")`, `format_utc`, `iso(t)` |
 | `json` | `parse(text) -> !Json` (errors give line and column; 200 levels max), `to_text(j)`, `pretty(j)`, `get(j, key) -> ?Json`, `at(j, i)`, `as_text`, `as_num`, `as_int`, `as_bool`, `items`, `keys`, `obj(fields)`, `field(key, value)`, `set(j, key, value)`. Values: `Json.Null`, `Json.Bool(b)`, `Json.Num(n)`, `Json.Text(s)`, `Json.List(items)`, `Json.Obj(fields)` |
 | `broker` (0.4) | `call(action, args: Json) -> !Json` (the action's result; refusals, a needed password and unverified packages are `err`), `ask(action, args, password: ?str) -> !BrokerReply` (`Done(result)`, `NeedsPassword(what, why)`, `Unverified(why)`; a plain refusal or "too many wrong passwords" is `err`), `call_timeout`, `ask_timeout`, `no_args()`. One request to `/run/nexa-broker.sock`; 30-minute limit |
@@ -384,8 +465,9 @@ widget's number.
 | Layout | `column(parent)`, `row(parent)` (text fields and columns in a row share the free width) |
 | Text | `label`, `heading`, `note` (small, quiet), `mono` (JetBrains Mono: numbers that update), `display` (one big number: JetBrains Mono, 22 pt; 0.5) — all `(parent, text) -> int`; long text wraps |
 | Controls | `button(parent, text)`, `primary_button` (one per window, accent colour), `danger_button`, `entry(parent, hint)`, `check(parent, text, on)`, `list(parent, empty_text)` (scrolling rows of text) |
+| Inputs (0.11) | `slider(parent, lo, hi)` and `spinner(parent, lo, hi)` (a number box with arrows): whole numbers; moving one sends `Moved(id, value)`; `number(id) -> int`, `set_number(id, n)` (kept in range). `dropdown(parent)`: one choice; `set_items` fills it, picking sends `Selected`, `selected`/`select` read and set it. `progress(parent)`: a bar; `set_progress(id, 0..100)`. `image(parent, path)`: a picture; `set_image(id, path)` (empty path clears it). `separator(parent)`: a dividing line. `text_area(parent, hint)`: several lines the person edits; `get_text`/`set_text`, editing sends `Changed` |
 | Code (0.7) | `code(parent, text) -> int`: read-only text in JetBrains Mono that scrolls (no ligatures: `->` shows as typed); `set_text` and `get_text` work on it |
-| Changing | `set_text(id, text)`, `get_text(id)`, `set_checked`, `is_checked`, `set_items(list, [str])` (clears the selection), `selected(list) -> ?int`, `select(list, i)`, `select_none`, `set_enabled`, `set_visible`, `focus` (a list: its selected row, or the first), `tooltip(id, text)`, `shortcut(button, "Ctrl+N")` (shown in the tooltip), `status(text)`, `show_error(text)` (the line at the bottom) |
+| Changing | `set_text(id, text)`, `get_text(id)` (a label, button, field, code view, editor or text area), `set_checked`, `is_checked`, `number(id)`/`set_number(id, n)` (a slider or number box), `set_progress(id, percent)`, `set_image(id, path)`, `set_items(list or dropdown, [str])` (clears the selection), `selected(list or dropdown) -> ?int`, `select(id, i)`, `select_none`, `set_enabled`, `set_visible`, `focus` (a list: its selected row, or the first), `tooltip(id, text)`, `shortcut(button, "Ctrl+N")` (shown in the tooltip), `status(text)`, `show_error(text)` (the line at the bottom) |
 | Removing (0.7) | `remove(id)` (the widget and what's in it), `clear(column or row)` (what's in it). Removed numbers are never used again; using one stops the program with a message |
 | Files and clipboard (0.7) | `save_file(title, name) -> ?str` (the chooser, starting in Documents, `name` suggested; asks before replacing), `open_file(title, "*.nx") -> ?str` (`""` for every file); none when cancelled. `to_clipboard(text)` |
 | Adding (0.8) | `append(code, text)`: text at the end of a code view, which then shows its end (a log, a program's output) |
@@ -399,7 +481,8 @@ pub enum UiEvent {
     Changed(int, str)     // the person edited a text field: its text
     Submitted(int, str)   // Enter in a text field
     Toggled(int, bool)    // a check box
-    Selected(int, int)    // a list and its selected row (from 0)
+    Selected(int, int)    // a list or dropdown and its selected row (from 0)
+    Moved(int, int)       // a slider or number box and its new value (0.11)
     Activated(int, int)   // a list row double-clicked, or Enter on it
     Closed                // the close button, Esc or Ctrl+Q
     Tick                  // wait_ms: nothing happened in time
@@ -420,6 +503,21 @@ programs that use it need GtkSourceView 4 (NexaOS has it: `depends =
 | `editor.mark(id, line, column, length)` | Underline a mistake in the theme's `@nexa_crit` (lines and columns from 1, columns in letters, as `check --json` gives them). A place that isn't in the text any more is left alone; a column past the end of the line marks its last letter |
 | `editor.clear_marks(id)` | Take every underline away |
 | `editor.go_to(id, line, column)` | Put the cursor there (past the end: the nearest real place), show it, and put the keyboard there |
+
+**The web view: `web` (0.11).** `use web` (with `use ui`). Only programs
+that use it need webkit2gtk-4.1 (NexaOS pulls it in when an app that uses
+it is installed: `depends = ["gtk+3.0", "webkit2gtk-4.1"]`); others don't.
+**Local content only:** the view never reaches the network — it can't load
+a web address, and a link or image pointing at the internet does nothing
+(the engine's network is turned off, and navigation to anything but the
+page given is ignored). For data from the web, fetch it with `network`
+(its own permission and rules), then show HTML you build from it.
+
+| Function | What it does |
+|---|---|
+| `web.view(parent) -> int` | A WebKit view, a widget like the others: it takes the free space, and `ui.set_enabled`, `ui.set_visible`, `ui.focus`, `ui.remove` work on it |
+| `web.show_html(id, html)` | Show an HTML string (with any CSS in it); replaces what it showed |
+| `web.show_file(id, path)` | Show a local HTML file (absolute, or relative to the working folder). Reading it is limited to what the app may read (nexa-run's Landlock) |
 
 Keyboard: Tab moves between widgets (and out of a list; arrow keys move
 inside it), Space and Enter press, Esc and Ctrl+Q close. `Closed` doesn't
@@ -575,9 +673,12 @@ nexalang/
   src/parser.rs    tokens -> syntax tree (stops at first error; depth limit 200)
   src/checker.rs   types, names, mutability, returns, match coverage,
                    types containing themselves; reports all errors
+  src/mono.rs      a copy of each generic function and type for every set of
+                   types it's used with (0.13)
   src/codegen.rs   syntax tree -> C: left-to-right temporaries, ownership,
                    generated retain/release functions per type
-  src/runtime.h    checked ints, counted strings, copy-on-write lists,
+  src/runtime.h    checked ints, counted strings, copy-on-write lists and
+                   dictionaries,
                    text functions, input, leak counter (~450 lines)
   src/runtime_ui.h windows (GTK 3): widgets, the event queue, Hexa's CSS,
                    theme following, dialogs (only in programs that use ui)
@@ -590,12 +691,13 @@ nexalang/
   src/lsp.rs       `nexac lsp` (0.6): the language server
   src/std/*.nx     the standard modules, built into nexac (editor.nx: 0.8)
   examples/*.nx    + .out expected output (+ .in input, .args arguments)
-  tests/fail/*.nx  programs that must be rejected (64)
+  tests/fail/*.nx  programs that must be rejected (103)
   tests/trap/*.nx  programs that must stop with a runtime error (11)
-  tests/modules/   a three-file program, and 12 module mistakes
+  tests/modules/   a three-file program, a generic one (0.13), and 12 module mistakes
   tests/broker/    a stand-in broker (Python) and a client
   tests/json/      JSON round-trip reader + differential fuzz vs Python
-  tests/stress/    2-million-round memory churn
+  tests/stress/    2-million-round memory churn, for text and lists and for
+                   dictionaries (0.13)
   tests/ui/        window programs driven by real key presses on a
                    headless X server (drive.py: Xvfb + xdotool), *.steps
                    with exact *.out; tests/ui/trap: misuse (20)
@@ -1014,7 +1116,42 @@ Found and fixed while building 0.2: strings inside `{...}` were refused,
 which made the new text functions awkward (now allowed, 8 levels max);
 floats printed as `1e+03` (now `1000.0`).
 
-## 6. Known limits of 0.10
+### 0.13: functions in types, defaults, generics, dictionaries
+
+- `examples/methods.nx`, `generics.nx` and `dictionaries.nx` (expected
+  output worked out by hand) and a two-module program
+  (`tests/modules/types`: a generic type and default values from another
+  module, a private function, values read while a function changes them).
+  Like every example they're built with the hardened flags and run under
+  AddressSanitizer, UBSan, Valgrind and the leak counter.
+- 34 new programs that must be refused, each with its message.
+- `tests/stress/dictionaries.nx`: two million changes to a dictionary of
+  lists within 64 MB of address space.
+- `nexac explain` has four new topics (methods, defaults, generics,
+  dictionaries), each with a refused and a fixed program, both tested.
+- The fuzzer knows the new syntax. 900 programs mutated from the three new
+  examples: 192 accepted, all built and ran clean under the sanitizers.
+  250 more from every example and app: nothing found (one uses `web`,
+  which the fuzzing machine couldn't build).
+- Found and fixed on the way: a program nested 200 levels deep ran the
+  compiler out of stack (it now works on a thread with 256 MB of room).
+
+## 6. Known limits of 0.13
+
+- Dictionary keys are `int` or `str` only; two dictionaries can't be
+  compared with `==`.
+- Text can hold a type with functions only through one of them: there's no
+  way yet to say how your own type is shown (`Text` is met by `int`,
+  `float`, `bool` and `str`). Protocols (0.14) will do this.
+- `Equal`, `Ordered`, `Text` and `Key` are the only limits, for the same
+  reason; you can't pass a function to a function yet (0.14's closures).
+- Each set of types makes another copy of a generic function, so a program
+  that uses one with many types grows.
+- `d[k]` in a loop that changes a dictionary inside a dictionary copies the
+  inner one: take it out, change it, put it back.
+- Removed keys keep their space until the dictionary next grows.
+
+## Known limits of 0.10 (still true)
 
 The internet (0.10):
 - **One request at a time, and the program waits for it.** In a window,
@@ -1173,8 +1310,6 @@ The language and `ui` (the language unchanged since 0.5):
 - **Single-threaded.** Reference counts aren't atomic; threads (later)
   will use message passing, never shared values. (A window's broker
   request waits on a helper thread that never touches NexaLang values.)
-- No generic functions or types of your own (only the built-in `?T`,
-  `!T` and `[T]`).
 - `s += "x"` in a loop copies the text each time; collect pieces in a list
   and `join` them.
 - No network access yet (only the broker's local socket).
@@ -1201,4 +1336,8 @@ The language and `ui` (the language unchanged since 0.5):
 | **0.8** ✅ | **Code Studio** (`apps/code-studio`), a NexaLang code editor written in NexaLang: GtkSourceView with 0.6's colours, mistakes as you type (underlined and listed), Lay out, Explain, Run with Stop. First, in nexac: the `editor` module, `ui.start_program`/`stop_program` with `Output`/`Finished`, `ui.append`; `nexac run` leaves nothing behind when stopped | §5: driven by key presses three ways, packaged, run confined (where Run can't start what it builds: see the decisions) |
 | **0.9** ✅ | **Editing NexaLang on Windows**: a VS Code extension (`editors/vscode`: 0.6's grammar and language server, format on save, explanations on hover, as a quick fix and a command), packaged as a `.vsix`; `nexac.exe` for Windows (check, fmt, explain, lsp; build and run say programs are built on NexaOS); `fmt` keeps `\r\n`; modules spelled with the file's capitals everywhere | §5: `nexac.exe` under Wine passes every tool test and gives the same output as the Linux `nexac` on every program; the extension's tests pass with both. Not run on a real Windows PC or VS Code (§6) |
 | **0.10** ✅ | **The internet: `network`** (HTTPS over libcurl, only in programs that use it): `get_json`, `get_text`, `post_json`, `send` with `HttpRequest`/`HttpResponse`, `download`/`save` to files all or nothing, `with_query`/`encode`; https:// only, certificates always checked, time and size limits, plain-words errors; a window keeps drawing during a request. `examples/ui/weather.nx`. `scripts/test-nexalang.sh` runs every test in a container that has GTK, libcurl, Xvfb and Valgrind | §5 |
-| later | Answers as events in windows (several requests at once, Cancel); images in `ui` (the pictures `download` saves); generics; typed widget handles; threads with message passing; more widgets (menus); a hexagon widget; in-place string append; completion in the language server; self-hosting | |
+| **0.11** ✅ | The `web` module (local HTML and CSS); `ui` sliders, number boxes, dropdowns, progress bars, images, text areas; number and text functions | §5 |
+| **0.12** ✅ | `files`: copy, move, remove a folder, trash and restore, times, the home folders | §5 |
+| **0.13** ✅ | **The base for NexaFramework:** functions inside types, default and named values, generics, dictionaries | §5 |
+| **0.14** | Closures (`names.filter(...)`, `.map`, `.sort`) and protocols ("anything that can be shown or saved") | Tests as for 0.13; a type of your own can go into text |
+| later | **NexaFramework**, module by module: `docs/NEXAFRAMEWORK_PLAN.md`. Tasks in the background with message passing; answers as events in windows (several requests at once, Cancel); typed widget handles; in-place string append; completion and go-to-definition in the language server; self-hosting | |

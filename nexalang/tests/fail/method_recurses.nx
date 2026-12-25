@@ -1,0 +1,12 @@
+// error: always calls itself
+struct C {
+    n: int
+
+    fn f(self) -> int {
+        return self.f()
+    }
+}
+
+fn main() {
+    print(C { n: 1 }.f())
+}

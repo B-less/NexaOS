@@ -1,0 +1,10 @@
+// error: contains itself
+struct Box<T> {
+    v: T
+}
+
+struct Node {
+    next: Box<Node>
+}
+
+fn main() { }

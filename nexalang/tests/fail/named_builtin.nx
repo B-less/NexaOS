@@ -1,0 +1,4 @@
+// error: isn't expected here
+fn main() {
+    print(abs(n: 2))
+}

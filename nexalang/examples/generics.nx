@@ -1,0 +1,161 @@
+// 0.13: functions and types that work with any type.
+struct Stack<T> {
+    items: [T] = []
+
+    fn of(first: T) -> Stack<T> {
+        return Stack { items: [first] }
+    }
+
+    fn push(var self, item: T) {
+        self.items.push(item)
+    }
+
+    fn pop(var self) -> ?T {
+        if self.items.len() == 0 {
+            return none
+        }
+        return some(self.items.pop())
+    }
+
+    fn size(self) -> int {
+        return self.items.len()
+    }
+}
+
+struct Pair<A, B> {
+    a: A
+    b: B
+
+    fn swapped(self) -> Pair<B, A> {
+        return Pair { a: self.b, b: self.a }
+    }
+}
+
+enum Tree<T: Ordered> {
+    Leaf
+    Node(T, [Tree<T>])
+
+    fn count(self) -> int {
+        match self {
+            Leaf => { return 0 }
+            Node(_, kids) => {
+                var n = 1
+                for k in kids {
+                    n += k.count()
+                }
+                return n
+            }
+        }
+    }
+
+    fn biggest(self) -> ?T {
+        match self {
+            Leaf => { return none }
+            Node(v, kids) => {
+                var best = v
+                for k in kids {
+                    match k.biggest() {
+                        some(x) => { best = larger(best, x) }
+                        none => { }
+                    }
+                }
+                return some(best)
+            }
+        }
+    }
+}
+
+fn larger<T: Ordered>(a: T, b: T) -> T {
+    if a > b {
+        return a
+    }
+    return b
+}
+
+fn first<T>(items: [T]) -> ?T {
+    if items.len() == 0 {
+        return none
+    }
+    return some(items[0])
+}
+
+fn position<T: Equal>(items: [T], wanted: T) -> ?int {
+    for i, x in items {
+        if x == wanted {
+            return some(i)
+        }
+    }
+    return none
+}
+
+fn listed<T: Text>(items: [T], sep: str = ", ") -> str {
+    var parts: [str] = []
+    for x in items {
+        parts.push("{x}")
+    }
+    return parts.join(sep)
+}
+
+fn filled<T>(value: T, times: int, start: [T] = []) -> [T] {
+    var out = start
+    for _i in 0..times {
+        out.push(value)
+    }
+    return out
+}
+
+fn tally<K: Key>(items: [K]) -> {K: int} {
+    var out: {K: int} = {}
+    for x in items {
+        out[x] = out[x].unwrap_or(0) + 1
+    }
+    return out
+}
+
+enum Color {
+    Red
+    Green
+}
+
+fn main() {
+    var s: Stack<int> = Stack { }
+    s.push(1)
+    s.push(2)
+    print("{s.pop().unwrap_or(-1)} {s.pop().unwrap_or(-1)} {s.pop().unwrap_or(-1)}")
+
+    var names = Stack.of("Ama")
+    names.push("Kofi")
+    let copy = names
+    names.push("Esi")
+    print("{names.size()} {copy.size()} {listed(names.items)}")
+
+    var stacks = Stack<Stack<str>> { }
+    stacks.push(names)
+    match stacks.pop() {
+        some(x) => { print(x.size()) }
+        none => { print("empty") }
+    }
+
+    let p = Pair { a: 1, b: "one" }
+    let q = p.swapped()
+    print("{p.a} {p.b} {q.a} {q.b} {q.swapped().a}")
+
+    print("{larger(3, 9)} {larger("pear", "apple")} {larger(1.5, 0.5)}")
+    print("{first(["x", "y"]).unwrap_or("-")} {first(s.items).unwrap_or(0)}")
+    print(position([4, 5, 6], 6).unwrap_or(-1))
+    print(position([Color.Red, Color.Green], Color.Green).unwrap_or(-1))
+    print(listed([1, 2, 3]) + " " + listed([true, false], sep: "/"))
+    print(listed(filled("ab", 3)))
+    print(listed(filled(7, 2, [1])))
+
+    let t = Tree.Node(3, [Tree.Node(8, []), Tree.Leaf, Tree.Node(5, [Tree.Leaf])])
+    print("{t.count()} {t.biggest().unwrap_or(0)}")
+    let words: Tree<str> = Tree.Leaf
+    print("{words.count()} {words.biggest().unwrap_or("no words")}")
+
+    for word, n in tally("to be or not to be".split(" ")) {
+        print("{word}: {n}")
+    }
+    let none_yet: ?int = first([])
+    print(none_yet.unwrap_or(42))
+}

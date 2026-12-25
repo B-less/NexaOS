@@ -6,6 +6,12 @@ enum Shape {
     Square(float)
 }
 
+struct Bag {
+    size: int = 1
+
+    pub fn grow(var self) { self.size += 1 }
+}
+
 fn area(s: Shape) -> float {
     match s {
         Circle(r) => { return 3.14 * r * r }

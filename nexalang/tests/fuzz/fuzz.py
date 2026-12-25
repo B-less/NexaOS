@@ -50,7 +50,7 @@ CURL_CFLAGS, CURL_LIBS = pkgc("--cflags", "libcurl"), pkgc("--libs", "libcurl")
 
 def seeds():
     out = []
-    for d in ["examples", "examples/ui", "tests/ui", "tests/trap", "tests/modules/app", "tests/broker", "tests/json", "tests/stress", "tests/main_err"]:
+    for d in ["examples", "examples/ui", "tests/ui", "tests/trap", "tests/modules/app", "tests/modules/types", "tests/broker", "tests/json", "tests/stress", "tests/main_err"]:
         full = os.path.join(ROOT, d)
         for n in sorted(os.listdir(full)):
             if n.endswith(".nx"):
@@ -64,7 +64,10 @@ def seeds():
             out.append((p, open(p, encoding="utf-8").read()))
     return out
 
-TOKENS = ["0", "1", "-1", "9223372036854775807", "-9223372036854775808", "0.5", "1e308", '""', '"x"', '"\\{"',
+TOKENS = [# 0.13: methods, defaults, generics, dictionaries
+          "self", "var self", "self.", ".len()", ".pop()", ".push(1)", ".remove(1)", ".has(1)", ".keys()", ".values()",
+          "{}", "{1: 2}", "{\"a\": 1}", "{str: int}", "<int>", "<T>", "<T: Key>", "<", ">", "T", "sep: ", "= []",
+          "0", "1", "-1", "9223372036854775807", "-9223372036854775808", "0.5", "1e308", '""', '"x"', '"\\{"',
           "true", "false", "none", "some(1)", "ok()", 'err("e")', "[]", "[1, 2]", "len(xs)", "x", "y", "i",
           "+", "-", "*", "/", "%", "==", "<", "and", "or", "not", "(", ")", "[", "]", "{", "}", ",", ":", "?",
           ".", "..", "=", "+=", "let", "var", "fn", "return", "if", "else", "while", "for", "in", "match",

@@ -1,0 +1,83 @@
+use shapes
+
+struct Log {
+    lines: [str] = []
+    seen: {str: [str]} = {}
+
+    fn add(var self, line: str, to: str) -> str {
+        self.lines = []
+        self.lines.push(line)
+        var here = self.seen[to].unwrap_or([])
+        here.push(line)
+        self.seen[to] = here
+        return line
+    }
+
+    fn drop_all(var self) -> int {
+        let n = self.lines.len()
+        self.lines = []
+        self.seen = {}
+        return n
+    }
+
+    fn twice(var self, line: str) -> !str {
+        let a = self.add(line, to: "x")
+        if self.lines.len() > 5 {
+            return err("full")
+        }
+        return ok(a + self.add(a + "!", to: "y"))
+    }
+}
+
+fn three(a: str, b: int, c: [str]) -> str {
+    return "{a} {b} {c.join("+")}"
+}
+
+fn go() -> !void {
+    var log = Log { }
+    // a value read from `log` is passed while `log` is changed
+    var got = log.add("one", to: "x")
+    got += log.add(log.lines[0] + "-two", to: "x")
+    got += log.add(log.lines[0], to: log.lines[0])
+    print(got)
+    print(three(log.lines[0], log.drop_all(), log.lines))
+    print(log.twice("t")?)
+    print(log.seen.keys().join(","))
+    print("{log.seen["x"].unwrap_or([]).len()} {log.seen["x"].unwrap_or([])[0]} {log.drop_all()} {log.seen.len()}")
+
+    // remove with a key that belongs to the dictionary
+    var d = {"k" + to_str(1): "v" + to_str(1), "k" + to_str(2): "v" + to_str(2)}
+    let keys = d.keys()
+    for k in keys {
+        assert(d.remove(k))
+    }
+    assert(d.len() == 0)
+    d["a" + to_str(3)] = "b" + to_str(4)
+    d["a3"] = d["a3"].unwrap_or("") + "c"
+    d["a3"] = d["a3"].unwrap_or("")
+    print("{d["a3"].unwrap_or("-")} {d.has("a" + "3") and d.remove("a3")} {d.len()}")
+    var nested: {str: {int: [str]}} = {}
+    for i in 0..20 {
+        var inner = nested["n{i % 3}"].unwrap_or({})
+        inner[i] = ["i{i}"]
+        nested["n{i % 3}"] = inner
+    }
+    print("{nested.len()} {nested["n1"].unwrap_or({}).len()}")
+
+    var g = Grid.of(3, "-")
+    assert(g.set(1, 1, "mid").unwrap_or("new") == "new")
+    assert(g.set(1, 1, "MID").unwrap_or("new") == "mid")
+    discard(g.set(0, 0, "top"))
+    print("{g.get(1, 1)} {g.get(2, 2)} {shapes.describe(g)} {shapes.describe(g, mode: Mode.Off)}")
+    var n = Grid.of(2, 0)
+    discard(n.set(0, 0, 5))
+    print(shapes.describe(n, sep: "") + to_str(n.get(0, 0) + n.get(1, 0)))
+    return ok()
+}
+
+fn main() -> !void {
+    go()?
+    return ok()
+}
+
+fn discard<T>(x: ?T) { }

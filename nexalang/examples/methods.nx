@@ -1,0 +1,126 @@
+// 0.13: functions inside types, default values, values with names.
+struct Team {
+    name: str
+    members: [str] = []
+    limit: int = 3
+
+    // no `self`: called on the type
+    fn named(name: str) -> Team {
+        return Team { name: name }
+    }
+
+    fn size(self) -> int {
+        return self.members.len()
+    }
+
+    // `var self`: may change the team
+    fn add(var self, who: str) -> bool {
+        if self.size() >= self.limit {
+            return false
+        }
+        self.members.push(who)
+        return true
+    }
+
+    fn rename(var self, name: str) -> str {
+        let old = self.name
+        self.name = name
+        return old
+    }
+
+    fn take_last(var self) -> ?str {
+        if self.size() == 0 {
+            return none
+        }
+        return some(self.members.pop())
+    }
+
+    fn shown(self, sep: str = ", ", loud: bool = false) -> str {
+        let text = "{self.name}: {self.members.join(sep)}"
+        if loud {
+            return text.to_upper()
+        }
+        return text
+    }
+}
+
+enum Shape {
+    Dot
+    Circle(float)
+    Box(float, float)
+
+    fn area(self) -> float {
+        match self {
+            Dot => { return 0.0 }
+            Circle(r) => { return 3.0 * r * r }
+            Box(w, h) => { return w * h }
+        }
+    }
+
+    fn square(side: float) -> Shape {
+        return Shape.Box(side, side)
+    }
+}
+
+fn greet(name: str, greeting: str = "Hello", mark: str = "!") -> str {
+    return "{greeting}, {name}{mark}"
+}
+
+fn find_first(words: [str], start: str = "a", from: ?int = none) -> ?str {
+    for i in from.unwrap_or(0)..words.len() {
+        if words[i].starts_with(start) {
+            return some(words[i])
+        }
+    }
+    return none
+}
+
+fn show(a: str, b: str, c: str) -> str {
+    return "{a}|{b}|{c}"
+}
+
+fn main() {
+    var team = Team.named("Red")
+    print("{team.add("Ama")} {team.add("Kofi")} {team.add("Esi")} {team.add("Yaw")}")
+    print(team.shown())
+    print(team.shown(" + "))
+    print(team.shown(loud: true))
+    print(team.shown(sep: "/", loud: true))
+
+    // a copy is its own team
+    var other = team
+    other.members[0] = "Abena"
+    print(other.take_last().unwrap_or("nobody"))
+    print("{team.shown()} / {other.shown()}")
+
+    // left to right: what was read first stays as it was
+    print(show(team.name, team.rename("Blue-" + team.name), team.name))
+    print(team.name + ">" + team.rename(team.name) + ">" + team.name)
+    var xs = [1, 2, 3]
+    print("{xs.len()} {xs.pop()} {xs.len()} {xs[0] + xs.pop()} {xs.len()}")
+
+    // changing one team inside a list
+    var teams = [Team.named("A"), Team.named("B")]
+    let before = teams
+    assert(teams[1].add("Ama"))
+    print("{teams[1].size()} {before[1].size()}")
+
+    print(greet("Ama"))
+    print(greet("Kofi", "Hi"))
+    print(greet("Esi", mark: "?"))
+    print(greet(name: "Yaw", greeting: "Good day", mark: "."))
+    let words = ["bean", "apple", "avocado"]
+    print(find_first(words).unwrap_or("-"))
+    print(find_first(words, from: some(2)).unwrap_or("-"))
+    print(find_first(words, "z").unwrap_or("-"))
+
+    for s in [Shape.Dot, Shape.Circle(1.0), Shape.square(3.0)] {
+        print(s.area())
+    }
+
+    // built-in functions work the same way
+    print("  Hello  ".trim().to_lower().replace("l", "L"))
+    print("a,b,c".split(",").join("-"))
+    print("12".parse_int().unwrap_or(0) + (0 - 5).abs())
+    print((7).to_str() + 2.25.sqrt().to_str())
+}

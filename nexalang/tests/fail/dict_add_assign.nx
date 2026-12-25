@@ -1,0 +1,5 @@
+// error: it might not be there
+fn main() {
+    var d = {"a": 1}
+    d["a"] += 1
+}

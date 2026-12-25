@@ -1,0 +1,4 @@
+// error: can't tell what type this empty dictionary holds
+fn main() {
+    var d = {}
+}

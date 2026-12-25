@@ -108,12 +108,12 @@ impl Parser {
                     prog.fns.push(f);
                 }
                 Tok::Struct => {
-                    let mut s = self.structure()?;
+                    let mut s = self.structure(&mut prog.fns)?;
                     s.public = public;
                     prog.structs.push(s);
                 }
                 Tok::Enum => {
-                    let mut e = self.enumeration()?;
+                    let mut e = self.enumeration(&mut prog.fns)?;
                     e.public = public;
                     prog.enums.push(e);
                 }
@@ -127,13 +127,14 @@ impl Parser {
         let mut out = Vec::new();
         loop {
             self.skip_semis();
-            if self.at(&close) {
+            if self.at(&close) || self.at_method() {
                 break;
             }
             let (name, span) = self.ident(what)?;
             self.expect(Tok::Colon, "`:` and a type")?;
             let ty = self.ty()?;
-            out.push(Field { name, ty, span });
+            let default = if self.eat(&Tok::Assign) { Some(self.expr()?) } else { None };
+            out.push(Field { name, ty, default, span });
             let newline = self.at(&Tok::Semi);
             self.skip_semis();
             if !self.eat(&Tok::Comma) && !newline {
@@ -144,29 +145,121 @@ impl Parser {
         Ok(out)
     }
 
-    fn structure(&mut self) -> PResult<StructDecl> {
+    /// At a function inside a struct or an enum.
+    fn at_method(&self) -> bool {
+        self.at(&Tok::Fn) || (self.at(&Tok::Pub) && *self.peek_at(1) == Tok::Fn)
+    }
+
+    /// The functions at the end of a struct or an enum (0.13).
+    fn methods(&mut self, owner: &str, fns: &mut Vec<FnDecl>) -> PResult<()> {
+        loop {
+            self.skip_semis();
+            if !self.at_method() {
+                return Ok(());
+            }
+            let public = self.eat(&Tok::Pub);
+            let mut f = self.function_in(Some(owner))?;
+            f.public = public;
+            fns.push(f);
+            if !self.at(&Tok::RBrace) && !self.at(&Tok::Semi) {
+                return Err(self.unexpected("a new line after the function"));
+            }
+            self.skip_semis();
+            if !self.at(&Tok::RBrace) && !self.at_method() {
+                return Err(self.unexpected("another `fn`, or `}`").hint("fields and variants come first, then the functions"));
+            }
+        }
+    }
+
+    /// `<T, U: Ordered>` after a name (0.13); empty when there is none.
+    fn type_params(&mut self) -> PResult<Vec<TypeParam>> {
+        let mut out: Vec<TypeParam> = Vec::new();
+        if !self.eat(&Tok::LAngle) {
+            return Ok(out);
+        }
+        while !self.at(&Tok::RAngle) {
+            let (name, span) = self.ident("a name for a type, like `T`")?;
+            if !name.starts_with(|c: char| c.is_ascii_uppercase()) {
+                return Err(Diag::new(span, format!("names for types start with a capital letter: `{}`", capitalize(&name))));
+            }
+            if out.iter().any(|p| p.name == name) {
+                return Err(Diag::new(span, format!("the type name `{}` appears twice", name)));
+            }
+            let mut limits = Vec::new();
+            if self.eat(&Tok::Colon) {
+                loop {
+                    let (l, ls) = self.ident("what the type must be able to do, like `Ordered`")?;
+                    match Limit::ALL.iter().find(|x| x.name() == l) {
+                        Some(x) => limits.push(*x),
+                        None => {
+                            return Err(Diag::new(ls, format!("unknown limit `{}` for the type `{}`", l, name))
+                                .hint("use `Equal`, `Ordered`, `Text` or `Key`"))
+                        }
+                    }
+                    if !self.eat(&Tok::Plus) {
+                        break;
+                    }
+                }
+            }
+            out.push(TypeParam { name, limits, span });
+            if !self.eat(&Tok::Comma) {
+                break;
+            }
+        }
+        let end = self.expect(Tok::RAngle, "`,` or `>`")?;
+        if out.is_empty() {
+            return Err(Diag::new(end, "unexpected empty `<>`").hint("name the types: `<T>`"));
+        }
+        Ok(out)
+    }
+
+    /// `<int, [str]>` after a type's name; empty when there is none.
+    fn type_args(&mut self) -> PResult<Vec<TypeExpr>> {
+        let mut out = Vec::new();
+        if !self.eat(&Tok::LAngle) {
+            return Ok(out);
+        }
+        self.enter()?;
+        while !self.at(&Tok::RAngle) {
+            out.push(self.ty()?);
+            if !self.eat(&Tok::Comma) {
+                break;
+            }
+        }
+        self.depth -= 1;
+        let end = self.expect(Tok::RAngle, "`,` or `>`")?;
+        if out.is_empty() {
+            return Err(Diag::new(end, "unexpected empty `<>`").hint("write the types: `Stack<int>`"));
+        }
+        Ok(out)
+    }
+
+    fn structure(&mut self, fns: &mut Vec<FnDecl>) -> PResult<StructDecl> {
         let span = self.bump().span;
         let (name, nspan) = self.ident("a struct name")?;
         if !name.starts_with(|c: char| c.is_ascii_uppercase()) {
             return Err(Diag::new(nspan, format!("struct names start with a capital letter: `{}`", capitalize(&name))));
         }
+        let tparams = self.type_params()?;
         self.expect(Tok::LBrace, "`{`")?;
         let fields = self.fields(Tok::RBrace, "a field name")?;
+        self.methods(&name, fns)?;
         self.expect(Tok::RBrace, "`,` or `}`")?;
-        Ok(StructDecl { public: false, name, fields, span })
+        Ok(StructDecl { public: false, name, tparams, fields, span })
     }
 
-    fn enumeration(&mut self) -> PResult<EnumDecl> {
+    fn enumeration(&mut self, fns: &mut Vec<FnDecl>) -> PResult<EnumDecl> {
         let span = self.bump().span;
         let (name, nspan) = self.ident("an enum name")?;
         if !name.starts_with(|c: char| c.is_ascii_uppercase()) {
             return Err(Diag::new(nspan, format!("enum names start with a capital letter: `{}`", capitalize(&name))));
         }
+        let tparams = self.type_params()?;
         self.expect(Tok::LBrace, "`{`")?;
         let mut variants = Vec::new();
         loop {
             self.skip_semis();
-            if self.at(&Tok::RBrace) {
+            if self.at(&Tok::RBrace) || self.at_method() {
                 break;
             }
             let (vname, vspan) = self.ident("a variant name")?;
@@ -193,20 +286,52 @@ impl Parser {
                 break;
             }
         }
-        self.skip_semis();
+        self.methods(&name, fns)?;
         self.expect(Tok::RBrace, "`,`, a new line or `}`")?;
-        Ok(EnumDecl { public: false, name, variants, span })
+        Ok(EnumDecl { public: false, name, tparams, variants, span })
     }
 
     fn function(&mut self) -> PResult<FnDecl> {
+        self.function_in(None)
+    }
+
+    fn function_in(&mut self, owner: Option<&str>) -> PResult<FnDecl> {
         let span = self.bump().span;
         let (name, _) = self.ident("a function name")?;
+        let tparams = self.type_params()?;
         self.expect(Tok::LParen, "`(`")?;
-        let params = self.fields(Tok::RParen, "a parameter name")?;
+        // `self` or `var self` (0.13): the value the function is called on
+        let mut self_param = None;
+        let changes_self = self.at(&Tok::Var);
+        let is_self = |t: &Tok| matches!(t, Tok::Ident(n) if n == "self");
+        if changes_self || (is_self(self.peek()) && *self.peek_at(1) != Tok::Colon) {
+            let vs = self.span();
+            if changes_self {
+                self.bump();
+                if !is_self(self.peek()) {
+                    return Err(Diag::new(vs, "unexpected `var`: only `self` can be changed by a function")
+                        .hint("give the new value back with `return`"));
+                }
+            }
+            let s = self.bump().span;
+            if owner.is_none() {
+                return Err(Diag::new(s, "unexpected `self`: it's only for functions inside a `struct` or an `enum`"));
+            }
+            self_param = Some(Field { name: "self".into(), ty: TypeExpr::Named("self".into(), s), default: None, span: s });
+            if !self.at(&Tok::RParen) {
+                self.expect(Tok::Comma, "`,` or `)`")?;
+            }
+        }
+        let mut params = self.fields(Tok::RParen, "a parameter name")?;
+        let has_self = self_param.is_some();
+        if let Some(p) = self_param {
+            params.insert(0, p);
+        }
         self.expect(Tok::RParen, "`,` or `)`")?;
         let ret = if self.eat(&Tok::Arrow) { Some(self.ty()?) } else { None };
         let (body, end) = self.block()?;
-        Ok(FnDecl { public: false, name, params, ret, body, span, end })
+        let owner = owner.map(str::to_string);
+        Ok(FnDecl { public: false, name, owner, has_self, changes_self, tparams, params, ret, body, span, end })
     }
 
     fn ty(&mut self) -> PResult<TypeExpr> {
@@ -230,8 +355,18 @@ impl Parser {
             let inner = self.ty()?;
             return Ok(TypeExpr::Maybe(Box::new(inner), s));
         }
+        if self.eat(&Tok::LBrace) {
+            self.enter()?;
+            let k = self.ty()?;
+            self.expect(Tok::Colon, "`:` and the type of the values, like `{str: int}`")?;
+            let v = self.ty()?;
+            self.depth -= 1;
+            self.expect(Tok::RBrace, "`}`")?;
+            return Ok(TypeExpr::Dict(Box::new(k), Box::new(v), s));
+        }
         let (n, s) = self.ident("a type")?;
-        Ok(TypeExpr::Named(n, s))
+        let args = self.type_args()?;
+        Ok(if args.is_empty() { TypeExpr::Named(n, s) } else { TypeExpr::Generic(n, args, s) })
     }
 
     /// `{ stmt* }`; returns the block and the span of the closing brace.
@@ -295,15 +430,20 @@ impl Parser {
             Tok::For => {
                 self.bump();
                 let (var, _) = self.ident("a loop variable name")?;
+                let second = if self.eat(&Tok::Comma) { Some(self.ident("a second name, like `for name, age in ages`")?) } else { None };
                 self.expect(Tok::In, "`in`")?;
                 let first = self.header_expr()?;
-                if self.eat(&Tok::DotDot) {
+                if self.at(&Tok::DotDot) {
+                    if let Some((_, s)) = second {
+                        return Err(Diag::new(s, "unexpected second name: counting over a range gives one number"));
+                    }
+                    self.bump();
                     let end = self.header_expr()?;
                     let (body, _) = self.block()?;
                     Ok(Stmt::ForRange { var, start: first, end, body, span })
                 } else {
                     let (body, _) = self.block()?;
-                    Ok(Stmt::ForEach { var, iter: first, body, span })
+                    Ok(Stmt::ForEach { var, second, iter: first, body, span })
                 }
             }
             Tok::Match => self.match_stmt(),
@@ -337,7 +477,7 @@ impl Parser {
                     return Ok(Stmt::Assign { target: e, op, value, span });
                 }
                 // a call, or `call()?` (which can leave the function)
-                if !matches!(e.kind, ExprKind::Call(..) | ExprKind::Try(_)) {
+                if !matches!(e.kind, ExprKind::Call(..) | ExprKind::Method(..) | ExprKind::TypeCall(..) | ExprKind::Try(_)) {
                     let mut d = Diag::new(e.span, "this value is computed but never used");
                     if let ExprKind::Binary(BinOp::Eq, ..) = e.kind {
                         d = d.hint("to change a variable use `=`, not `==`");
@@ -596,6 +736,35 @@ impl Parser {
         self.postfix()
     }
 
+    /// `(a, name: b)` after a function's name, from the `(`.
+    fn call_args(&mut self) -> PResult<Vec<Expr>> {
+        self.expect(Tok::LParen, "`(`")?;
+        let old = std::mem::replace(&mut self.no_struct, false);
+        let mut args: Vec<Expr> = Vec::new();
+        while !self.at(&Tok::RParen) {
+            // `name: value` (0.13)
+            if matches!(self.peek(), Tok::Ident(_)) && *self.peek_at(1) == Tok::Colon {
+                let (n, s) = self.ident("a name")?;
+                self.bump();
+                let v = self.expr()?;
+                args.push(Expr::new(ExprKind::Named(n, Box::new(v)), s));
+            } else {
+                let a = self.expr()?;
+                if matches!(args.last(), Some(Expr { kind: ExprKind::Named(..), .. })) {
+                    return Err(Diag::new(a.span, "unexpected value without a name after one with a name")
+                        .hint("values without a name come first"));
+                }
+                args.push(a);
+            }
+            if !self.eat(&Tok::Comma) {
+                break;
+            }
+        }
+        self.no_struct = old;
+        self.expect(Tok::RParen, "`,` or `)`")?;
+        Ok(args)
+    }
+
     fn postfix(&mut self) -> PResult<Expr> {
         let mut e = self.primary()?;
         let mut levels = 0;
@@ -609,8 +778,8 @@ impl Parser {
                     let s = self.bump().span;
                     e = Expr::new(ExprKind::Try(Box::new(e)), s);
                 }
-                // `module.function(...)`: methods don't exist, so a lowercase
-                // name, a dot, a name and `(` is always a call into a module.
+                // `name.function(...)`: a call into a module or, when `name`
+                // is a value, a call on it (0.13). The checker knows which.
                 Tok::Dot
                     if matches!(&e.kind, ExprKind::Var(n) if n.starts_with(|c: char| c.is_ascii_lowercase()))
                         && matches!(self.peek_at(1), Tok::Ident(_))
@@ -625,21 +794,11 @@ impl Parser {
                     e = Expr::new(ExprKind::Var(format!("{}.{}", module, f)), fs);
                 }
                 Tok::LParen => {
-                    let s = self.bump().span;
                     let name = match &e.kind {
                         ExprKind::Var(n) => n.clone(),
-                        _ => return Err(Diag::new(s, "only functions can be called, by name")),
+                        _ => return Err(Diag::new(self.span(), "only functions can be called, by name")),
                     };
-                    let old = std::mem::replace(&mut self.no_struct, false);
-                    let mut args = Vec::new();
-                    while !self.at(&Tok::RParen) {
-                        args.push(self.expr()?);
-                        if !self.eat(&Tok::Comma) {
-                            break;
-                        }
-                    }
-                    self.no_struct = old;
-                    self.expect(Tok::RParen, "`,` or `)`")?;
+                    let args = self.call_args()?;
                     e = Expr::new(ExprKind::Call(name, args), e.span);
                 }
                 Tok::LBracket => {
@@ -657,28 +816,26 @@ impl Parser {
                     if let ExprKind::Var(tn) = &e.kind {
                         if tn.starts_with(|c: char| c.is_ascii_uppercase()) {
                             let tn = tn.clone();
+                            let given = std::mem::take(&mut e.given);
                             let (v, vs) = self.ident("a variant name")?;
-                            let args = if self.at(&Tok::LParen) {
-                                self.bump();
-                                let old = std::mem::replace(&mut self.no_struct, false);
-                                let mut args = Vec::new();
-                                while !self.at(&Tok::RParen) {
-                                    args.push(self.expr()?);
-                                    if !self.eat(&Tok::Comma) {
-                                        break;
-                                    }
-                                }
-                                self.no_struct = old;
-                                self.expect(Tok::RParen, "`,` or `)`")?;
-                                Some(args)
+                            let kind = if v.starts_with(|c: char| c.is_ascii_lowercase()) && self.at(&Tok::LParen) {
+                                ExprKind::TypeCall(tn, v, self.call_args()?)
+                            } else if self.at(&Tok::LParen) {
+                                ExprKind::Variant(tn, v, Some(self.call_args()?))
                             } else {
-                                None
+                                ExprKind::Variant(tn, v, None)
                             };
-                            e = Expr::new(ExprKind::Variant(tn, v, args), vs);
+                            e = Expr::new(kind, vs);
+                            e.given = given;
                             continue;
                         }
                     }
                     let (f, s) = self.ident("a field name")?;
+                    if self.at(&Tok::LParen) {
+                        let args = self.call_args()?;
+                        e = Expr::new(ExprKind::Method(Box::new(e), f, args), s);
+                        continue;
+                    }
                     e = Expr::new(ExprKind::Field(Box::new(e), f), s);
                 }
                 _ => break,
@@ -728,6 +885,10 @@ impl Parser {
             }
             Tok::Ident(name) => {
                 let is_type_name = name.starts_with(|c: char| c.is_ascii_uppercase());
+                let given = self.type_args()?;
+                if !given.is_empty() && !self.at(&Tok::Dot) && (self.no_struct || !self.at(&Tok::LBrace)) {
+                    return Err(self.unexpected("`{` or `.` after the type"));
+                }
                 if is_type_name && !self.no_struct && self.at(&Tok::LBrace) {
                     self.bump();
                     let mut fields = Vec::new();
@@ -750,9 +911,13 @@ impl Parser {
                     }
                     self.skip_semis();
                     self.expect(Tok::RBrace, "`,` or `}`")?;
-                    ExprKind::StructLit(name, fields)
+                    let mut e = Expr::new(ExprKind::StructLit(name, fields), s);
+                    e.given = given;
+                    return Ok(e);
                 } else {
-                    ExprKind::Var(name)
+                    let mut e = Expr::new(ExprKind::Var(name), s);
+                    e.given = given;
+                    return Ok(e);
                 }
             }
             Tok::LParen => {
@@ -775,11 +940,37 @@ impl Parser {
                 self.expect(Tok::RBracket, "`,` or `]`")?;
                 ExprKind::Array(items)
             }
+            // a dictionary (0.13)
+            Tok::LBrace if !self.no_struct => {
+                let mut items = Vec::new();
+                loop {
+                    self.skip_semis();
+                    if self.at(&Tok::RBrace) {
+                        break;
+                    }
+                    let k = self.expr()?;
+                    if !self.at(&Tok::Colon) {
+                        return Err(self
+                            .unexpected("`:` and a value")
+                            .hint("a dictionary is written {\"Ama\": 3}; to put a value into text, write it inside the quotes: \"My name is {name}\""));
+                    }
+                    self.bump();
+                    let v = self.expr()?;
+                    items.push((k, v));
+                    let newline = self.at(&Tok::Semi);
+                    self.skip_semis();
+                    if !self.eat(&Tok::Comma) && !newline {
+                        break;
+                    }
+                }
+                self.expect(Tok::RBrace, "`,` or `}`")?;
+                ExprKind::Dict(items)
+            }
             other => {
                 self.pos -= 1;
                 let d = self.unexpected("a value");
                 return Err(if other == Tok::LBrace {
-                    d.hint("to put a value into text, write it inside the quotes: \"My name is {name}\"")
+                    d.hint("put a dictionary here in brackets: `({ ... })`")
                 } else {
                     d
                 });

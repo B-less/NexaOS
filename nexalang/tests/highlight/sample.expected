@@ -14,6 +14,18 @@ kkkk.ttttt..
 .
 
 
+struct Bag {
+kkkkkk.ttt..
+    size: int = 1
+..........ttt...d
+
+
+    pub fn grow(var self) { self.size += 1 }
+....kkk.kk.FFFF.kkk.kkkk....kkkk.........d..
+}
+.
+
+
 fn area(s: Shape) -> float {
 kk.FFFF....ttttt.....ttttt..
     match s {

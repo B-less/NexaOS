@@ -1,0 +1,10 @@
+// error: known before the program runs
+fn now() -> int {
+    return 1
+}
+
+fn f(a: int = now()) { }
+
+fn main() {
+    f()
+}

@@ -1,0 +1,4 @@
+// error: name the key and the value
+fn main() {
+    for x in ({"a": 1}) { }
+}

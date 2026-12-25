@@ -1,0 +1,5 @@
+// error: can't use `+` on `?int` and `int`
+fn main() {
+    let d = {"a": 1}
+    print(d["a"] + 1)
+}

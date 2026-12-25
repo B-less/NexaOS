@@ -1,0 +1,12 @@
+// error: belongs to the type, not to a value
+struct C {
+    n: int
+
+    fn make() -> C {
+        return C { n: 1 }
+    }
+}
+
+fn main() {
+    print(C.make().make().n)
+}

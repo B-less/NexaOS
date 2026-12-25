@@ -1,0 +1,6 @@
+// error: needs a default value too
+fn f(a: int = 1, b: int) { }
+
+fn main() {
+    f(1, 2)
+}

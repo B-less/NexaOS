@@ -1,0 +1,8 @@
+// error: expected `int`, but this is `str`
+fn pair<T>(a: T, b: T) -> [T] {
+    return [a, b]
+}
+
+fn main() {
+    print(pair(1, "two").len())
+}

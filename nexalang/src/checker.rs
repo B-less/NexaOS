@@ -124,6 +124,35 @@ fn std_primitive(name: &str) -> Option<(Vec<Type>, Type)> {
     })
 }
 
+/// What `value.name(...)` calls when `name` is a built-in function that
+/// takes such a value first (0.13): `names.push("Ama")`, `text.trim()`.
+/// The functions of dictionaries exist only this way; their names start
+/// with `@` inside the compiler.
+fn builtin_method(t: &Type, name: &str) -> Option<String> {
+    let special = match t {
+        Type::Array(_) => matches!(name, "len" | "push" | "pop"),
+        Type::Str => matches!(name, "len" | "to_str"),
+        Type::Int | Type::Float | Type::Bool => name == "to_str",
+        Type::Maybe(_) | Type::Result(_) => name == "unwrap_or",
+        Type::Dict(..) => {
+            if matches!(name, "has" | "remove" | "keys" | "values") {
+                return Some(format!("@{}", name));
+            }
+            name == "len"
+        }
+        _ => false,
+    };
+    let fixed = !name.starts_with("__")
+        && !matches!(name, "assert" | "exit")
+        && fixed_builtin(name).is_some_and(|(p, _)| p.first() == Some(t));
+    (special || fixed).then(|| name.to_string())
+}
+
+/// Built-ins that change their first value.
+fn changes_first(name: &str) -> bool {
+    matches!(name, "push" | "pop" | "@remove")
+}
+
 pub fn is_builtin(name: &str) -> bool {
     SPECIAL.contains(&name) || fixed_builtin(name).is_some()
 }
@@ -132,24 +161,117 @@ pub fn is_builtin(name: &str) -> bool {
 pub struct FnSig {
     pub params: Vec<Type>,
     pub ret: Type,
+    /// takes `var self`: the first value is passed by address
+    pub changes_self: bool,
+}
+
+/// What a default value of a parameter or a field can be: something known
+/// before the program runs, so it means the same everywhere.
+fn constant(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::NoneLit => true,
+        ExprKind::Str(p) => p.iter().all(|x| matches!(x, StrPiece::Lit(_))),
+        ExprKind::Array(v) => v.iter().all(constant),
+        ExprKind::Dict(v) => v.iter().all(|(k, v)| constant(k) && constant(v)),
+        ExprKind::Variant(_, _, a) => a.iter().flatten().all(constant),
+        ExprKind::StructLit(_, f) => f.iter().all(|(_, v, _)| constant(v)),
+        ExprKind::Call(n, a) => n == "some" && a.iter().all(constant),
+        _ => false,
+    }
+}
+
+/// `t` with its type names replaced.
+pub fn subst(t: &Type, b: &HashMap<String, Type>) -> Type {
+    let s = |x: &Type| Box::new(subst(x, b));
+    match t {
+        Type::Param(n) => b.get(n).cloned().unwrap_or_else(|| t.clone()),
+        Type::Array(i) => Type::Array(s(i)),
+        Type::Maybe(i) => Type::Maybe(s(i)),
+        Type::Result(i) => Type::Result(s(i)),
+        Type::Dict(k, v) => Type::Dict(s(k), s(v)),
+        Type::Struct(n, a) => Type::Struct(n.clone(), a.iter().map(|x| subst(x, b)).collect()),
+        Type::Enum(n, a) => Type::Enum(n.clone(), a.iter().map(|x| subst(x, b)).collect()),
+        _ => t.clone(),
+    }
+}
+
+/// Learn from `actual` what the type names in `pattern` stand for. The
+/// first use of a name decides; a later mismatch is reported as usual.
+fn learn(pattern: &Type, actual: &Type, b: &mut HashMap<String, Type>) {
+    match (pattern, actual) {
+        (Type::Param(n), a) => {
+            if !matches!(a, Type::Error | Type::Void | Type::Unknown) && !b.contains_key(n) {
+                b.insert(n.clone(), a.clone());
+            }
+        }
+        (Type::Array(p), Type::Array(a)) | (Type::Maybe(p), Type::Maybe(a)) | (Type::Result(p), Type::Result(a)) => learn(p, a, b),
+        (Type::Dict(p, q), Type::Dict(x, y)) => {
+            learn(p, x, b);
+            learn(q, y, b);
+        }
+        (Type::Struct(m, p), Type::Struct(n, a)) | (Type::Enum(m, p), Type::Enum(n, a)) if m == n => {
+            p.iter().zip(a).for_each(|(p, a)| learn(p, a, b))
+        }
+        _ => {}
+    }
+}
+
+/// Whether every type name in the pattern is known.
+fn known(t: &Type, b: &HashMap<String, Type>) -> bool {
+    match t {
+        Type::Param(n) => b.contains_key(n),
+        Type::Array(i) | Type::Maybe(i) | Type::Result(i) => known(i, b),
+        Type::Dict(k, v) => known(k, b) && known(v, b),
+        Type::Struct(_, a) | Type::Enum(_, a) => a.iter().all(|x| known(x, b)),
+        _ => true,
+    }
+}
+
+/// Values whose type comes from where they're used (`none`, `[]`), so they
+/// wait until the other values have told what the type names are.
+fn needs_context(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::NoneLit => true,
+        ExprKind::Array(v) => v.first().is_none_or(needs_context),
+        ExprKind::Dict(v) => v.first().is_none_or(|(k, x)| needs_context(k) || needs_context(x)),
+        ExprKind::Call(n, a) => n == "err" || (matches!(n.as_str(), "some" | "ok") && a.first().is_none_or(needs_context)),
+        _ => false,
+    }
+}
+
+#[derive(Clone)]
+struct ParamInfo {
+    name: String,
+    default: Option<Expr>,
 }
 
 struct FnInfo {
     sig: FnSig,
     public: bool,
     module: usize,
+    /// its type names, the owner's first
+    tparams: Vec<TypeParam>,
+    params: Vec<ParamInfo>,
+    has_self: bool,
 }
 
 struct TypeInfo {
     is_enum: bool,
     module: usize,
     public: bool,
+    tparams: Vec<TypeParam>,
 }
 
+/// `mono::expand` turns this (where generic types and functions have type
+/// names) into one without any.
 pub struct Checked {
     pub struct_fields: HashMap<String, Vec<(String, Type)>>,
     /// variant name, payload types; in declaration order
     pub enum_variants: HashMap<String, Vec<(String, Vec<Type>)>>,
+    /// the type names of every struct and enum
+    pub type_params: HashMap<String, Vec<String>>,
+    /// the type names of every function, its owner's first
+    pub fn_params: HashMap<String, Vec<String>>,
     /// Every struct and enum, in declaration order (for reproducible output).
     pub named_types: Vec<Type>,
     /// keyed by canonical name: `name` in the main program, `module.name` elsewhere
@@ -185,7 +307,13 @@ struct Checker {
     ret: Type,
     loops: u32,
     errors: Vec<Diag>,
-    last_call: Option<String>,
+    last_call: Option<(String, Vec<Type>)>,
+    /// type names usable here, and what they can do
+    tparams: Vec<TypeParam>,
+    /// the type `self` has here
+    self_ty: Option<Type>,
+    /// default values of struct fields: (struct, field)
+    defaults: HashMap<(String, String), Expr>,
 }
 
 pub fn check(mods: &mut [Module]) -> Result<Checked, Vec<Diag>> {
@@ -203,6 +331,9 @@ pub fn check(mods: &mut [Module]) -> Result<Checked, Vec<Diag>> {
         loops: 0,
         errors: Vec::new(),
         last_call: None,
+        tparams: Vec::new(),
+        self_ty: None,
+        defaults: HashMap::new(),
     };
     for m in mods.iter() {
         let set: HashSet<usize> = m
@@ -223,12 +354,12 @@ pub fn check(mods: &mut [Module]) -> Result<Checked, Vec<Diag>> {
     for mi in order {
         let m = &mods[mi];
         c.cur = mi;
-        for (name, span, is_enum, public) in m
+        for (name, span, is_enum, public, tparams) in m
             .prog
             .structs
             .iter()
-            .map(|s| (&s.name, s.span, false, s.public))
-            .chain(m.prog.enums.iter().map(|e| (&e.name, e.span, true, e.public)))
+            .map(|s| (&s.name, s.span, false, s.public, &s.tparams))
+            .chain(m.prog.enums.iter().map(|e| (&e.name, e.span, true, e.public, &e.tparams)))
         {
             if let Some(prev) = c.types.get(name) {
                 let msg = if prev.module == mi {
@@ -239,8 +370,8 @@ pub fn check(mods: &mut [Module]) -> Result<Checked, Vec<Diag>> {
                 c.err(span, msg);
                 continue;
             }
-            c.types.insert(name.clone(), TypeInfo { is_enum, module: mi, public });
-            named_types.push(if is_enum { Type::Enum(name.clone()) } else { Type::Struct(name.clone()) });
+            c.types.insert(name.clone(), TypeInfo { is_enum, module: mi, public, tparams: tparams.clone() });
+            named_types.push(if is_enum { Type::Enum(name.clone(), vec![]) } else { Type::Struct(name.clone(), vec![]) });
         }
         c.stamp();
     }
@@ -248,6 +379,7 @@ pub fn check(mods: &mut [Module]) -> Result<Checked, Vec<Diag>> {
     for (mi, m) in mods.iter().enumerate() {
         c.cur = mi;
         for s in &m.prog.structs {
+            c.enter_types(&s.tparams);
             let mut fields = Vec::new();
             let mut fseen = HashSet::new();
             for f in &s.fields {
@@ -266,6 +398,7 @@ pub fn check(mods: &mut [Module]) -> Result<Checked, Vec<Diag>> {
             c.structs.entry(s.name.clone()).or_insert(fields);
         }
         for e in &m.prog.enums {
+            c.enter_types(&e.tparams);
             let mut vs = Vec::new();
             let mut vseen = HashSet::new();
             if e.variants.is_empty() {
@@ -290,16 +423,42 @@ pub fn check(mods: &mut [Module]) -> Result<Checked, Vec<Diag>> {
             }
             c.enums.entry(e.name.clone()).or_insert(vs);
         }
+        c.tparams.clear();
         c.stamp();
     }
     // 3. a type can't contain itself by value
     c.check_cycles(mods);
+    // default values of fields (0.13)
+    for (mi, m) in mods.iter().enumerate() {
+        c.cur = mi;
+        for s in &m.prog.structs {
+            c.enter_types(&s.tparams);
+            for f in &s.fields {
+                let Some(d) = &f.default else { continue };
+                let mut d = d.clone();
+                if holds_struct(&d) {
+                    c.errors.push(
+                        Diag::new(d.span, format!("the default value of the field `{}` can't be a struct", f.name))
+                            .hint("make the field a `?` value with the default `none`, or give the value where the struct is made"),
+                    );
+                    continue;
+                }
+                let want = c.structs[&s.name].iter().find(|(n, _)| *n == f.name).map(|(_, t)| t.clone());
+                if let Some(want) = want {
+                    c.default_value(&mut d, &want);
+                }
+                c.defaults.insert((s.name.clone(), f.name.clone()), d);
+            }
+        }
+        c.tparams.clear();
+        c.stamp();
+    }
 
     // 4. function signatures
     for (mi, m) in mods.iter().enumerate() {
         c.cur = mi;
         for f in &m.prog.fns {
-            if is_builtin(&f.name) {
+            if f.owner.is_none() && is_builtin(&f.name) {
                 c.err(f.span, format!("`{}` is a built-in function; pick another name", f.name));
                 continue;
             }
@@ -309,17 +468,36 @@ pub fn check(mods: &mut [Module]) -> Result<Checked, Vec<Diag>> {
             if !lower_name(&f.name) {
                 c.err(f.span, format!("function names start with a lowercase letter: `{}`", lowercase(&f.name)));
             }
-            let key = canonical(&m.name, &f.name);
+            let key = canonical(&m.name, &f.local_name());
             if c.fns.contains_key(&key) {
                 c.err(f.span, format!("function `{}` is defined twice", f.name));
                 continue;
             }
+            let mut tparams = Vec::new();
+            c.self_ty = None;
+            if let Some(o) = &f.owner {
+                // a type defined twice was reported already
+                let Some(info) = c.types.get(o).filter(|i| i.module == mi) else { continue };
+                tparams = info.tparams.clone();
+                let own = tparams.iter().map(|p| Type::Param(p.name.clone())).collect();
+                c.self_ty = Some(if info.is_enum { Type::Enum(o.clone(), own) } else { Type::Struct(o.clone(), own) });
+                if c.structs.get(o).is_some_and(|fs| fs.iter().any(|(n, _)| *n == f.name)) {
+                    c.err(f.span, format!("the function `{}` has the same name as a field of `{}`; pick another name", f.name, o));
+                }
+            }
+            for p in &f.tparams {
+                if tparams.iter().any(|q| q.name == p.name) {
+                    c.err(p.span, format!("the type name `{}` already exists here", p.name));
+                }
+            }
+            tparams.extend(f.tparams.iter().cloned());
+            c.enter_types(&tparams);
             let params: Vec<Type> = f.params.iter().map(|p| c.resolve(&p.ty)).collect();
             for (p, t) in f.params.iter().zip(&params) {
                 if *t == Type::Void {
                     c.err(p.ty.span(), "a parameter can't have the type `void`");
                 }
-                if f.public {
+                if f.public && p.name != "self" {
                     c.exposes(t, p.ty.span(), &format!("pub fn `{}`", f.name));
                 }
             }
@@ -330,17 +508,33 @@ pub fn check(mods: &mut [Module]) -> Result<Checked, Vec<Diag>> {
             if let (true, Some(t)) = (f.public, &f.ret) {
                 c.exposes(&ret, t.span(), &format!("pub fn `{}`", f.name));
             }
-            c.fns.insert(key, FnInfo { sig: FnSig { params, ret }, public: f.public, module: mi });
+            let mut infos = Vec::new();
+            for (p, t) in f.params.iter().zip(&params) {
+                let mut default = p.default.clone();
+                if let Some(d) = &mut default {
+                    c.default_value(d, t);
+                } else if infos.iter().any(|i: &ParamInfo| i.default.is_some()) {
+                    c.errors.push(
+                        Diag::new(p.span, format!("`{}` needs a default value too, because one before it has one", p.name))
+                            .hint("put the parameters with default values last"),
+                    );
+                }
+                infos.push(ParamInfo { name: p.name.clone(), default });
+            }
+            let sig = FnSig { params, ret, changes_self: f.changes_self };
+            c.fns.insert(key, FnInfo { sig, public: f.public, module: mi, tparams, params: infos, has_self: f.has_self });
         }
+        c.tparams.clear();
+        c.self_ty = None;
         c.stamp();
     }
     c.cur = 0;
     match c.fns.get("main") {
         None => c.err(Span::new(1, 1), "the program has no `fn main()`"),
         Some(info) => {
-            let m = mods[0].prog.fns.iter().find(|f| f.name == "main").unwrap();
+            let m = mods[0].prog.fns.iter().find(|f| f.name == "main" && f.owner.is_none()).unwrap();
             let ok_ret = matches!(&info.sig.ret, Type::Void) || info.sig.ret == Type::Result(Box::new(Type::Void));
-            if !info.sig.params.is_empty() || !ok_ret {
+            if !info.sig.params.is_empty() || !ok_ret || !info.tparams.is_empty() {
                 c.errors.push(
                     Diag::new(m.span, "`main` takes no parameters and returns nothing (or `!void`)")
                         .hint("write `fn main() { ... }`, or `fn main() -> !void { ... }` to use `?` in it"),
@@ -355,17 +549,19 @@ pub fn check(mods: &mut [Module]) -> Result<Checked, Vec<Diag>> {
         c.cur = mi;
         let mname = m.name.clone();
         for f in m.prog.fns.iter_mut() {
-            let sig = match c.fns.get(&canonical(&mname, &f.name)) {
-                Some(s) => s.sig.clone(),
-                None => continue,
+            let key = canonical(&mname, &f.local_name());
+            let (sig, tparams) = match c.fns.get(&key) {
+                Some(s) if s.module == mi => (s.sig.clone(), s.tparams.clone()),
+                _ => continue,
             };
+            c.tparams = tparams;
+            c.self_ty = if f.has_self { sig.params.first().cloned() } else { None };
             c.ret = sig.ret.clone();
             c.scopes = vec![HashMap::new()];
-            for (p, t) in f.params.iter().zip(sig.params) {
-                c.declare(&p.name, t, false, p.span);
+            for (i, (p, t)) in f.params.iter().zip(sig.params).enumerate() {
+                c.declare(&p.name, t, i == 0 && f.changes_self, p.span);
             }
             c.block(&mut f.body, false);
-            let key = canonical(&mname, &f.name);
             if let Flow::Recurses(span) = block_flow(&f.body, &key) {
                 c.errors.push(
                     Diag::new(span, format!("`{}` always calls itself here, before it can return, so it would never finish", f.name))
@@ -388,8 +584,11 @@ pub fn check(mods: &mut [Module]) -> Result<Checked, Vec<Diag>> {
     }
 
     if c.errors.is_empty() {
+        let names = |ps: &[TypeParam]| ps.iter().map(|p| p.name.clone()).collect::<Vec<_>>();
+        let type_params = c.types.iter().map(|(k, v)| (k.clone(), names(&v.tparams))).collect();
+        let fn_params = c.fns.iter().map(|(k, v)| (k.clone(), names(&v.tparams))).collect();
         let fns = c.fns.into_iter().map(|(k, v)| (k, v.sig)).collect();
-        Ok(Checked { struct_fields: c.structs, enum_variants: c.enums, named_types, fns })
+        Ok(Checked { struct_fields: c.structs, enum_variants: c.enums, type_params, fn_params, named_types, fns })
     } else {
         // "no `fn main()`" is about the whole program, not line 1: it comes
         // last, so the first mistake shown doesn't depend on whether the
@@ -520,7 +719,10 @@ fn children(e: &Expr) -> Vec<&Expr> {
     match &e.kind {
         ExprKind::Unary(_, a) | ExprKind::Field(a, _) | ExprKind::Try(a) => vec![a],
         ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => vec![a, b],
-        ExprKind::Call(_, args) | ExprKind::Array(args) => args.iter().collect(),
+        ExprKind::Call(_, args) | ExprKind::Array(args) | ExprKind::TypeCall(_, _, args) => args.iter().collect(),
+        ExprKind::Method(a, _, args) => std::iter::once(&**a).chain(args).collect(),
+        ExprKind::Dict(items) => items.iter().flat_map(|(k, v)| [k, v]).collect(),
+        ExprKind::Named(_, a) => vec![a],
         ExprKind::Variant(_, _, Some(args)) => args.iter().collect(),
         ExprKind::StructLit(_, fields) => fields.iter().map(|(_, e, _)| e).collect(),
         ExprKind::Str(pieces) => pieces
@@ -560,6 +762,11 @@ fn lowercase(s: &str) -> String {
     }
 }
 
+/// A struct made anywhere in a default value.
+fn holds_struct(e: &Expr) -> bool {
+    matches!(e.kind, ExprKind::StructLit(..)) || children(e).into_iter().any(holds_struct)
+}
+
 fn printable(t: &Type) -> bool {
     matches!(t, Type::Int | Type::Float | Type::Bool | Type::Str | Type::Error)
 }
@@ -569,17 +776,41 @@ pub fn same(a: &Type, b: &Type) -> bool {
     match (a, b) {
         (Type::Error, _) | (_, Type::Error) => true,
         (Type::Array(x), Type::Array(y)) | (Type::Maybe(x), Type::Maybe(y)) | (Type::Result(x), Type::Result(y)) => same(x, y),
+        (Type::Dict(k, v), Type::Dict(x, y)) => same(k, x) && same(v, y),
+        (Type::Struct(m, x), Type::Struct(n, y)) | (Type::Enum(m, x), Type::Enum(n, y)) => {
+            m == n && x.len() == y.len() && x.iter().zip(y).all(|(a, b)| same(a, b))
+        }
         _ => a == b,
     }
 }
 
-/// Named types held by value inside `t` (lists hold a reference, so they
-/// don't count).
-fn by_value_names(t: &Type, out: &mut Vec<String>) {
+/// Named types held by value inside `t` (lists and dictionaries hold a
+/// reference, so they don't count). `inline` says which type names of a
+/// generic type it holds by value.
+fn by_value_names(t: &Type, inline: &HashMap<String, Vec<bool>>, out: &mut Vec<String>) {
     match t {
-        Type::Struct(n) | Type::Enum(n) => out.push(n.clone()),
-        Type::Maybe(i) | Type::Result(i) => by_value_names(i, out),
+        Type::Struct(n, a) | Type::Enum(n, a) => {
+            out.push(n.clone());
+            for (i, x) in a.iter().enumerate() {
+                if inline.get(n).is_some_and(|v| v[i]) {
+                    by_value_names(x, inline, out);
+                }
+            }
+        }
+        Type::Maybe(i) | Type::Result(i) => by_value_names(i, inline, out),
         _ => {}
+    }
+}
+
+/// Whether `t` holds a value of the type name `p` by value.
+fn holds_param(t: &Type, p: &str, inline: &HashMap<String, Vec<bool>>) -> bool {
+    match t {
+        Type::Param(n) => n == p,
+        Type::Struct(n, a) | Type::Enum(n, a) => {
+            a.iter().enumerate().any(|(i, x)| inline.get(n).is_some_and(|v| v[i]) && holds_param(x, p, inline))
+        }
+        Type::Maybe(i) | Type::Result(i) => holds_param(i, p, inline),
+        _ => false,
     }
 }
 
@@ -611,6 +842,20 @@ fn breaks(b: &Block) -> bool {
         Stmt::Match { arms, .. } => arms.iter().any(|a| breaks(&a.body)),
         _ => false, // breaks inside nested loops belong to those loops
     })
+}
+
+/// Whether a value of type `t` could fit the pattern `p` once its type
+/// names are known.
+fn fits_shape(p: &Type, t: &Type) -> bool {
+    match (p, t) {
+        (Type::Param(_), _) | (_, Type::Error) => true,
+        (Type::Array(a), Type::Array(b)) | (Type::Maybe(a), Type::Maybe(b)) | (Type::Result(a), Type::Result(b)) => fits_shape(a, b),
+        (Type::Dict(a, b), Type::Dict(c, d)) => fits_shape(a, c) && fits_shape(b, d),
+        (Type::Struct(m, a), Type::Struct(n, b)) | (Type::Enum(m, a), Type::Enum(n, b)) => {
+            m == n && a.iter().zip(b).all(|(x, y)| fits_shape(x, y))
+        }
+        _ => p == t,
+    }
 }
 
 impl Checker {
@@ -662,7 +907,10 @@ impl Checker {
     /// A pub item mustn't mention a private type of its own module.
     fn exposes(&mut self, t: &Type, span: Span, what: &str) {
         match t {
-            Type::Struct(n) | Type::Enum(n) => {
+            Type::Struct(n, a) | Type::Enum(n, a) => {
+                for x in a {
+                    self.exposes(x, span, what);
+                }
                 if let Some(info) = self.types.get(n) {
                     if !info.public && info.module == self.cur {
                         let n = n.clone();
@@ -674,7 +922,122 @@ impl Checker {
                 }
             }
             Type::Array(i) | Type::Maybe(i) | Type::Result(i) => self.exposes(i, span, what),
+            Type::Dict(k, v) => {
+                self.exposes(k, span, what);
+                self.exposes(v, span, what);
+            }
             _ => {}
+        }
+    }
+
+    /// Make these type names usable, and check they don't hide a type.
+    fn enter_types(&mut self, ps: &[TypeParam]) {
+        for p in ps {
+            if self.types.contains_key(&p.name) {
+                self.err(p.span, format!("`{}` is already defined twice: as a type, and as a name for a type here", p.name));
+            }
+        }
+        self.tparams = ps.to_vec();
+    }
+
+    /// Whether values of this type can do what a limit asks (0.13).
+    fn can(&self, t: &Type, l: Limit) -> bool {
+        match t {
+            Type::Error => true,
+            Type::Param(n) => self.tparams.iter().find(|p| p.name == *n).is_some_and(|p| {
+                p.limits.iter().any(|&x| x == l || (l == Limit::Equal && matches!(x, Limit::Ordered | Limit::Key)))
+            }),
+            _ => match l {
+                Limit::Equal => match t {
+                    Type::Enum(n, _) => self.plain_enum(n),
+                    _ => matches!(t, Type::Int | Type::Float | Type::Bool | Type::Str),
+                },
+                Limit::Ordered => matches!(t, Type::Int | Type::Float | Type::Str),
+                Limit::Text => printable(t),
+                Limit::Key => matches!(t, Type::Int | Type::Str),
+            },
+        }
+    }
+
+    /// Check the types a generic function or type is used with.
+    fn check_limits(&mut self, what: &str, ps: &[TypeParam], args: &[Type], span: Span) {
+        for (p, a) in ps.iter().zip(args) {
+            for &l in &p.limits {
+                if !self.can(a, l) {
+                    let hint = match (a, l) {
+                        (Type::Param(n), _) => format!("add the limit: `<{}: {}>`", n, l.name()),
+                        (_, Limit::Equal) => "numbers, text, `bool` and enums without values can be compared".into(),
+                        (_, Limit::Ordered) => "numbers and text have an order".into(),
+                        (_, Limit::Text) => "numbers, text and `bool` can be put into text".into(),
+                        (_, Limit::Key) => "keys are `int` or `str`".into(),
+                    };
+                    self.errors.push(
+                        Diag::new(span, format!("`{}` needs a type that is `{}`, but `{}` isn't", what, l.name(), a)).hint(hint),
+                    );
+                }
+            }
+        }
+    }
+
+    /// Check a default value where it's written.
+    fn default_value(&mut self, d: &mut Expr, want: &Type) {
+        if !constant(d) {
+            self.errors.push(
+                Diag::new(d.span, "a default value must be known before the program runs")
+                    .hint("use a plain value like `10`, `\"text\"`, `none` or `[]`"),
+            );
+            return;
+        }
+        let old = std::mem::replace(&mut self.scopes, vec![HashMap::new()]);
+        let t = self.expr(d, Some(want));
+        self.scopes = old;
+        if !same(want, &t) {
+            self.mismatch(d.span, want, &t);
+        }
+    }
+
+    /// The type of a dictionary, or a message about its key.
+    fn dict_type(&mut self, k: Type, v: Type, span: Span) -> Type {
+        if k == Type::Error || v == Type::Error {
+            return Type::Error;
+        }
+        if !self.can(&k, Limit::Key) {
+            let d = Diag::new(span, format!("a `{}` can't be the key of a dictionary", k));
+            self.errors.push(match &k {
+                Type::Param(n) => d.hint(format!("add the limit: `<{}: Key>`", n)),
+                _ => d.hint("keys are `int` or `str`"),
+            });
+            return Type::Error;
+        }
+        if v == Type::Void {
+            self.err(span, "a dictionary can't hold `void`");
+            return Type::Error;
+        }
+        Type::Dict(Box::new(k), Box::new(v))
+    }
+
+    /// `name<args>` as a type; reports a wrong number of types or a limit.
+    fn named_type(&mut self, n: &str, args: Vec<Type>, span: Span) -> Type {
+        let Some(info) = self.types.get(n) else { return Type::Error };
+        let (is_enum, ps) = (info.is_enum, info.tparams.clone());
+        if !self.visible(n, span) || args.contains(&Type::Error) {
+            return Type::Error;
+        }
+        if args.len() != ps.len() {
+            let names: Vec<String> = ps.iter().map(|p| p.name.clone()).collect();
+            let d = Diag::new(span, format!("the type `{}` is made with {} type(s), but {} were given", n, ps.len(), args.len()));
+            self.errors.push(if ps.is_empty() {
+                d.hint(format!("write just `{}`", n))
+            } else {
+                d.hint(format!("write a type for each name: `{}<{}>`", n, names.join(", ")))
+            });
+            return Type::Error;
+        }
+        self.check_limits(n, &ps, &args, span);
+        if is_enum {
+            Type::Enum(n.to_string(), args)
+        } else {
+            Type::Struct(n.to_string(), args)
         }
     }
 
@@ -703,24 +1066,41 @@ impl Checker {
                 }
                 Type::Result(Box::new(i))
             }
+            TypeExpr::Dict(k, v, s) => {
+                let (kt, vt) = (self.resolve(k), self.resolve(v));
+                self.dict_type(kt, vt, *s)
+            }
+            TypeExpr::Generic(n, args, s) => {
+                let mut ts = Vec::new();
+                for a in args {
+                    let t = self.resolve(a);
+                    if t == Type::Void {
+                        self.err(a.span(), "`void` can't be used here");
+                    }
+                    ts.push(if t == Type::Void { Type::Error } else { t });
+                }
+                if !self.types.contains_key(n) {
+                    let msg = if self.tparams.iter().any(|p| p.name == *n) || lower_name(n) {
+                        format!("the type `{}` isn't made with other types", n)
+                    } else {
+                        format!("unknown type `{}`", n)
+                    };
+                    self.err(*s, msg);
+                    return Type::Error;
+                }
+                self.named_type(n, ts, *s)
+            }
+            TypeExpr::Named(n, _) if n == "self" && self.self_ty.is_some() => self.self_ty.clone().unwrap(),
+            TypeExpr::Named(n, _) if self.tparams.iter().any(|p| p.name == *n) => Type::Param(n.clone()),
             TypeExpr::Named(n, s) => match n.as_str() {
                 "int" => Type::Int,
                 "float" => Type::Float,
                 "bool" => Type::Bool,
                 "str" => Type::Str,
                 "void" => Type::Void,
-                _ => match self.types.get(n).map(|i| i.is_enum) {
-                    Some(is_enum) => {
-                        if !self.visible(n, *s) {
-                            return Type::Error;
-                        }
-                        if is_enum {
-                            Type::Enum(n.clone())
-                        } else {
-                            Type::Struct(n.clone())
-                        }
-                    }
-                    None => {
+                _ => match self.types.contains_key(n) {
+                    true => self.named_type(n, vec![], *s),
+                    false => {
                         let hint = match n.as_str() {
                             "string" | "String" => Some("the string type is `str`"),
                             "i64" | "i32" | "integer" | "long" => Some("the integer type is `int`"),
@@ -728,6 +1108,8 @@ impl Checker {
                             "boolean" => Some("the type is `bool`"),
                             "Option" | "Optional" | "Maybe" => Some("write `?T`, like `?int`"),
                             "Result" => Some("write `!T`, like `!str`"),
+                            "Dict" | "Map" | "dict" | "map" => Some("write `{K: V}`, like `{str: int}`"),
+                            "List" | "Array" | "list" => Some("write `[T]`, like `[int]`"),
                             _ => None,
                         };
                         let mut d = Diag::new(*s, format!("unknown type `{}`", n));
@@ -743,13 +1125,33 @@ impl Checker {
     }
 
     fn check_cycles(&mut self, mods: &[Module]) {
+        // which type names each generic type holds by value: grows until
+        // nothing changes
+        let mut inline: HashMap<String, Vec<bool>> =
+            self.types.iter().map(|(n, i)| (n.clone(), vec![false; i.tparams.len()])).collect();
+        loop {
+            let mut next = inline.clone();
+            for (n, i) in &self.types {
+                let mut held: Vec<&Type> = self.structs.get(n).into_iter().flatten().map(|(_, t)| t).collect();
+                held.extend(self.enums.get(n).into_iter().flatten().flat_map(|(_, ts)| ts));
+                for (k, p) in i.tparams.iter().enumerate() {
+                    if held.iter().any(|t| holds_param(t, &p.name, &inline)) {
+                        next.get_mut(n).unwrap()[k] = true;
+                    }
+                }
+            }
+            if next == inline {
+                break;
+            }
+            inline = next;
+        }
         let mut deps: HashMap<String, (Vec<String>, Span, usize)> = HashMap::new();
         for (mi, m) in mods.iter().enumerate() {
         let prog = &m.prog;
         for s in &prog.structs {
             let mut d = Vec::new();
             for (_, t) in self.structs.get(&s.name).into_iter().flatten() {
-                by_value_names(t, &mut d);
+                by_value_names(t, &inline, &mut d);
             }
             deps.insert(s.name.clone(), (d, s.span, mi));
         }
@@ -757,7 +1159,7 @@ impl Checker {
             let mut d = Vec::new();
             for (_, ts) in self.enums.get(&e.name).into_iter().flatten() {
                 for t in ts {
-                    by_value_names(t, &mut d);
+                    by_value_names(t, &inline, &mut d);
                 }
             }
             deps.insert(e.name.clone(), (d, e.span, mi));
@@ -852,7 +1254,12 @@ impl Checker {
             None => self.err(span, format!("can't {} this", what)),
             Some(n) => {
                 if let Some(v) = self.lookup(n) {
-                    if !v.mutable {
+                    if !v.mutable && n == "self" && self.self_ty.is_some() {
+                        self.errors.push(
+                            Diag::new(span, format!("can't {} `self`: this function takes plain `self`", what))
+                                .hint("write `var self` as its first parameter"),
+                        );
+                    } else if !v.mutable {
                         let n = n.to_string();
                         self.errors.push(
                             Diag::new(span, format!("can't {} `{}`: it was made with `let` (or is a parameter)", what, n))
@@ -884,7 +1291,21 @@ impl Checker {
                 self.declare(name, t, *mutable, *span);
             }
             Stmt::Assign { target, op, value, span } => {
-                let tt = self.expr(target, None);
+                let mut tt = self.expr(target, None);
+                // `ages["Ama"] = 3` puts a value in (0.13)
+                if let ExprKind::Index(b, _) = &target.kind {
+                    if let Type::Dict(_, v) = &b.ty {
+                        tt = (**v).clone();
+                        if *op != AssignOp::Set {
+                            self.errors.push(
+                                Diag::new(*span, "can't use this on a value of a dictionary: it might not be there")
+                                    .hint("write it out: `d[key] = d[key].unwrap_or(0) + 1`"),
+                            );
+                            self.expr(value, Some(&tt));
+                            return;
+                        }
+                    }
+                }
                 let vt = self.expr(value, Some(&tt));
                 self.need_mutable(target, *span, "change");
                 if *op == AssignOp::Set {
@@ -932,11 +1353,25 @@ impl Checker {
                 self.loops -= 1;
                 self.scopes.pop();
             }
-            Stmt::ForEach { var, iter, body, span } => {
+            Stmt::ForEach { var, second, iter, body, span } => {
                 let t = self.expr(iter, None);
+                let mut key = Type::Int; // the position in a list
                 let elem = match t {
                     Type::Array(e) => *e,
-                    Type::Error => Type::Error,
+                    Type::Dict(k, v) => {
+                        if second.is_none() {
+                            self.errors.push(
+                                Diag::new(iter.span, "to loop over a dictionary, name the key and the value")
+                                    .hint("`for key, value in d`, or `for key in d.keys()`"),
+                            );
+                        }
+                        key = *k;
+                        *v
+                    }
+                    Type::Error => {
+                        key = Type::Error;
+                        Type::Error
+                    }
                     Type::Int => {
                         self.errors.push(
                             Diag::new(iter.span, "can't loop over a single `int`")
@@ -957,7 +1392,18 @@ impl Checker {
                     }
                 };
                 self.scopes.push(HashMap::new());
-                self.declare(var, elem, false, *span);
+                // `_` for the one you don't need
+                match second {
+                    None => self.declare(var, elem, false, *span),
+                    Some((n, s)) => {
+                        if var != "_" {
+                            self.declare(var, key, false, *span);
+                        }
+                        if n != "_" {
+                            self.declare(n, elem, false, *s);
+                        }
+                    }
+                }
                 self.loops += 1;
                 self.block(body, false);
                 self.loops -= 1;
@@ -996,7 +1442,7 @@ impl Checker {
         let mut covered: HashSet<String> = HashSet::new();
         let mut wildcard = false;
         let all: Vec<String> = match &t {
-            Type::Enum(n) => self.enums[n].iter().map(|(v, _)| v.clone()).collect(),
+            Type::Enum(n, _) => self.enums[n].iter().map(|(v, _)| v.clone()).collect(),
             Type::Maybe(_) => vec!["some".into(), "none".into()],
             Type::Result(_) => vec!["ok".into(), "err".into()],
             // numbers and text can't all be listed: `_` is required
@@ -1053,7 +1499,7 @@ impl Checker {
                     }
                     Some("some".into())
                 }
-                (Pattern::Case { qual, name, binds: b }, Type::Enum(en)) => {
+                (Pattern::Case { qual, name, binds: b }, Type::Enum(en, targs)) => {
                     if let Some(q) = qual {
                         if q != en {
                             self.err(arm.span, format!("this is a `{}`, not a `{}`", en, q));
@@ -1074,8 +1520,9 @@ impl Checker {
                                     d.hint("use `_` for values you don't need")
                                 });
                             } else if let Some(b) = b {
+                                let tb = self.bindings(en, targs);
                                 for ((bn, bs), pt) in b.iter().zip(payload) {
-                                    binds.push((bn.clone(), pt, *bs));
+                                    binds.push((bn.clone(), subst(&pt, &tb), *bs));
                                 }
                             }
                             Some(name.clone())
@@ -1086,7 +1533,7 @@ impl Checker {
                     self.err(arm.span, "a `?` value is matched with `some(x)` and `none`");
                     None
                 }
-                (_, Type::Enum(en)) => {
+                (_, Type::Enum(en, _)) => {
                     let en = en.clone();
                     self.err(arm.span, format!("`none` isn't a variant of `{}`", en));
                     None
@@ -1189,9 +1636,93 @@ impl Checker {
     }
 
     fn expr(&mut self, e: &mut Expr, expected: Option<&Type>) -> Type {
+        // a value a function is called on, or a default value, may have
+        // been checked already: once is enough
+        if e.ty != Type::Unknown {
+            return e.ty.clone();
+        }
         let t = self.expr_inner(e, expected);
         e.ty = t.clone();
         t
+    }
+
+    /// What the type names of the type `n` stand for in `n<args>`.
+    fn bindings(&self, n: &str, args: &[Type]) -> HashMap<String, Type> {
+        self.types.get(n).map(|i| i.tparams.iter().map(|p| p.name.clone()).zip(args.iter().cloned()).collect()).unwrap_or_default()
+    }
+
+    /// Check values against types that may hold type names, learning what
+    /// those are (0.13): first from the values, then from `ret` and what's
+    /// expected here, last the values that need to be told their type.
+    fn fit(
+        &mut self,
+        values: &mut [(&mut Expr, Type)],
+        b: &mut HashMap<String, Type>,
+        ret: &Type,
+        expected: Option<&Type>,
+        wrong: &mut dyn FnMut(&mut Checker, usize, Span, &Type, &Type),
+    ) {
+        for late in [false, true] {
+            for (i, (v, p)) in values.iter_mut().enumerate() {
+                let done = v.ty != Type::Unknown;
+                if done || (!late && needs_context(v) && !known(p, b)) {
+                    continue;
+                }
+                let want = known(p, b).then(|| subst(p, b));
+                let got = self.expr(v, want.as_ref());
+                if got == Type::Void {
+                    self.err(v.span, "this doesn't produce a value");
+                    v.ty = Type::Error;
+                    continue;
+                }
+                learn(p, &got, b);
+                let want = subst(p, b);
+                if known(p, b) && !same(&want, &got) || !known(p, b) && !fits_shape(p, &got) {
+                    wrong(self, i, v.span, &want, &got);
+                }
+            }
+            if let (false, Some(e)) = (late, expected) {
+                learn(ret, e, b);
+            }
+        }
+    }
+
+    /// The types learned, in order; reports the ones still not known.
+    fn learned(&mut self, what: &str, ps: &[TypeParam], b: &HashMap<String, Type>, span: Span, before: usize) -> Vec<Type> {
+        let mut out = Vec::new();
+        for p in ps {
+            match b.get(&p.name) {
+                Some(t) => out.push(t.clone()),
+                None => {
+                    if self.errors.len() == before {
+                        self.errors.push(
+                            Diag::new(span, format!("can't tell what type `{}` is for `{}` here", p.name, what))
+                                .hint("write the type of the variable: `var s: Stack<int> = ...`"),
+                        );
+                    }
+                    out.push(Type::Error);
+                }
+            }
+        }
+        if !out.contains(&Type::Error) {
+            self.check_limits(what, ps, &out, span);
+        }
+        out
+    }
+
+    /// Types written after a name (`Stack<int>`) as bindings for `n`.
+    fn given_types(&mut self, n: &str, given: &[TypeExpr], span: Span) -> HashMap<String, Type> {
+        if given.is_empty() {
+            return HashMap::new();
+        }
+        match self.resolve(&TypeExpr::Generic(n.to_string(), given.to_vec(), span)) {
+            Type::Struct(_, a) | Type::Enum(_, a) => self.bindings(n, &a),
+            // already reported: matches anything
+            _ => {
+                let ps = self.types.get(n).map(|i| i.tparams.clone()).unwrap_or_default();
+                ps.into_iter().map(|p| (p.name, Type::Error)).collect()
+            }
+        }
     }
 
     fn plain_enum(&self, n: &str) -> bool {
@@ -1200,7 +1731,66 @@ impl Checker {
 
     fn expr_inner(&mut self, e: &mut Expr, expected: Option<&Type>) -> Type {
         let span = e.span;
+        if let ExprKind::Call(name, args) = &mut e.kind {
+            // `team.add(...)` on a value, unless `team` is a module with
+            // that function (what it meant before 0.13)
+            if let Some((v, f)) = name.split_once('.') {
+                let module = self.mod_names.iter().position(|m| m == v).is_some_and(|mi| {
+                    mi != 0 && self.uses[self.cur].contains(&mi) && self.fns.contains_key(&canonical(v, f))
+                });
+                if !module && self.lookup(v).is_some() {
+                    let on = Expr::new(ExprKind::Var(v.to_string()), span);
+                    e.kind = ExprKind::Method(Box::new(on), f.to_string(), std::mem::take(args));
+                }
+            }
+        }
+        if matches!(e.kind, ExprKind::Method(..) | ExprKind::TypeCall(..)) {
+            return self.method(e, expected);
+        }
+        let given = std::mem::take(&mut e.given);
         match &mut e.kind {
+            ExprKind::Method(..) | ExprKind::TypeCall(..) => unreachable!("handled above"),
+            ExprKind::Named(n, x) => {
+                self.expr(x, None);
+                let d = Diag::new(span, format!("`{}:` isn't expected here", n));
+                self.errors.push(d.hint("values get names only in calls to functions written in NexaLang"));
+                Type::Error
+            }
+            ExprKind::Dict(items) => {
+                let (mut k, mut v) = match expected {
+                    Some(Type::Dict(k, v)) => (Some((**k).clone()), Some((**v).clone())),
+                    _ => (None, None),
+                };
+                if items.is_empty() {
+                    return match (k, v) {
+                        (Some(k), Some(v)) => Type::Dict(Box::new(k), Box::new(v)),
+                        _ => {
+                            self.errors.push(
+                                Diag::new(span, "can't tell what type this empty dictionary holds")
+                                    .hint("write the type: `var ages: {str: int} = {}`"),
+                            );
+                            Type::Error
+                        }
+                    };
+                }
+                for (ke, ve) in items.iter_mut() {
+                    for (x, want, what) in [(ke, &mut k, "key"), (ve, &mut v, "value")] {
+                        let t = self.expr(x, want.as_ref());
+                        if t == Type::Void {
+                            self.err(x.span, "this doesn't produce a value");
+                            continue;
+                        }
+                        match want {
+                            None => *want = Some(t),
+                            Some(w) if !same(w, &t) => {
+                                self.err(x.span, format!("every {} in a dictionary has the same type: expected `{}`, but this is `{}`", what, w, t))
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                self.dict_type(k.unwrap_or(Type::Error), v.unwrap_or(Type::Error), span)
+            }
             ExprKind::Int(_) => Type::Int,
             ExprKind::Float(_) => Type::Float,
             ExprKind::Bool(_) => Type::Bool,
@@ -1208,8 +1798,13 @@ impl Checker {
                 for p in pieces.iter_mut() {
                     if let StrPiece::Expr(x) = p {
                         let t = self.expr(x, None);
-                        if !printable(&t) {
-                            self.err(x.span, format!("a `{}` can't be put in a string", t));
+                        if !self.can(&t, Limit::Text) {
+                            let d = Diag::new(x.span, format!("a `{}` can't be put in a string", t));
+                            self.errors.push(match &t {
+                                Type::Param(n) => d.hint(format!("add the limit: `<{}: Text>`", n)),
+                                Type::Maybe(_) => d.hint("it might be `none`; use `match` or `.unwrap_or(...)` first"),
+                                _ => d,
+                            });
                         }
                     }
                 }
@@ -1289,6 +1884,7 @@ impl Checker {
                     }
                     return Type::Error;
                 };
+                let payload = payload.clone();
                 match args {
                     None if !payload.is_empty() => {
                         self.err(span, format!("`{}.{}` needs {} value(s): `{}.{}(...)`", en, vn, payload.len(), en, vn));
@@ -1298,23 +1894,30 @@ impl Checker {
                             Diag::new(span, format!("`{}.{}` holds no values", en, vn)).hint(format!("write `{}.{}`", en, vn)),
                         );
                     }
-                    Some(a) => {
-                        if a.len() != payload.len() {
-                            self.err(span, format!("`{}.{}` holds {} value(s), but {} were given", en, vn, payload.len(), a.len()));
-                        }
-                        for (i, x) in a.iter_mut().enumerate() {
-                            let want = payload.get(i);
-                            let t = self.expr(x, want);
-                            if let Some(w) = want {
-                                if !same(w, &t) {
-                                    self.mismatch(x.span, w, &t);
-                                }
-                            }
+                    Some(a) if a.len() != payload.len() => {
+                        self.err(span, format!("`{}.{}` holds {} value(s), but {} were given", en, vn, payload.len(), a.len()));
+                    }
+                    _ => {}
+                }
+                let ps = self.types[en.as_str()].tparams.clone();
+                let before = self.errors.len();
+                let mut b = self.given_types(en, &given, span);
+                let made = Type::Enum(en.clone(), ps.iter().map(|p| Type::Param(p.name.clone())).collect());
+                if let Some(x) = expected {
+                    learn(&made, x, &mut b);
+                }
+                let mut values = Vec::new();
+                for (i, x) in args.iter_mut().flatten().enumerate() {
+                    match payload.get(i) {
+                        Some(p) => values.push((x, p.clone())),
+                        None => {
+                            self.expr(x, None);
                         }
                     }
-                    None => {}
                 }
-                Type::Enum(en.clone())
+                self.fit(&mut values, &mut b, &made, expected, &mut |c, _, s, w, g| c.mismatch(s, w, g));
+                let targs = self.learned(en, &ps, &b, span, before);
+                Type::Enum(en.clone(), targs)
             }
             ExprKind::Unary(op, x) => {
                 let op = *op;
@@ -1359,15 +1962,15 @@ impl Checker {
                             self.errors.push(d);
                         } else {
                             let ordered = matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge);
-                            let ok = match &lt {
-                                Type::Int | Type::Float | Type::Str => true,
-                                Type::Bool => !ordered,
-                                Type::Enum(n) => !ordered && self.plain_enum(n),
-                                _ => false,
-                            };
-                            if !ok {
+                            let ok = self.can(&lt, if ordered { Limit::Ordered } else { Limit::Equal });
+                            if let (false, Type::Param(n)) = (ok, &lt) {
+                                self.errors.push(
+                                    Diag::new(span, format!("`{}` can be any type, so `{}` can't be used on it", n, op.symbol()))
+                                        .hint(format!("add the limit: `<{}: {}>`", n, if ordered { "Ordered" } else { "Equal" })),
+                                );
+                            } else if !ok {
                                 let mut d = Diag::new(span, format!("`{}` can't be used on `{}`", op.symbol(), lt));
-                                if matches!(lt, Type::Enum(_) | Type::Maybe(_)) && !ordered {
+                                if matches!(lt, Type::Enum(..) | Type::Maybe(_)) && !ordered {
                                     d = d.hint("use `match` to look inside it");
                                 }
                                 self.errors.push(d);
@@ -1386,13 +1989,19 @@ impl Checker {
                 let bt = self.expr(b, None);
                 match &bt {
                     Type::Error => Type::Error,
-                    Type::Struct(sn) => {
+                    Type::Struct(sn, sa) => {
                         let found = self.structs.get(sn).and_then(|fs| fs.iter().find(|(n, _)| n == f)).map(|(_, t)| t.clone());
                         match found {
-                            Some(t) => t,
+                            Some(t) if sa.is_empty() => t,
+                            Some(t) => subst(&t, &self.bindings(sn, sa)),
                             None => {
                                 let f = f.clone();
-                                self.err(span, format!("`{}` has no field `{}`", bt, f));
+                                let d = Diag::new(span, format!("`{}` has no field `{}`", bt, f));
+                                self.errors.push(if self.method_key(&bt, &f).is_some() {
+                                    d.hint(format!("`{}` is a function; call it with `.{}(...)`", f, f))
+                                } else {
+                                    d
+                                });
                                 Type::Error
                             }
                         }
@@ -1409,6 +2018,14 @@ impl Checker {
             }
             ExprKind::Index(b, i) => {
                 let bt = self.expr(b, None);
+                if let Type::Dict(k, v) = &bt {
+                    let it = self.expr(i, Some(k));
+                    if !same(k, &it) {
+                        self.err(i.span, format!("the keys of this dictionary are `{}`, but this is `{}`", k, it));
+                    }
+                    // the value might not be there
+                    return Type::Maybe(v.clone());
+                }
                 let it = self.expr(i, Some(&Type::Int));
                 if !same(&it, &Type::Int) {
                     self.err(i.span, format!("a list position must be an `int`, but this is `{}`", it));
@@ -1483,39 +2100,271 @@ impl Checker {
                         return Type::Error;
                     }
                 };
-                let mut given = HashSet::new();
+                let ps = self.types[name.as_str()].tparams.clone();
+                let before = self.errors.len();
+                let mut b = self.given_types(name, &given, span);
+                let made = Type::Struct(name.clone(), ps.iter().map(|p| Type::Param(p.name.clone())).collect());
+                if let Some(x) = expected {
+                    learn(&made, x, &mut b);
+                }
+                let mut seen = HashSet::new();
+                let mut values = Vec::new();
+                let mut names = Vec::new();
                 for (fname, v, fspan) in fields.iter_mut() {
-                    let want = def.iter().find(|(n, _)| n == fname).map(|(_, t)| t.clone());
-                    let t = self.expr(v, want.as_ref());
-                    if !given.insert(fname.clone()) {
+                    if !seen.insert(fname.clone()) {
                         self.err(*fspan, format!("field `{}` is given twice", fname));
                     }
-                    match want {
-                        None => self.err(*fspan, format!("`{}` has no field `{}`", name, fname)),
-                        Some(w) => {
-                            if !same(&w, &t) {
-                                self.err(v.span, format!("field `{}` is `{}`, but this is `{}`", fname, w, t));
-                            }
+                    match def.iter().find(|(n, _)| n == fname) {
+                        None => {
+                            self.expr(v, None);
+                            self.err(*fspan, format!("`{}` has no field `{}`", name, fname));
+                        }
+                        Some((_, t)) => {
+                            values.push((v, t.clone()));
+                            names.push(fname.clone());
                         }
                     }
                 }
-                let missing: Vec<String> = def.iter().filter(|(n, _)| !given.contains(n)).map(|(n, _)| format!("`{}`", n)).collect();
+                self.fit(&mut values, &mut b, &made, expected, &mut |c, i, s, w, g| {
+                    c.err(s, format!("field `{}` is `{}`, but this is `{}`", names[i], w, g))
+                });
+                // fields that aren't given and have a default value (0.13)
+                let mut missing = Vec::new();
+                for (n, _) in def.iter().filter(|(n, _)| !seen.contains(n)) {
+                    match self.defaults.get(&(name.clone(), n.clone())) {
+                        Some(d) => {
+                            let mut d = d.clone();
+                            fill_types(&mut d, &b);
+                            fields.push((n.clone(), d, span));
+                        }
+                        None => missing.push(format!("`{}`", n)),
+                    }
+                }
                 if !missing.is_empty() {
                     self.err(span, format!("missing field(s) {} for `{}`", missing.join(", "), name));
                 }
-                Type::Struct(name.clone())
+                let targs = self.learned(name, &ps, &b, span, before);
+                Type::Struct(name.clone(), targs)
             }
             ExprKind::Call(name, args) => {
                 let n = name.clone();
                 self.last_call = None;
                 let t = self.call(&n, args, span, expected);
                 // user functions get their canonical name (`module.f`)
-                if let Some(k) = self.last_call.take() {
+                if let Some((k, targs)) = self.last_call.take() {
                     *name = k;
+                    e.targs = targs;
                 }
                 t
             }
         }
+    }
+
+    /// The function `f` of the type of this value, if it has one.
+    fn method_key(&self, t: &Type, f: &str) -> Option<String> {
+        let (Type::Struct(n, _) | Type::Enum(n, _)) = t else { return None };
+        let key = canonical(&self.mod_names[self.types.get(n)?.module], &format!("{}::{}", n, f));
+        self.fns.contains_key(&key).then_some(key)
+    }
+
+    /// `value.f(args)` and `Type.f(args)` (0.13): found by the type, then
+    /// turned into a plain `Call` with the value as its first argument.
+    fn method(&mut self, e: &mut Expr, expected: Option<&Type>) -> Type {
+        let span = e.span;
+        let kind = std::mem::replace(&mut e.kind, ExprKind::NoneLit);
+        let given = std::mem::take(&mut e.given);
+        let fail = |c: &mut Checker, mut args: Vec<Expr>, d: Option<Diag>| {
+            for a in args.iter_mut() {
+                let v = if let ExprKind::Named(_, v) = &mut a.kind { v } else { a };
+                c.expr(v, None);
+            }
+            c.errors.extend(d);
+            Type::Error
+        };
+        let (key, mut args, b, what) = match kind {
+            ExprKind::TypeCall(tn, f, args) => {
+                if !self.types.contains_key(&tn) {
+                    let d = Diag::new(span, format!("unknown type `{}`", tn));
+                    return fail(self, args, Some(d));
+                }
+                if !self.visible(&tn, span) {
+                    return fail(self, args, None);
+                }
+                let t = Type::Struct(tn.clone(), vec![]);
+                let Some(key) = self.method_key(&t, &f) else {
+                    let d = Diag::new(span, format!("`{}` has no function `{}`", tn, f));
+                    return fail(self, args, Some(d));
+                };
+                if self.fns[&key].has_self {
+                    let d = Diag::new(span, format!("the function `{}` is called on a value of `{}`, not on the type", f, tn))
+                        .hint(format!("write `value.{}(...)`", f));
+                    return fail(self, args, Some(d));
+                }
+                let b = self.given_types(&tn, &given, span);
+                (key, args, b, format!("{}.{}", tn, f))
+            }
+            ExprKind::Method(mut on, f, mut args) => {
+                let t = self.expr(&mut on, None);
+                if t == Type::Error {
+                    return fail(self, args, None);
+                }
+                if let Some(name) = builtin_method(&t, &f) {
+                    if changes_first(&name) && root_var(&on).is_none() {
+                        let d = Diag::new(on.span, format!("can't `{}` to this: it isn't a variable", f));
+                        return fail(self, args, Some(d));
+                    }
+                    args.insert(0, *on);
+                    let r = self.call(&name, &mut args, span, expected);
+                    e.kind = ExprKind::Call(name, args);
+                    return r;
+                }
+                let Some(key) = self.method_key(&t, &f) else {
+                    let mut d = Diag::new(span, format!("a `{}` has no function `{}`", t, f));
+                    if self.fns.contains_key(&canonical(&self.mod_names[self.cur], &f)) {
+                        d = d.hint(format!("write `{}(value)`: it isn't inside the type", f));
+                    } else if matches!(f.as_str(), "length" | "size" | "count") {
+                        d = d.hint("use `.len()`");
+                    } else if matches!((f.as_str(), &t), ("append" | "add", Type::Array(_))) {
+                        d = d.hint("use `.push(value)`");
+                    } else if matches!((f.as_str(), &t), ("get", Type::Dict(..))) {
+                        d = d.hint("use `d[key]`");
+                    }
+                    return fail(self, args, Some(d));
+                };
+                let info = &self.fns[&key];
+                if !info.has_self {
+                    let d = Diag::new(span, format!("the function `{}` belongs to the type, not to a value", f))
+                        .hint(format!("write `{}.{}(...)`, or give it `self` as its first parameter", t, f));
+                    return fail(self, args, Some(d));
+                }
+                if info.sig.changes_self {
+                    self.need_mutable(&on, span, &format!("call `{}` on", f));
+                }
+                args.insert(0, *on);
+                (key, args, HashMap::new(), f)
+            }
+            _ => unreachable!(),
+        };
+        let info = &self.fns[&key];
+        if !info.public && info.module != self.cur {
+            let m = self.where_is(info.module);
+            self.errors.push(Diag::new(span, format!("`{}` is private to {}", what, m)).hint("mark it `pub` there to share it"));
+        }
+        let r = self.user_call(&key, &what, &mut args, span, expected, b);
+        if let Some((k, targs)) = self.last_call.take() {
+            e.kind = ExprKind::Call(k, args);
+            e.targs = targs;
+        }
+        r
+    }
+
+    /// Put values with names and default values in their places (0.13).
+    /// Returns false (after reporting) when they don't fit.
+    fn place_args(&mut self, key: &str, what: &str, args: &mut Vec<Expr>, span: Span) -> bool {
+        let info = &self.fns[key];
+        let params = info.params.clone();
+        let hidden = usize::from(info.has_self);
+        let plain = !params.iter().any(|p| p.default.is_some()) && !args.iter().any(|a| matches!(a.kind, ExprKind::Named(..)));
+        if plain || args.len() > params.len() {
+            if args.len() != params.len() {
+                self.err(
+                    span,
+                    format!("`{}` takes {} value(s), but {} were given", what, params.len() - hidden, args.len().saturating_sub(hidden)),
+                );
+                return false;
+            }
+            return true;
+        }
+        let mut out: Vec<Expr> = Vec::new();
+        let mut given = std::mem::take(args).into_iter().peekable();
+        let mut ok = true;
+        for p in &params {
+            let here = match given.peek() {
+                None => false,
+                Some(Expr { kind: ExprKind::Named(n, _), .. }) => *n == p.name,
+                Some(_) => true,
+            };
+            if here {
+                let a = given.next().unwrap();
+                out.push(match a.kind {
+                    ExprKind::Named(_, v) => *v,
+                    _ => a,
+                });
+            } else if let Some(d) = &p.default {
+                out.push(d.clone());
+            } else {
+                // given further on, it's an order mistake (reported below)
+                let later = |a: &Expr| matches!(&a.kind, ExprKind::Named(n, _) if *n == p.name);
+                if !given.clone().any(|a| later(&a)) {
+                    self.err(span, format!("`{}` needs a value for `{}`", what, p.name));
+                    ok = false;
+                }
+                break;
+            }
+        }
+        for a in given {
+            if let (true, ExprKind::Named(n, _)) = (ok, &a.kind) {
+                let d = Diag::new(a.span, if params.iter().any(|p| p.name == *n) {
+                    format!("the value `{}:` is in the wrong place or given twice", n)
+                } else {
+                    format!("`{}` takes no value named `{}`", what, n)
+                });
+                let names: Vec<&str> = params.iter().skip(hidden).map(|p| p.name.as_str()).collect();
+                self.errors.push(d.hint(format!("the order is: {}", names.join(", "))));
+                ok = false;
+            }
+            out.push(a);
+        }
+        *args = out;
+        ok
+    }
+
+    /// A call to a function written in NexaLang, found already.
+    fn user_call(
+        &mut self,
+        key: &str,
+        what: &str,
+        args: &mut Vec<Expr>,
+        span: Span,
+        expected: Option<&Type>,
+        mut b: HashMap<String, Type>,
+    ) -> Type {
+        let sig = self.fns[key].sig.clone();
+        let ps = self.fns[key].tparams.clone();
+        let before = self.errors.len();
+        if !self.place_args(key, what, args, span) {
+            for (i, a) in args.iter_mut().enumerate() {
+                let v = if let ExprKind::Named(_, v) = &mut a.kind { v } else { a };
+                if v.ty == Type::Unknown {
+                    let want = sig.params.get(i).filter(|_| ps.is_empty());
+                    self.expr(v, want);
+                }
+            }
+            self.last_call = Some((key.to_string(), vec![]));
+            return if ps.is_empty() { sig.ret } else { Type::Error };
+        }
+        // values filled in from defaults were checked where they're written
+        let mut values = Vec::new();
+        let mut filled = Vec::new();
+        let on_value = self.fns[key].has_self;
+        for (i, (a, p)) in args.iter_mut().zip(&sig.params).enumerate() {
+            if a.ty == Type::Unknown {
+                values.push((a, p.clone()));
+            } else if i == 0 && on_value {
+                // the value it's called on, checked by `method`
+                learn(p, &a.ty, &mut b);
+            } else {
+                filled.push(a);
+            }
+        }
+        self.fit(&mut values, &mut b, &sig.ret, expected, &mut |c, _, s, w, g| c.mismatch(s, w, g));
+        for a in filled {
+            fill_types(a, &b);
+        }
+        let targs = self.learned(what, &ps, &b, span, before);
+        // set last, after the arguments (which may hold calls of their own)
+        self.last_call = Some((key.to_string(), targs));
+        subst(&sig.ret, &b)
     }
 
     /// Canonical key for a call to `name` (`f` or `module.f`) from the
@@ -1549,7 +2398,7 @@ impl Checker {
         }
     }
 
-    fn call(&mut self, name: &str, args: &mut [Expr], span: Span, expected: Option<&Type>) -> Type {
+    fn call(&mut self, name: &str, args: &mut Vec<Expr>, span: Span, expected: Option<&Type>) -> Type {
         let arity = |c: &mut Checker, n: usize| -> bool {
             if args.len() != n {
                 c.err(span, format!("`{}` takes {} value(s), but {} were given", name, n, args.len()));
@@ -1592,10 +2441,12 @@ impl Checker {
                     return if name == "print" { Type::Void } else { Type::Error };
                 }
                 let t = self.expr(&mut args[0], None);
-                if !printable(&t) {
+                if !self.can(&t, Limit::Text) {
                     let mut d = Diag::new(args[0].span, format!("a `{}` can't be turned into text", t));
                     if matches!(t, Type::Maybe(_)) {
                         d = d.hint("it might be `none`; use `match` or `unwrap_or` first");
+                    } else if let Type::Param(n) = &t {
+                        d = d.hint(format!("add the limit: `<{}: Text>`", n));
                     }
                     self.errors.push(d);
                 }
@@ -1606,7 +2457,7 @@ impl Checker {
                     return Type::Int;
                 }
                 let t = self.expr(&mut args[0], None);
-                if !matches!(t, Type::Str | Type::Array(_) | Type::Error) {
+                if !matches!(t, Type::Str | Type::Array(_) | Type::Dict(..) | Type::Error) {
                     self.err(args[0].span, format!("`len` works on a list or a `str`, not a `{}`", t));
                 }
                 Type::Int
@@ -1728,6 +2579,32 @@ impl Checker {
                     elem
                 }
             }
+            "@has" | "@remove" => {
+                let shown = &name[1..];
+                if args.len() != 2 {
+                    self.err(span, format!("`{}` takes 1 value(s), but {} were given", shown, args.len() - 1));
+                    return Type::Bool;
+                }
+                let Type::Dict(k, _) = self.expr(&mut args[0], None) else { return Type::Error };
+                if name == "@remove" {
+                    let on = args[0].clone();
+                    self.need_mutable(&on, span, "call `remove` on");
+                }
+                let t = self.expr(&mut args[1], Some(&k));
+                if !same(&k, &t) {
+                    self.err(args[1].span, format!("the keys of this dictionary are `{}`, but this is `{}`", k, t));
+                }
+                Type::Bool
+            }
+            "@keys" | "@values" => {
+                if args.len() != 1 {
+                    self.err(span, format!("`{}` takes 0 value(s), but {} were given", &name[1..], args.len() - 1));
+                }
+                match self.expr(&mut args[0], None) {
+                    Type::Dict(k, v) => Type::Array(if name == "@keys" { k } else { v }),
+                    _ => Type::Error,
+                }
+            }
             _ => {
                 let key = match self.resolve_fn(name, span) {
                     Ok(k) => k,
@@ -1738,47 +2615,48 @@ impl Checker {
                         return Type::Error;
                     }
                 };
-                let sig = match self.fns.get(&key) {
-                    Some(s) => s.sig.clone(),
-                    None => {
-                        let d = Diag::new(span, format!("unknown function `{}`", name));
-                        self.errors.push(match name {
-                            "println" | "printf" | "echo" | "puts" => d.hint("use `print(...)`"),
-                            "length" | "size" | "count" => d.hint("use `len(...)`"),
-                            "append" | "add" => d.hint("use `push(list, value)`"),
-                            "str" | "string" => d.hint("use `to_str(...)`"),
-                            "int" => d.hint("use `to_int(...)` or `parse_int(text)`"),
-                            "float" => d.hint("use `to_float(...)` or `parse_float(text)`"),
-                            "substr" | "substring" => d.hint("use `slice(text, start, end)`"),
-                            "index_of" | "indexOf" => d.hint("use `find(text, part)`"),
-                            "input" => d.hint("use `read_line()`"),
-                            "upper" => d.hint("use `to_upper(text)`"),
-                            "lower" => d.hint("use `to_lower(text)`"),
-                            _ => d,
-                        });
-                        for a in args.iter_mut() {
-                            self.expr(a, None);
+                if !self.fns.contains_key(&key) {
+                    let d = Diag::new(span, format!("unknown function `{}`", name));
+                    self.errors.push(match name {
+                        _ if self.self_ty.as_ref().is_some_and(|t| self.method_key(t, name).is_some()) => {
+                            d.hint(format!("write `self.{}(...)`", name))
                         }
-                        return Type::Error;
+                        "println" | "printf" | "echo" | "puts" => d.hint("use `print(...)`"),
+                        "length" | "size" | "count" => d.hint("use `len(...)`"),
+                        "append" | "add" => d.hint("use `push(list, value)`"),
+                        "str" | "string" => d.hint("use `to_str(...)`"),
+                        "int" => d.hint("use `to_int(...)` or `parse_int(text)`"),
+                        "float" => d.hint("use `to_float(...)` or `parse_float(text)`"),
+                        "substr" | "substring" => d.hint("use `slice(text, start, end)`"),
+                        "index_of" | "indexOf" => d.hint("use `find(text, part)`"),
+                        "input" => d.hint("use `read_line()`"),
+                        "upper" => d.hint("use `to_upper(text)`"),
+                        "lower" => d.hint("use `to_lower(text)`"),
+                        _ => d,
+                    });
+                    for a in args.iter_mut() {
+                        self.expr(a, None);
                     }
-                };
-                if args.len() != sig.params.len() {
-                    self.err(span, format!("`{}` takes {} value(s), but {} were given", name, sig.params.len(), args.len()));
+                    return Type::Error;
                 }
-                for (i, a) in args.iter_mut().enumerate() {
-                    let want = sig.params.get(i);
-                    let t = self.expr(a, want);
-                    if let Some(w) = want {
-                        if !same(w, &t) {
-                            self.mismatch(a.span, w, &t);
-                        }
-                    }
-                }
-                // set last, after the arguments (which may hold calls of their own)
-                self.last_call = Some(key);
-                sig.ret
+                self.user_call(&key, name, args, span, expected, HashMap::new())
             }
         }
+    }
+}
+
+/// Put the learned types into a default value, checked where it was
+/// written.
+fn fill_types(e: &mut Expr, b: &HashMap<String, Type>) {
+    e.ty = subst(&e.ty, b);
+    match &mut e.kind {
+        ExprKind::Array(v) | ExprKind::Call(_, v) | ExprKind::Variant(_, _, Some(v)) => v.iter_mut().for_each(|x| fill_types(x, b)),
+        ExprKind::Dict(v) => v.iter_mut().for_each(|(k, x)| {
+            fill_types(k, b);
+            fill_types(x, b);
+        }),
+        ExprKind::StructLit(_, f) => f.iter_mut().for_each(|(_, x, _)| fill_types(x, b)),
+        _ => {}
     }
 }
 

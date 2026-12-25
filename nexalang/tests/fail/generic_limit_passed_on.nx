@@ -1,0 +1,12 @@
+// error: needs a type that is `Text`, but `U` isn't
+fn shown<T: Text>(x: T) -> str {
+    return "{x}"
+}
+
+fn both<U>(x: U) -> str {
+    return shown(x)
+}
+
+fn main() {
+    print(both(1))
+}

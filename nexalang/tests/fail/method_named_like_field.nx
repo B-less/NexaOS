@@ -1,0 +1,12 @@
+// error: the same name as a field
+struct C {
+    n: int
+
+    fn n(self) -> int {
+        return 1
+    }
+}
+
+fn main() {
+    print(C { n: 1 }.n)
+}

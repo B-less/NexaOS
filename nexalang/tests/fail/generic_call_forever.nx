@@ -1,0 +1,10 @@
+// error: needs more and more types
+fn deep<T>(x: T, n: int) {
+    if n > 0 {
+        deep([x], n - 1)
+    }
+}
+
+fn main() {
+    deep(1, 2)
+}

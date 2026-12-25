@@ -1,0 +1,12 @@
+// error: is called on a value of `C`
+struct C {
+    n: int
+
+    fn get(self) -> int {
+        return self.n
+    }
+}
+
+fn main() {
+    print(C.get())
+}

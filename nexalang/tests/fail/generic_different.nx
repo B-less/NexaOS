@@ -1,0 +1,11 @@
+// error: expected `Stack<int>`, but this is `Stack<str>`
+struct Stack<T> {
+    items: [T]
+}
+
+fn f(s: Stack<int>) { }
+
+fn main() {
+    let words = Stack { items: ["a"] }
+    f(words)
+}

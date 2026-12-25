@@ -1,0 +1,8 @@
+// error: add the limit: `<T: Ordered>`
+fn larger<T>(a: T, b: T) -> bool {
+    return a > b
+}
+
+fn main() {
+    print(larger(1, 2))
+}

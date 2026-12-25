@@ -19,6 +19,7 @@ mod fmt;
 mod json;
 mod lsp;
 mod lexer;
+mod mono;
 mod parser;
 
 use std::path::{Path, PathBuf};
@@ -191,6 +192,7 @@ pub fn compile_source(main_path: &Path, main_src: Option<String>, lines: bool) -
     }
     check_cycles(&mods)?;
     let checked = checker::check(&mut mods).map_err(|ds| render_all(&ds, &mods))?;
+    let checked = mono::expand(&mut mods, checked).map_err(|d| render_all(&[d], &mods))?;
     Ok(Compiled { c: codegen::generate(&mods, &checked, lines), gtk: codegen::uses_ui(&mods), source: codegen::uses_editor(&mods), net: codegen::uses_network(&mods), web: codegen::uses_web(&mods) })
 }
 
@@ -393,6 +395,16 @@ fn build_c(prog: &Compiled, out: &Path, check_memory: bool, ship: bool) -> bool 
 }
 
 fn main() {
+    // A program can be nested 200 levels deep (parser::MAX_DEPTH), each a
+    // dozen calls in the compiler: more room than the main thread has on
+    // every system. Only what's used takes memory.
+    let work = std::thread::Builder::new().stack_size(256 << 20).spawn(command);
+    if work.expect("can't start a thread").join().is_err() {
+        exit(101);
+    }
+}
+
+fn command() {
     // Arguments meant for the program are passed on untouched (they may not
     // be UTF-8); nexac's own arguments are read as text.
     let raw: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();

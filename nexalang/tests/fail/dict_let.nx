@@ -1,0 +1,5 @@
+// error: it was made with `let`
+fn main() {
+    let d = {"a": 1}
+    d["b"] = 2
+}

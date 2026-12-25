@@ -1,6 +1,6 @@
 # NexaLang: the programming language of NexaOS
 
-Started 2026-11-16. Current version **0.12** (compiler `nexac`, in `nexalang/`).
+Started 2026-11-16. Current version **0.13** (compiler `nexac`, in `nexalang/`).
 
 NexaLang is a small, safe, readable language for writing NexaOS programs.
 The compiler `nexac` (Rust, no dependencies) turns a `.nx` file into C11
@@ -261,13 +261,18 @@ and for the compiler itself.
 | **`nexac build` strips the program** (0.10) | What you hand out shouldn't carry your function names or the build machine's paths, and needn't: runtime errors come from the runtime's own file-and-line table. `nexac run` and `--check-memory` keep the symbols (debuggers, sanitizers), as does `NEXAC_KEEP_SYMBOLS=1`. The `.nx` file's name (not its folder) stays in, for those error messages | Leaving symbols in (easier to read back); obfuscation (security by obscurity, and harder to debug real crashes) |
 | **`NEXALANG_TEST_CA` for tests** (0.10) | The tests need a local HTTPS server with its own certificate. Like `NEXA_BROKER_SOCKET` it only changes the program's own requests, and checking stays on: it names the certificates to trust, it doesn't switch trust off | An option in the language (it would end up in apps) |
 | **Passwords are asked for by `ui`, checked by the broker** (0.4) | `ui.broker_call` shows a password dialog when the broker asks, three tries, the way `nexa_common/broker.py` does; the password goes only into the request to the broker. Apps never check or keep it | Apps asking with their own dialogs |
+| **Functions live inside a type; there is no inheritance** (0.13) | `team.add("Ama")` reads better than `add(team, "Ama")` and keeps a type's functions with it. `self` reads, `var self` may change the value, so a call that changes something needs a `var`, the same rule as assignment. Classes that extend each other hide where behaviour comes from; protocols (0.14) cover the useful part | Classes and inheritance; functions added to a type from another file (nobody can tell where one comes from) |
+| **`var self` is passed by address; everything read earlier in the same expression is kept first** (0.13) | No copy of the value for each call. `show(t.name, t.rename("x"), t.name)` gives the old name, then the new one: values are read left to right and can't be freed while they're in use. Only expressions that change something pay for it | Leaving the order undefined, as C does |
+| **Default values are constants; named values keep the parameters' order** (0.13) | A default that runs code would hide work and could fail at a call that doesn't show it. Keeping the order means what's written left to right is what runs left to right | Any expression as a default; any order |
+| **Generic code is checked once, with its limits, then copied for each type** (0.13) | A mistake is reported in the generic function itself, not deep inside someone's call of it (C++'s templates). The copies are ordinary functions, as fast as handwritten ones. Four limits (`Equal`, `Ordered`, `Text`, `Key`) say what a type must be able to do. A program that would need endless types is refused | Checking each copy (errors in the wrong place); one copy working through pointers (slower, and more unsafe C) |
+| **A dictionary remembers the order keys were put in, and reading gives a `?` value** (0.13) | The same program always prints the same thing. A missing key can't be forgotten: `match` or `.unwrap_or(...)` is needed. `d[k] += 1` is refused, since the key may be missing. Text keys are hashed with SipHash and a random seed, so hostile input can't be made to slow a program down | Stopping the program on a missing key; an order that changes from run to run |
 
-## 2. The language (v0.12: no changes since 0.5; `ui` grew in 0.7, 0.8 and 0.11; `editor` is 0.8's, `network` 0.10's, `web` 0.11's, `files` grew in 0.12)
+## 2. The language (v0.13; `ui` grew in 0.7, 0.8 and 0.11; `ui` grew in 0.7, 0.8 and 0.11; `editor` is 0.8's, `network` 0.10's, `web` 0.11's, `files` grew in 0.12)
 
 **Types:** `int` (64-bit, checked), `float` (64-bit), `bool`, `str`
 (immutable UTF-8 text), `[T]` (growable list), `?T` (a `T` or `none`),
 `!T` (a `T` or an error message; `!void` for "worked or failed"),
-`struct`s and `enum`s.
+`{K: V}` (a dictionary; 0.13), `struct`s and `enum`s.
 
 **Values:** `42`, `1_000_000`, `0xff`, `3.14`, `2e-3`, `true`, `"text"`,
 `[1, 2, 3]`, `Point { x: 1, y: 2 }`, `Shape.Circle(2.0)`, `Light.Red`,
@@ -326,6 +331,78 @@ match answer {           // numbers and text: `_` is required
 let n = parse_number(s)? // the value, or return the error/none to the caller
 return value
 ```
+
+**Functions inside a type** (0.13), after its fields or variants:
+```nx
+struct Team {
+    name: str
+    members: [str] = []              // a default value
+
+    fn named(name: str) -> Team {    // no `self`: Team.named("Red")
+        return Team { name: name }
+    }
+
+    fn size(self) -> int {           // team.size()
+        return self.members.len()
+    }
+
+    fn add(var self, who: str) {     // may change the team: needs a `var`
+        self.members.push(who)
+    }
+}
+```
+A function can't have a field's name. Other modules can call the ones
+marked `pub`. Every built-in function whose first value fits can be called
+this way too: `text.trim()`, `names.push("Ama")`, `names.join(", ")`,
+`maybe.unwrap_or(0)` (all but `assert` and `exit`).
+
+**Default values and names** (0.13):
+```nx
+fn greet(name: str, greeting: str = "Hello", mark: str = "!") -> str { ... }
+
+greet("Ama")
+greet("Ama", "Hi")
+greet("Ama", mark: "?")      // skips `greeting`
+```
+A default is a constant (a number, text without `{...}`, `true`, `none`,
+`[]`, `{}`, or a list, dictionary or enum value made of constants).
+Parameters with one come last. Values with names come after the ones
+without, in the parameters' order. Built-in functions take no names.
+
+**Any type: generics** (0.13):
+```nx
+struct Stack<T> {
+    items: [T] = []
+
+    fn push(var self, item: T) { self.items.push(item) }
+}
+
+fn larger<T: Ordered>(a: T, b: T) -> T {
+    if a > b { return a }
+    return b
+}
+
+var s: Stack<int> = Stack { }        // or Stack<int> { }
+larger("pear", "apple")              // T is found from the values
+```
+`struct`, `enum` and `fn` can have type names. Limits say what a type must
+be able to do: `Equal` (`==`, `!=`), `Ordered` (also `<`, `>`), `Text` (can
+go into text), `Key` (can be a dictionary's key); join them with `+`.
+
+**Dictionaries** (0.13): `{"Ama": 31}` is a `{str: int}`. Keys are `int` or
+`str`; values can be anything, all of one type.
+```nx
+var ages = {"Ama": 31, "Kofi": 27}
+ages["Esi"] = 45                     // put in, or replace
+ages["Ama"].unwrap_or(0)             // reading gives a `?int`
+ages.has("Ama")   ages.remove("Ama") // remove: true if it was there
+ages.keys()   ages.values()   ages.len()
+for name, age in ages { }            // in the order they were put in
+for i, item in list { }              // with a list: its position and item
+```
+Like lists, dictionaries are values: a copy is separate. In the first line
+of an `if`, `while`, `for` or `match`, put `( )` around a written-out
+dictionary.
 
 **`?`** works on `!T` inside a function that returns a `!` type, and on
 `?T` inside one that returns a `?` type. `fn main() -> !void` may use it
@@ -596,9 +673,12 @@ nexalang/
   src/parser.rs    tokens -> syntax tree (stops at first error; depth limit 200)
   src/checker.rs   types, names, mutability, returns, match coverage,
                    types containing themselves; reports all errors
+  src/mono.rs      a copy of each generic function and type for every set of
+                   types it's used with (0.13)
   src/codegen.rs   syntax tree -> C: left-to-right temporaries, ownership,
                    generated retain/release functions per type
-  src/runtime.h    checked ints, counted strings, copy-on-write lists,
+  src/runtime.h    checked ints, counted strings, copy-on-write lists and
+                   dictionaries,
                    text functions, input, leak counter (~450 lines)
   src/runtime_ui.h windows (GTK 3): widgets, the event queue, Hexa's CSS,
                    theme following, dialogs (only in programs that use ui)
@@ -611,12 +691,13 @@ nexalang/
   src/lsp.rs       `nexac lsp` (0.6): the language server
   src/std/*.nx     the standard modules, built into nexac (editor.nx: 0.8)
   examples/*.nx    + .out expected output (+ .in input, .args arguments)
-  tests/fail/*.nx  programs that must be rejected (64)
+  tests/fail/*.nx  programs that must be rejected (103)
   tests/trap/*.nx  programs that must stop with a runtime error (11)
-  tests/modules/   a three-file program, and 12 module mistakes
+  tests/modules/   a three-file program, a generic one (0.13), and 12 module mistakes
   tests/broker/    a stand-in broker (Python) and a client
   tests/json/      JSON round-trip reader + differential fuzz vs Python
-  tests/stress/    2-million-round memory churn
+  tests/stress/    2-million-round memory churn, for text and lists and for
+                   dictionaries (0.13)
   tests/ui/        window programs driven by real key presses on a
                    headless X server (drive.py: Xvfb + xdotool), *.steps
                    with exact *.out; tests/ui/trap: misuse (20)
@@ -1035,7 +1116,42 @@ Found and fixed while building 0.2: strings inside `{...}` were refused,
 which made the new text functions awkward (now allowed, 8 levels max);
 floats printed as `1e+03` (now `1000.0`).
 
-## 6. Known limits of 0.10
+### 0.13: functions in types, defaults, generics, dictionaries
+
+- `examples/methods.nx`, `generics.nx` and `dictionaries.nx` (expected
+  output worked out by hand) and a two-module program
+  (`tests/modules/types`: a generic type and default values from another
+  module, a private function, values read while a function changes them).
+  Like every example they're built with the hardened flags and run under
+  AddressSanitizer, UBSan, Valgrind and the leak counter.
+- 34 new programs that must be refused, each with its message.
+- `tests/stress/dictionaries.nx`: two million changes to a dictionary of
+  lists within 64 MB of address space.
+- `nexac explain` has four new topics (methods, defaults, generics,
+  dictionaries), each with a refused and a fixed program, both tested.
+- The fuzzer knows the new syntax. 900 programs mutated from the three new
+  examples: 192 accepted, all built and ran clean under the sanitizers.
+  250 more from every example and app: nothing found (one uses `web`,
+  which the fuzzing machine couldn't build).
+- Found and fixed on the way: a program nested 200 levels deep ran the
+  compiler out of stack (it now works on a thread with 256 MB of room).
+
+## 6. Known limits of 0.13
+
+- Dictionary keys are `int` or `str` only; two dictionaries can't be
+  compared with `==`.
+- Text can hold a type with functions only through one of them: there's no
+  way yet to say how your own type is shown (`Text` is met by `int`,
+  `float`, `bool` and `str`). Protocols (0.14) will do this.
+- `Equal`, `Ordered`, `Text` and `Key` are the only limits, for the same
+  reason; you can't pass a function to a function yet (0.14's closures).
+- Each set of types makes another copy of a generic function, so a program
+  that uses one with many types grows.
+- `d[k]` in a loop that changes a dictionary inside a dictionary copies the
+  inner one: take it out, change it, put it back.
+- Removed keys keep their space until the dictionary next grows.
+
+## Known limits of 0.10 (still true)
 
 The internet (0.10):
 - **One request at a time, and the program waits for it.** In a window,
@@ -1194,8 +1310,6 @@ The language and `ui` (the language unchanged since 0.5):
 - **Single-threaded.** Reference counts aren't atomic; threads (later)
   will use message passing, never shared values. (A window's broker
   request waits on a helper thread that never touches NexaLang values.)
-- No generic functions or types of your own (only the built-in `?T`,
-  `!T` and `[T]`).
 - `s += "x"` in a loop copies the text each time; collect pieces in a list
   and `join` them.
 - No network access yet (only the broker's local socket).
@@ -1222,4 +1336,8 @@ The language and `ui` (the language unchanged since 0.5):
 | **0.8** ✅ | **Code Studio** (`apps/code-studio`), a NexaLang code editor written in NexaLang: GtkSourceView with 0.6's colours, mistakes as you type (underlined and listed), Lay out, Explain, Run with Stop. First, in nexac: the `editor` module, `ui.start_program`/`stop_program` with `Output`/`Finished`, `ui.append`; `nexac run` leaves nothing behind when stopped | §5: driven by key presses three ways, packaged, run confined (where Run can't start what it builds: see the decisions) |
 | **0.9** ✅ | **Editing NexaLang on Windows**: a VS Code extension (`editors/vscode`: 0.6's grammar and language server, format on save, explanations on hover, as a quick fix and a command), packaged as a `.vsix`; `nexac.exe` for Windows (check, fmt, explain, lsp; build and run say programs are built on NexaOS); `fmt` keeps `\r\n`; modules spelled with the file's capitals everywhere | §5: `nexac.exe` under Wine passes every tool test and gives the same output as the Linux `nexac` on every program; the extension's tests pass with both. Not run on a real Windows PC or VS Code (§6) |
 | **0.10** ✅ | **The internet: `network`** (HTTPS over libcurl, only in programs that use it): `get_json`, `get_text`, `post_json`, `send` with `HttpRequest`/`HttpResponse`, `download`/`save` to files all or nothing, `with_query`/`encode`; https:// only, certificates always checked, time and size limits, plain-words errors; a window keeps drawing during a request. `examples/ui/weather.nx`. `scripts/test-nexalang.sh` runs every test in a container that has GTK, libcurl, Xvfb and Valgrind | §5 |
-| later | Answers as events in windows (several requests at once, Cancel); images in `ui` (the pictures `download` saves); generics; typed widget handles; threads with message passing; more widgets (menus); a hexagon widget; in-place string append; completion in the language server; self-hosting | |
+| **0.11** ✅ | The `web` module (local HTML and CSS); `ui` sliders, number boxes, dropdowns, progress bars, images, text areas; number and text functions | §5 |
+| **0.12** ✅ | `files`: copy, move, remove a folder, trash and restore, times, the home folders | §5 |
+| **0.13** ✅ | **The base for NexaFramework:** functions inside types, default and named values, generics, dictionaries | §5 |
+| **0.14** | Closures (`names.filter(...)`, `.map`, `.sort`) and protocols ("anything that can be shown or saved") | Tests as for 0.13; a type of your own can go into text |
+| later | **NexaFramework**, module by module: `docs/NEXAFRAMEWORK_PLAN.md`. Tasks in the background with message passing; answers as events in windows (several requests at once, Cancel); typed widget handles; in-place string append; completion and go-to-definition in the language server; self-hosting | |

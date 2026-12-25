@@ -99,6 +99,7 @@
       <keyword>use</keyword>
       <keyword>pub</keyword>
       <keyword>match</keyword>
+      <keyword>self</keyword>
     </context>
 
     <context id="word-operators" style-ref="operator">

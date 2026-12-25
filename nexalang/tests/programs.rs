@@ -68,6 +68,7 @@ fn args_of(p: &Path) -> Vec<String> {
 fn programs() -> Vec<PathBuf> {
     let mut v = files("examples");
     v.push(root().join("tests/modules/app/main.nx"));
+    v.push(root().join("tests/modules/types/main.nx"));
     v
 }
 
@@ -162,19 +163,22 @@ fn examples_are_clean_under_valgrind() {
 #[test]
 fn long_running_program_uses_flat_memory() {
     let dir = tmpdir("stress");
-    let exe = dir.join("churn");
-    let st = nexac().arg("build").arg(root().join("tests/stress/churn.nx")).arg("-o").arg(&exe).status().unwrap();
-    assert!(st.success());
-    // 64 MB of address space is far more than it needs and far less than
-    // it would use if memory leaked. The program path is ours, not input.
-    let out = Command::new("sh")
-        .arg("-c")
-        .arg("ulimit -v 65536 && exec \"$0\"")
-        .arg(&exe)
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "stress run failed: {}", String::from_utf8_lossy(&out.stderr));
-    assert_eq!(String::from_utf8_lossy(&out.stdout).split_whitespace().nth(1), Some("5"));
+    for (name, want) in [("churn", "5"), ("dictionaries", "903")] {
+        let exe = dir.join(name);
+        let src = root().join("tests/stress").join(name).with_extension("nx");
+        let st = nexac().arg("build").arg(src).arg("-o").arg(&exe).status().unwrap();
+        assert!(st.success());
+        // 64 MB of address space is far more than they need and far less
+        // than they would use if memory leaked. The path is ours, not input.
+        let out = Command::new("sh")
+            .arg("-c")
+            .arg("ulimit -v 65536 && exec \"$0\"")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "stress run failed: {}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8_lossy(&out.stdout).split_whitespace().nth(1), Some(want), "{}", name);
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

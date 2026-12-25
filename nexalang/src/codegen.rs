@@ -93,10 +93,17 @@ pub struct Gen<'a> {
     cur_std: bool,
     /// false: every source line is written as 0
     lines: bool,
+    /// the function being generated takes `var self`, by address
+    self_by_address: bool,
+    /// how deep in an expression `expr` is
+    depth: u32,
+    /// the whole expression changes a variable while it's worked out
+    /// (`team.add(...)`, `pop(xs)`): what was read before stays as it was
+    pin: bool,
 }
 
 /// Unambiguous short name of a type, used to build C identifiers.
-fn mangle(t: &Type) -> String {
+pub fn mangle(t: &Type) -> String {
     match t {
         Type::Int => "i".into(),
         Type::Float => "f".into(),
@@ -106,8 +113,10 @@ fn mangle(t: &Type) -> String {
         Type::Array(i) => format!("L{}", mangle(i)),
         Type::Maybe(i) => format!("M{}", mangle(i)),
         Type::Result(i) => format!("R{}", mangle(i)),
-        Type::Struct(n) => format!("S{}{}", n.len(), n),
-        Type::Enum(n) => format!("E{}{}", n.len(), n),
+        Type::Struct(n, _) => format!("S{}{}", n.len(), n),
+        Type::Enum(n, _) => format!("E{}{}", n.len(), n),
+        Type::Dict(k, v) => format!("D{}{}", mangle(k), mangle(v)),
+        Type::Param(_) => unreachable!("mono fills in every type name"),
         Type::Unknown | Type::Error => unreachable!("codegen after a failed check"),
     }
 }
@@ -128,9 +137,22 @@ fn builtin_maybe(t: &Type) -> bool {
 /// C name of a function from its canonical name (`f` or `module.f`).
 fn fn_cname(key: &str) -> String {
     match key.split_once('.') {
-        None => format!("nx_fn_{}", key),
+        None => format!("nx_fn_{}", local_cname(key)),
         // the length prefix keeps `a_.b` and `a._b` apart
-        Some((m, f)) => format!("nx_fn_{}{}_{}", m.len(), m, f),
+        Some((m, f)) => format!("nx_fn_{}{}_{}", m.len(), m, local_cname(f)),
+    }
+}
+
+/// `f` as it is; `Type::f` as `4Type_f`; a copy of a generic one,
+/// `f<types>`, as `0g1f_types` (no module name has length 0).
+fn local_cname(f: &str) -> String {
+    if let Some((base, types)) = f.strip_suffix('>').and_then(|x| x.split_once('<')) {
+        let b = local_cname(base);
+        return format!("0g{}{}_{}", b.len(), b, types);
+    }
+    match f.split_once("::") {
+        Some((t, m)) => format!("{}{}_{}", t.len(), t, m),
+        None => f.to_string(),
     }
 }
 
@@ -152,12 +174,15 @@ pub fn generate(mods: &[Module], checked: &Checked, lines: bool) -> String {
         std_mods: mods.iter().filter(|m| m.is_std).map(|m| m.name.clone()).collect(),
         cur_std: false,
         lines,
+        self_by_address: false,
+        depth: 0,
+        pin: false,
     };
     // 1. function bodies (this discovers which ?T and rc helpers are used)
     let mut protos = String::new();
     for m in mods {
         for f in &m.prog.fns {
-            let key = canonical(&m.name, &f.name);
+            let key = canonical(&m.name, &f.local_name());
             protos += &format!("__attribute__((unused)) static {};\n", g.signature(f, &key));
         }
     }
@@ -166,7 +191,7 @@ pub fn generate(mods: &[Module], checked: &Checked, lines: bool) -> String {
         g.file_idx = mi as u32;
         g.cur_std = m.is_std;
         for f in &m.prog.fns {
-            let key = canonical(&m.name, &f.name);
+            let key = canonical(&m.name, &f.local_name());
             g.function(f, &key);
         }
     }
@@ -246,8 +271,10 @@ impl<'a> Gen<'a> {
             Type::Str => "nx_str".into(),
             Type::Void => "void".into(),
             Type::Array(_) => "nx_arr *".into(),
-            Type::Struct(n) => format!("nx_S_{}", n),
-            Type::Enum(n) => format!("nx_E_{}", n),
+            Type::Dict(..) => "nx_dict *".into(),
+            Type::Param(_) => unreachable!("mono fills in every type name"),
+            Type::Struct(n, _) => format!("nx_S_{}", n),
+            Type::Enum(n, _) => format!("nx_E_{}", n),
             Type::Maybe(i) | Type::Result(i) => {
                 if !builtin_maybe(t) {
                     self.maybes.entry(mangle(t)).or_insert_with(|| t.clone());
@@ -261,12 +288,12 @@ impl<'a> Gen<'a> {
 
     fn managed(&self, t: &Type) -> bool {
         match t {
-            Type::Str | Type::Array(_) => true,
+            Type::Str | Type::Array(_) | Type::Dict(..) => true,
             Type::Maybe(i) => self.managed(i),
             // the error message is text
             Type::Result(_) => true,
-            Type::Struct(n) => self.c.struct_fields[n].iter().any(|(_, t)| self.managed(t)),
-            Type::Enum(n) => self.c.enum_variants[n].iter().any(|(_, p)| p.iter().any(|t| self.managed(t))),
+            Type::Struct(n, _) => self.c.struct_fields[n].iter().any(|(_, t)| self.managed(t)),
+            Type::Enum(n, _) => self.c.enum_variants[n].iter().any(|(_, p)| p.iter().any(|t| self.managed(t))),
             _ => false,
         }
     }
@@ -275,6 +302,7 @@ impl<'a> Gen<'a> {
         match t {
             Type::Str => format!("nx_str_{}", kind),
             Type::Array(_) => format!("nx_arr_{}", kind),
+            Type::Dict(..) => format!("nx_dict_{}", kind),
             _ => {
                 self.rc_types.entry(mangle(t)).or_insert_with(|| t.clone());
                 let short = match kind {
@@ -329,12 +357,12 @@ impl<'a> Gen<'a> {
                 }
             };
             match &t {
-                Type::Struct(n) => {
+                Type::Struct(n, _) => {
                     for (f, ft) in self.c.struct_fields[n].clone() {
                         part(self, &ft, &format!("v.nx_f_{}", f), &mut rt, &mut rl, "    ");
                     }
                 }
-                Type::Enum(n) => {
+                Type::Enum(n, _) => {
                     rt += "    switch (v.tag) {\n";
                     rl += "    switch (v.tag) {\n";
                     for (k, (vn, payload)) in self.c.enum_variants[n].clone().iter().enumerate() {
@@ -390,13 +418,13 @@ impl<'a> Gen<'a> {
     fn deps(&self, t: &Type) -> Vec<Type> {
         let mut out = Vec::new();
         let add = |ty: &Type, out: &mut Vec<Type>| {
-            if matches!(ty, Type::Struct(_) | Type::Enum(_) | Type::Maybe(_) | Type::Result(_)) {
+            if matches!(ty, Type::Struct(..) | Type::Enum(..) | Type::Maybe(_) | Type::Result(_)) {
                 out.push(ty.clone());
             }
         };
         match t {
-            Type::Struct(n) => self.c.struct_fields[n].iter().for_each(|(_, f)| add(f, &mut out)),
-            Type::Enum(n) => self.c.enum_variants[n].iter().for_each(|(_, p)| p.iter().for_each(|f| add(f, &mut out))),
+            Type::Struct(n, _) => self.c.struct_fields[n].iter().for_each(|(_, f)| add(f, &mut out)),
+            Type::Enum(n, _) => self.c.enum_variants[n].iter().for_each(|(_, p)| p.iter().for_each(|f| add(f, &mut out))),
             Type::Maybe(i) | Type::Result(i) => add(i, &mut out),
             _ => {}
         }
@@ -420,7 +448,7 @@ impl<'a> Gen<'a> {
             let ct = self.ctype(&t);
             s += &format!("struct {} {{\n", ct);
             match &t {
-                Type::Struct(n) => {
+                Type::Struct(n, _) => {
                     let fields = self.c.struct_fields[n].clone();
                     if fields.is_empty() {
                         s += "    char nx_empty;\n";
@@ -429,7 +457,7 @@ impl<'a> Gen<'a> {
                         s += &format!("    {} nx_f_{};\n", self.ctype(&ft), f);
                     }
                 }
-                Type::Enum(n) => {
+                Type::Enum(n, _) => {
                     s += "    int32_t tag;\n    union {\n        char nx_none;\n";
                     for (vn, payload) in self.c.enum_variants[n].clone() {
                         if payload.is_empty() {
@@ -561,8 +589,9 @@ impl<'a> Gen<'a> {
     fn signature(&mut self, f: &FnDecl, key: &str) -> String {
         let sig = self.c.fns[key].clone();
         let mut params = Vec::new();
-        for (p, t) in f.params.iter().zip(&sig.params) {
-            params.push(format!("{} {}", self.ctype(t), var(&p.name)));
+        for (i, (p, t)) in f.params.iter().zip(&sig.params).enumerate() {
+            let by_address = if i == 0 && sig.changes_self { "*" } else { "" };
+            params.push(format!("{} {}{}", self.ctype(t), by_address, var(&p.name)));
         }
         format!(
             "{} {}({})",
@@ -576,6 +605,7 @@ impl<'a> Gen<'a> {
         self.out.push('\n');
         let sig = self.signature(f, key);
         self.cur_ret = self.c.fns[key].ret.clone();
+        self.self_by_address = self.c.fns[key].changes_self;
         self.line(format!("static {} {{", sig));
         self.scopes = Vec::new();
         self.open(false);
@@ -664,7 +694,7 @@ impl<'a> Gen<'a> {
                 self.close();
                 self.line("}");
             }
-            Stmt::ForEach { var: v, iter, body, span } => {
+            Stmt::ForEach { var: v, second, iter, body, span } => {
                 // Loop over a private snapshot of the list, so changing the
                 // list inside the loop never affects the loop.
                 self.line("{");
@@ -672,17 +702,39 @@ impl<'a> Gen<'a> {
                 let a = self.expr(iter);
                 let snap_code = self.take(a, &iter.ty);
                 let snap = self.temp(&iter.ty, snap_code, true);
-                let elem = match &iter.ty {
-                    Type::Array(t) => (**t).clone(),
-                    _ => unreachable!(),
-                };
                 let i = self.new_tmp();
-                self.line(format!("for (int64_t {i} = 0; {i} < nx_arr_len({}); {i}++) {{", snap.code));
+                // each name's type, and where its value is
+                let mut names: Vec<(&String, Type, String)> = Vec::new();
+                match &iter.ty {
+                    Type::Array(t) => {
+                        self.line(format!("for (int64_t {i} = 0; {i} < nx_arr_len({}); {i}++) {{", snap.code));
+                        let at = format!("nx_arr_at({}, {i}, {})", snap.code, self.loc(*span));
+                        match second {
+                            None => names.push((v, (**t).clone(), at)),
+                            Some((x, _)) => {
+                                names.push((v, Type::Int, format!("&{i}")));
+                                names.push((x, (**t).clone(), at));
+                            }
+                        }
+                    }
+                    Type::Dict(k, x) => {
+                        self.line(format!("for (int64_t {i} = 0; (({i} = nx_dict_next({}, {i})) >= 0); {i}++) {{", snap.code));
+                        names.push((v, (**k).clone(), format!("nx_dict_key({}, {i})", snap.code)));
+                        if let Some((n, _)) = second {
+                            names.push((n, (**x).clone(), format!("nx_dict_value({}, {i})", snap.code)));
+                        }
+                    }
+                    _ => unreachable!(),
+                }
                 self.open(true);
-                let ct = self.ctype(&elem);
-                // borrowed from the snapshot, which outlives the loop body
-                self.line(format!("{ct} {} = *({ct} *)nx_arr_at({}, {i}, {});", var(v), snap.code, self.loc(*span)));
-                self.line(format!("(void){};", var(v)));
+                for (n, t, at) in names {
+                    if n != "_" || second.is_none() {
+                        let ct = self.ctype(&t);
+                        // borrowed from the snapshot, which outlives the loop body
+                        self.line(format!("{ct} {} = *({ct} *){at};", var(n)));
+                        self.line(format!("(void){};", var(n)));
+                    }
+                }
                 for st in body {
                     self.stmt(st);
                 }
@@ -715,6 +767,21 @@ impl<'a> Gen<'a> {
     }
 
     fn assign(&mut self, target: &Expr, op: AssignOp, value: &Expr, ln: u32) {
+        if let ExprKind::Index(b, i) = &target.kind {
+            if let Type::Dict(kt, vt) = b.ty.clone() {
+                let v = self.expr(value);
+                let v = self.take(v, &vt);
+                let v = self.temp(&vt, v, true);
+                let lv = self.lvalue(b);
+                let k = self.expr(i);
+                let k = self.take(k, &kt);
+                let k = self.temp(&kt, k, true);
+                let (k, v) = (self.take(k, &kt), self.take(v, &vt));
+                let k = self.key(&kt, &k);
+                self.line(format!("nx_dict_set(nx_dict_mut(&({lv})), &{k}, &{v}, {ln});"));
+                return;
+            }
+        }
         let ty = target.ty.clone();
         let v = self.expr(value);
         let lv = self.lvalue(target);
@@ -770,7 +837,7 @@ impl<'a> Gen<'a> {
         let code = self.take(v, &ty);
         let m = self.temp(&ty, code, true).code;
         let enum_def = match &ty {
-            Type::Enum(n) => Some(self.c.enum_variants[n].clone()),
+            Type::Enum(n, _) => Some(self.c.enum_variants[n].clone()),
             _ => None,
         };
         for (k, arm) in arms.iter().enumerate() {
@@ -838,7 +905,7 @@ impl<'a> Gen<'a> {
     /// another copy.
     fn lvalue(&mut self, e: &Expr) -> String {
         match &e.kind {
-            ExprKind::Var(n) => var(n),
+            ExprKind::Var(n) => self.var_here(n),
             ExprKind::Field(b, f) => format!("{}.nx_f_{}", self.lvalue(b), f),
             ExprKind::Index(b, i) => {
                 let base = self.lvalue(b);
@@ -861,11 +928,79 @@ impl<'a> Gen<'a> {
         }
     }
 
+    /// The C name of a variable where it's used.
+    fn var_here(&self, n: &str) -> String {
+        if self.self_by_address && n == "self" {
+            "(*nx_v_self)".to_string()
+        } else {
+            var(n)
+        }
+    }
+
+    /// Whether working out `e` changes a variable.
+    fn changes(&self, e: &Expr) -> bool {
+        let any = |v: &[Expr]| v.iter().any(|x| self.changes(x));
+        match &e.kind {
+            ExprKind::Call(n, args) => {
+                matches!(n.as_str(), "pop" | "@remove") || self.c.fns.get(n).is_some_and(|s| s.changes_self) || any(args)
+            }
+            ExprKind::Str(p) => p.iter().any(|p| matches!(p, StrPiece::Expr(x) if self.changes(x))),
+            ExprKind::Unary(_, a) | ExprKind::Field(a, _) | ExprKind::Try(a) => self.changes(a),
+            ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => self.changes(a) || self.changes(b),
+            ExprKind::Array(v) | ExprKind::Variant(_, _, Some(v)) => any(v),
+            ExprKind::Dict(v) => v.iter().any(|(a, b)| self.changes(a) || self.changes(b)),
+            ExprKind::StructLit(_, f) => f.iter().any(|(_, x, _)| self.changes(x)),
+            _ => false,
+        }
+    }
+
+    /// Keep a value read from a variable as it is now, when the rest of
+    /// the expression may change that variable.
+    fn pinned(&mut self, v: CVal, ty: &Type) -> CVal {
+        if !self.pin || v.owned {
+            return v;
+        }
+        let code = self.retain_expr(ty, &v.code);
+        self.temp(ty, code, true)
+    }
+
+    /// The value something is read from right away: no need to keep it.
+    fn base(&mut self, e: &Expr) -> CVal {
+        let old = std::mem::replace(&mut self.pin, false);
+        let v = if let ExprKind::Var(n) = &e.kind { CVal::plain(self.var_here(n)) } else { self.base_or_expr(e, old) };
+        self.pin = old;
+        v
+    }
+
+    fn base_or_expr(&mut self, e: &Expr, pin: bool) -> CVal {
+        match &e.kind {
+            // reading `a.b[1].c`: only the last value is kept
+            ExprKind::Field(..) => self.expr_inner(e),
+            _ => {
+                self.pin = pin;
+                self.expr(e)
+            }
+        }
+    }
+
     // ---------- expressions ----------
 
     /// Emits what the expression needs and returns a C expression with no
     /// side effects. `code` is "" for calls that return nothing.
     fn expr(&mut self, e: &Expr) -> CVal {
+        if self.depth == 0 {
+            self.pin = self.changes(e);
+        }
+        self.depth += 1;
+        let v = self.expr_inner(e);
+        self.depth -= 1;
+        if matches!(e.kind, ExprKind::Var(_) | ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::Try(_)) && !v.code.is_empty() {
+            return self.pinned(v, &e.ty);
+        }
+        v
+    }
+
+    fn expr_inner(&mut self, e: &Expr) -> CVal {
         let ln = self.loc(e.span);
         match &e.kind {
             ExprKind::Int(v) => CVal::plain(if *v == i64::MIN { "INT64_MIN".to_string() } else { format!("INT64_C({})", v) }),
@@ -874,7 +1009,7 @@ impl<'a> Gen<'a> {
                 CVal::plain(if s.contains(['.', 'e']) { s } else { format!("{}.0", s) })
             }
             ExprKind::Bool(b) => CVal::plain(b.to_string()),
-            ExprKind::Var(n) => CVal::plain(var(n)),
+            ExprKind::Var(n) => CVal::plain(self.var_here(n)),
             ExprKind::Try(x) => {
                 let v = self.expr(x);
                 let is_result = matches!(x.ty, Type::Result(_));
@@ -955,7 +1090,7 @@ impl<'a> Gen<'a> {
                     (BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge, Type::Str) => {
                         format!("(nx_str_cmp({}, {}) {} 0)", l, r, op.symbol())
                     }
-                    (BinOp::Eq | BinOp::Ne, Type::Enum(_)) => format!("({}.tag {} {}.tag)", l, op.symbol(), r),
+                    (BinOp::Eq | BinOp::Ne, Type::Enum(..)) => format!("({}.tag {} {}.tag)", l, op.symbol(), r),
                     (BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem, Type::Int) => {
                         let f = match op {
                             BinOp::Add => "nx_add",
@@ -971,13 +1106,26 @@ impl<'a> Gen<'a> {
                 self.temp(&e.ty, c, false)
             }
             ExprKind::Field(b, f) => {
-                let v = self.expr(b);
+                let v = self.base(b);
                 // borrowed: `v` (owned by this block or a variable) outlives it
                 self.temp(&e.ty, format!("{}.nx_f_{}", v.code, f), false)
             }
             ExprKind::Index(b, i) => {
-                let a = self.expr(b);
+                // the position is worked out before anything is read
+                let a = if self.pin && self.changes(i) { self.expr(b) } else { self.base(b) };
                 let i = self.expr(i);
+                if let Type::Dict(k, v) = &b.ty {
+                    let t = self.new_tmp();
+                    let (mt, vt) = (self.ctype(&e.ty), self.ctype(v));
+                    let key = self.key(k, &i.code);
+                    let at = self.new_tmp();
+                    self.line(format!("{mt} {t};"));
+                    self.line(format!("memset(&{t}, 0, sizeof {t});"));
+                    self.line(format!("int64_t {at} = nx_dict_find({}, &{key});", a.code));
+                    // borrowed from the dictionary
+                    self.line(format!("if ({at} >= 0) {{ {t}.has = true; {t}.v = *({vt} *)nx_dict_value({}, {at}); }}", a.code));
+                    return CVal::plain(t);
+                }
                 let ct = self.ctype(&e.ty);
                 self.temp(&e.ty, format!("*({ct} *)nx_arr_at({}, {}, {ln})", a.code, i.code), false)
             }
@@ -998,6 +1146,27 @@ impl<'a> Gen<'a> {
                 }
                 a
             }
+            ExprKind::Dict(items) => {
+                let Type::Dict(k, v) = &e.ty else { unreachable!() };
+                let mut codes = Vec::new();
+                for (ke, ve) in items {
+                    let a = self.expr(ke);
+                    let a = self.take(a, k);
+                    let a = self.temp(k, a, true);
+                    let b = self.expr(ve);
+                    let b = self.take(b, v);
+                    codes.push((a, self.temp(v, b, true)));
+                }
+                let new = self.new_dict(k, v);
+                let d = self.temp(&e.ty, new, true);
+                for (a, b) in codes {
+                    let (a, b) = (self.take(a, k), self.take(b, v));
+                    let a = self.key(k, &a);
+                    self.line(format!("nx_dict_set({}, &{}, &{}, {});", d.code, a, b, ln));
+                }
+                d
+            }
+            ExprKind::Method(..) | ExprKind::TypeCall(..) | ExprKind::Named(..) => unreachable!("the checker made these calls"),
             ExprKind::StructLit(name, fields) => {
                 let def = self.c.struct_fields[name].clone();
                 let vals: Vec<(String, CVal)> = fields.iter().map(|(f, x, _)| (f.clone(), self.expr(x))).collect();
@@ -1047,9 +1216,70 @@ impl<'a> Gen<'a> {
         }
     }
 
+    /// The key `code` as the runtime takes it; gives the name.
+    fn key(&mut self, k: &Type, code: &str) -> String {
+        let t = self.new_tmp();
+        self.line(format!("nx_key {t} = {{ .{} = {code} }};", if *k == Type::Str { "s" } else { "i" }));
+        t
+    }
+
+    /// A new, empty dictionary.
+    fn new_dict(&mut self, k: &Type, v: &Type) -> String {
+        let (kt, vt) = (self.ctype(k), self.ctype(v));
+        let (er, el) = self.elem_fns(v);
+        format!("nx_dict_new((int64_t)sizeof({}), (int64_t)sizeof({}), {}, {}, {})", kt, vt, *k == Type::Str, er, el)
+    }
+
     fn call(&mut self, name: &str, args: &[Expr], e: &Expr) -> CVal {
         let ln = self.loc(e.span);
         match name {
+            "@remove" => {
+                let lv = self.lvalue(&args[0]);
+                let k = self.expr(&args[1]);
+                let t = self.key(&args[1].ty, &k.code);
+                return self.temp(&Type::Bool, format!("nx_dict_remove(nx_dict_mut(&({lv})), &{t})"), false);
+            }
+            "@has" => {
+                let d = if self.pin && self.changes(&args[1]) { self.expr(&args[0]) } else { self.base(&args[0]) };
+                let k = self.expr(&args[1]);
+                let t = self.key(&args[1].ty, &k.code);
+                return self.temp(&Type::Bool, format!("(nx_dict_find({}, &{t}) >= 0)", d.code), false);
+            }
+            "@keys" => {
+                let d = self.base(&args[0]);
+                return self.temp(&e.ty, format!("nx_dict_keys({}, {ln})", d.code), true);
+            }
+            "@values" => {
+                let d = self.base(&args[0]);
+                return self.temp(&e.ty, format!("nx_dict_values({}, {ln})", d.code), true);
+            }
+            "len" => {
+                let v = self.base(&args[0]);
+                let c = match &args[0].ty {
+                    Type::Str => format!("{}.len", v.code),
+                    Type::Dict(..) => format!("nx_dict_len({})", v.code),
+                    _ => format!("nx_arr_len({})", v.code),
+                };
+                return self.temp(&Type::Int, c, false);
+            }
+            _ if self.c.fns.get(name).is_some_and(|s| s.changes_self) => {
+                let lv = self.lvalue(&args[0]);
+                // the values are kept (`pin`), so what the function does to
+                // `self` can't take them away
+                let vals: Vec<CVal> = args[1..].iter().map(|a| self.expr(a)).collect();
+                if !self.cur_std && name.split_once('.').is_some_and(|(m, _)| self.std_mods.contains(m)) {
+                    self.line(format!("nx_user_loc = {};", ln));
+                }
+                let mut cargs = vec![format!("&({lv})")];
+                cargs.extend(vals.into_iter().map(|v| v.code));
+                let call = format!("{}({})", fn_cname(name), cargs.join(", "));
+                return if e.ty == Type::Void {
+                    self.line(format!("{};", call));
+                    CVal::plain("")
+                } else {
+                    self.temp(&e.ty, call, true)
+                };
+            }
             "push" => {
                 let lv = self.lvalue(&args[0]);
                 let v = self.expr(&args[1]);
@@ -1081,14 +1311,6 @@ impl<'a> Gen<'a> {
                 CVal::plain("")
             }
             "to_str" => self.to_str(&args[0].ty, vals[0].clone()),
-            "len" => {
-                let c = if args[0].ty == Type::Str {
-                    format!("{}.len", vals[0].code)
-                } else {
-                    format!("nx_arr_len({})", vals[0].code)
-                };
-                self.temp(&Type::Int, c, false)
-            }
             "to_float" => self.temp(&Type::Float, format!("(double){}", vals[0].code), false),
             "to_int" => self.temp(&Type::Int, format!("nx_to_int({}, {})", vals[0].code, ln), false),
             "assert" => {
@@ -1169,8 +1391,8 @@ mod tests {
     }
     #[test]
     fn mangling_is_unambiguous() {
-        let a = Type::Array(Box::new(Type::Maybe(Box::new(Type::Struct("Ab".into())))));
+        let a = Type::Array(Box::new(Type::Maybe(Box::new(Type::Struct("Ab".into(), vec![])))));
         assert_eq!(mangle(&a), "LMS2Ab");
-        assert_ne!(mangle(&Type::Struct("S1".into())), mangle(&Type::Struct("1S".into())));
+        assert_ne!(mangle(&Type::Struct("S1".into(), vec![])), mangle(&Type::Struct("1S".into(), vec![])));
     }
 }

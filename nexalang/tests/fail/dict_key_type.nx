@@ -1,0 +1,5 @@
+// error: can't be the key of a dictionary
+fn main() {
+    let d = {1.5: "a"}
+    print(d.len())
+}

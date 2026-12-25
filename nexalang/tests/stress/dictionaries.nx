@@ -1,0 +1,26 @@
+// 0.13: a dictionary of lists changed two million times, keys put in and
+// taken out all along, inside a struct changed by its own function. Used
+// memory must stay flat (tests/programs.rs runs it with 64 MB).
+struct Bag {
+    seen: {str: [int]} = {}
+
+    fn put(var self, k: str, n: int) {
+        var l = self.seen[k].unwrap_or([])
+        l.push(n)
+        if l.len() > 3 {
+            l = [n]
+        }
+        self.seen[k] = l
+        if n % 2 == 0 {
+            if self.seen.remove("k{n % 97}") { }
+        }
+    }
+}
+
+fn main() {
+    var b = Bag { }
+    for i in 0..2000000 {
+        b.put("k{i % 1000}", i)
+    }
+    print("keys: {b.seen.len()}")
+}

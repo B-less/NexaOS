@@ -1,0 +1,13 @@
+// error: takes plain `self`
+struct C {
+    n: int
+
+    fn up(self) {
+        self.n += 1
+    }
+}
+
+fn main() {
+    var c = C { n: 0 }
+    c.up()
+}

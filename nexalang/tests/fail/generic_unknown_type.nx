@@ -1,0 +1,9 @@
+// error: can't tell what type `T` is for `Stack`
+struct Stack<T> {
+    items: [T] = []
+}
+
+fn main() {
+    let s = Stack { }
+    print(s.items.len())
+}

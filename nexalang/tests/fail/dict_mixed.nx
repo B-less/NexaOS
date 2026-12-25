@@ -1,0 +1,5 @@
+// error: every value in a dictionary has the same type
+fn main() {
+    let d = {"a": 1, "b": "two"}
+    print(d.len())
+}

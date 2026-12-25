@@ -1,0 +1,9 @@
+// error: needs more and more types
+struct Box<T> {
+    inner: [Box<[T]>]
+}
+
+fn main() {
+    let b: Box<int> = Box { inner: [] }
+    print(b.inner.len())
+}

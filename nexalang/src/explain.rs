@@ -298,6 +298,76 @@ UTF-8.",
         wrong: "",
         right: "",
     },
+    Topic {
+        name: "methods",
+        title: "Functions inside a type",
+        summary: "A `fn` inside a struct or enum takes `self` to be called on a value, `var self` to change it.",
+        body: "A `struct` or an `enum` can hold functions, after its fields or variants.
+With `self` as the first parameter, the function is called on a value:
+`team.size()`. With `var self` it may also change that value, so the
+value must be in a `var`. Without `self` it's called on the type:
+`Team.named(\"Red\")`.
+
+Inside, reach the value's fields and functions through `self`:
+`self.name`, `self.size()`. Other files can only call the ones marked
+`pub`. Built-in functions can be called this way too: `names.push(\"Ama\")`,
+`text.trim()`, `numbers.len()`.",
+        wrong: "struct Counter {\n    n: int\n\n    fn up(self) {\n        self.n += 1\n    }\n}\n\nfn main() {\n    var c = Counter { n: 0 }\n    c.up()\n    print(c.n)\n}\n",
+        right: "struct Counter {\n    n: int\n\n    fn up(var self) {\n        self.n += 1\n    }\n}\n\nfn main() {\n    var c = Counter { n: 0 }\n    c.up()\n    print(c.n)\n}\n",
+    },
+    Topic {
+        name: "defaults",
+        title: "Default values, and values with names",
+        summary: "`fn f(a: int, b: int = 1)` lets a call leave `b` out; `f(2, b: 3)` names a value.",
+        body: "A parameter or a field can have a default value, used when none is given:
+`fn greet(name: str, mark: str = \"!\")`. It must be known before the
+program runs: a number, text without `{...}`, `true`, `none`, `[]`, `{}`,
+or a list, dictionary or enum value made of those. Parameters with a
+default value come last.
+
+A value in a call can have its parameter's name, which is how you skip
+one with a default: `greet(\"Ama\", mark: \"?\")`. Values stay in the order
+of the parameters, and the ones without a name come first.",
+        wrong: "fn area(w: int, h: int = 1) -> int {\n    return w * h\n}\n\nfn main() {\n    print(area(h: 2, w: 3))\n}\n",
+        right: "fn area(w: int, h: int = 1) -> int {\n    return w * h\n}\n\nfn main() {\n    print(area(3))\n    print(area(w: 3, h: 2))\n}\n",
+    },
+    Topic {
+        name: "generics",
+        title: "Functions and types that work with any type",
+        summary: "`<T>` after a name stands for any type; `<T: Ordered>` says what it must be able to do.",
+        body: "`fn first<T>(items: [T]) -> ?T` works with a list of anything: `T` stands
+for the type it's called with, found from the values given. Structs and
+enums can have type names too: `struct Stack<T> { items: [T] }`, used as
+`Stack<int>`.
+
+A `T` can be kept, copied, passed on and put in a list. To do more with
+it, say what it must be able to do:
+`Equal` (== and !=), `Ordered` (also < and >), `Text` (can go into text)
+or `Key` (can be the key of a dictionary). Join two with `+`:
+`<K: Key + Text>`.
+
+When nothing tells what the type is, write it down:
+`var s: Stack<int> = Stack { }` or `Stack<int> { }`.",
+        wrong: "fn larger<T>(a: T, b: T) -> T {\n    if a > b {\n        return a\n    }\n    return b\n}\n\nfn main() {\n    print(larger(1, 2))\n}\n",
+        right: "fn larger<T: Ordered>(a: T, b: T) -> T {\n    if a > b {\n        return a\n    }\n    return b\n}\n\nfn main() {\n    print(larger(1, 2))\n}\n",
+    },
+    Topic {
+        name: "dictionaries",
+        title: "Dictionaries: finding a value by its key",
+        summary: "`{\"Ama\": 31}` has the type `{str: int}`; `d[key]` gives a `?` value, since it may not be there.",
+        body: "A dictionary keeps values by key: `var ages = {\"Ama\": 31}`. Its type is
+`{str: int}`. Keys are `int` or `str`; the values can be anything, all of
+the same type. An empty one needs its type: `var ages: {str: int} = {}`.
+
+`ages[\"Ama\"]` gives a `?int`, because the key might not be there; use
+`match`, or `.unwrap_or(0)`. `ages[\"Kofi\"] = 27` puts a value in.
+`ages.has(key)`, `ages.remove(key)` (true if it was there), `ages.keys()`,
+`ages.values()` and `ages.len()` do the rest, and
+`for name, age in ages { }` goes through it in the order the keys were
+put in.",
+        wrong: "fn main() {\n    var ages = {\"Ama\": 31}\n    ages[\"Ama\"] += 1\n}\n",
+        right: "fn main() {\n    var ages = {\"Ama\": 31}\n    ages[\"Ama\"] = ages[\"Ama\"].unwrap_or(0) + 1\n    print(ages[\"Ama\"].unwrap_or(0))\n}\n",
+    },
 ];
 
 /// The topic used when no phrase fits (a test keeps this from happening
@@ -315,6 +385,36 @@ say what nexac expected.",
 /// Phrases, checked in order: the first one found in the message decides
 /// its topic. More specific phrases come first.
 const PHRASES: &[(&str, &str)] = &[
+    // 0.13: first, since these also mention `self`, lists and `?`
+    ("takes plain `self`", "methods"),
+    ("`self`", "methods"),
+    ("only `self` can be changed", "methods"),
+    ("` on this", "let-var"),
+    ("it isn't a variable", "let-var"),
+    ("on a value of `", "methods"),
+    ("belongs to the type", "methods"),
+    ("the same name as a field", "methods"),
+    ("another `fn`", "methods"),
+    ("default value", "defaults"),
+    ("in the wrong place or given twice", "defaults"),
+    ("takes no value named", "defaults"),
+    ("without a name after one", "defaults"),
+    (":` isn't expected here", "defaults"),
+    ("` needs a value for `", "defaults"),
+    ("dictionary", "dictionaries"),
+    ("can be any type, so", "generics"),
+    ("empty `<>`", "generics"),
+    ("unknown limit", "generics"),
+    ("needs a type that is", "generics"),
+    ("can't tell what type `", "generics"),
+    ("is made with {} type", "generics"),
+    ("type(s), but", "generics"),
+    ("isn't made with other types", "generics"),
+    ("the type name `", "generics"),
+    ("as a name for a type here", "generics"),
+    ("needs more and more types", "generics"),
+    ("a second name", "loops"),
+    ("second name", "loops"),
     // files and limits
     ("isn't valid UTF-8 text", "files"),
     ("can't read ", "files"),
@@ -489,6 +589,7 @@ mod tests {
             include_str!("lexer.rs"),
             include_str!("parser.rs"),
             include_str!("checker.rs"),
+            include_str!("mono.rs"),
             include_str!("main.rs"),
         ];
         let mut out = Vec::new();

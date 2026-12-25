@@ -1,0 +1,8 @@
+// error: is made with 1 type(s), but 0 were given
+struct Stack<T> {
+    items: [T] = []
+}
+
+fn f(s: Stack) { }
+
+fn main() { }

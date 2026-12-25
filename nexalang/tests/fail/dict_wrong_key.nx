@@ -1,0 +1,5 @@
+// error: the keys of this dictionary are `str`
+fn main() {
+    var d = {"a": 1}
+    d[1] = 2
+}

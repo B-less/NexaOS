@@ -1,0 +1,5 @@
+// error: a `int` has no function `push`
+fn main() {
+    var x = 1
+    x.push(2)
+}

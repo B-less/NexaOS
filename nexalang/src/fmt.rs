@@ -22,6 +22,8 @@
 //!   the brackets, before `,` `:` `)` `]`, around `.` and `..`, between a
 //!   name and its `(` or `[`, after a unary `-`, around the `?` and `!` of
 //!   types (`?int`, `!void`) and before the `?` that passes on errors.
+//! - None around the `<` and `>` of types (`Stack<int>`), nor inside the
+//!   braces of a dictionary or its type (`{"a": 1}`, `{str: int}`; 0.13).
 //! - At most one empty line in a row; none at the start or end of the file,
 //!   after a line whose code ends in an opening bracket, or before a line starting
 //!   with a closing one. The file ends with one line break.
@@ -54,6 +56,25 @@ fn ends_expr(t: &Tok) -> bool {
             | Tok::RParen
             | Tok::RBracket
             | Tok::Question
+    )
+}
+
+/// A value or a type follows this, so a `{` after it is a dictionary.
+fn starts_value(t: &Tok) -> bool {
+    matches!(
+        t,
+        Tok::Colon
+            | Tok::Comma
+            | Tok::Assign
+            | Tok::LParen
+            | Tok::LBracket
+            | Tok::LAngle
+            | Tok::Arrow
+            | Tok::Question
+            | Tok::Bang
+            | Tok::Return
+            | Tok::EqEq
+            | Tok::NotEq
     )
 }
 
@@ -91,8 +112,10 @@ fn format_lf(src: &str) -> Result<String, Diag> {
     let mut prefix = vec![false; n]; // `?` or `!` of a type
     let mut postfix = vec![false; n]; // `?` after a value
     let mut index = vec![false; n]; // `[` after a value
+    let mut dict = vec![false; n]; // `{` or `}` of a dictionary or its type
+    let mut braces: Vec<bool> = Vec::new();
     for i in 0..n {
-        let prev_ends = i > 0 && ends_expr(&toks[i - 1].tok) && !prefix[i - 1];
+        let prev_ends = i > 0 && (dict[i - 1] && toks[i - 1].tok == Tok::RBrace || ends_expr(&toks[i - 1].tok) && !prefix[i - 1]);
         match toks[i].tok {
             Tok::Minus => unary[i] = !prev_ends,
             Tok::Question => {
@@ -104,6 +127,11 @@ fn format_lf(src: &str) -> Result<String, Diag> {
             }
             Tok::Bang => prefix[i] = true,
             Tok::LBracket => index[i] = prev_ends,
+            Tok::LBrace => {
+                dict[i] = i > 0 && starts_value(&toks[i - 1].tok) && !postfix[i - 1];
+                braces.push(dict[i]);
+            }
+            Tok::RBrace => dict[i] = braces.pop().unwrap_or(false),
             _ => {}
         }
     }
@@ -163,7 +191,7 @@ fn format_lf(src: &str) -> Result<String, Diag> {
                 Item::Comment => comment = Some(text(*a, *b).trim_end().to_string()),
                 Item::Tok(i) => {
                     if let Some(p) = prev {
-                        if space(&toks[p].tok, &toks[*i].tok, p, *i, &unary, &prefix, &postfix, &index) {
+                        if space(&toks[p].tok, &toks[*i].tok, p, *i, &unary, &prefix, &postfix, &index, &dict) {
                             code.push(' ');
                         }
                     }
@@ -222,7 +250,7 @@ fn format_lf(src: &str) -> Result<String, Diag> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn space(p: &Tok, n: &Tok, pi: usize, ni: usize, unary: &[bool], prefix: &[bool], postfix: &[bool], index: &[bool]) -> bool {
+fn space(p: &Tok, n: &Tok, pi: usize, ni: usize, unary: &[bool], prefix: &[bool], postfix: &[bool], index: &[bool], dict: &[bool]) -> bool {
     if matches!(p, Tok::LParen | Tok::LBracket) {
         return false;
     }
@@ -232,6 +260,12 @@ fn space(p: &Tok, n: &Tok, pi: usize, ni: usize, unary: &[bool], prefix: &[bool]
     if matches!(p, Tok::Dot | Tok::DotDot) || matches!(n, Tok::Dot | Tok::DotDot) {
         return false;
     }
+    if matches!(p, Tok::LAngle) || matches!(n, Tok::LAngle | Tok::RAngle) {
+        return false;
+    }
+    if (dict[pi] && *p == Tok::LBrace) || (dict[ni] && *n == Tok::RBrace) {
+        return false;
+    }
     if unary[pi] || prefix[pi] {
         return false;
     }
@@ -239,7 +273,7 @@ fn space(p: &Tok, n: &Tok, pi: usize, ni: usize, unary: &[bool], prefix: &[bool]
         return false;
     }
     if matches!(n, Tok::LParen) {
-        return !matches!(p, Tok::Ident(_) | Tok::RParen | Tok::RBracket);
+        return !matches!(p, Tok::Ident(_) | Tok::RParen | Tok::RBracket | Tok::RAngle);
     }
     if matches!(n, Tok::LBracket) && index[ni] {
         return false;
@@ -277,6 +311,16 @@ mod tests {
         assert_eq!(f("fn main() {\nlet xs = [ 1,2 ]\nprint(xs [0])\nfor i in 0 .. 3 { }\n}"), "fn main() {\n    let xs = [1, 2]\n    print(xs[0])\n    for i in 0..3 { }\n}\n");
         assert_eq!(f("fn h() -> !int {\nlet v = files . read(\"x\") ?\nreturn ok(len(v))\n}"), "fn h() -> !int {\n    let v = files.read(\"x\")?\n    return ok(len(v))\n}\n");
         assert_eq!(f("fn main() {\nlet a: [?int] = []\nlet b = not(true)\n}"), "fn main() {\n    let a: [?int] = []\n    let b = not (true)\n}\n");
+    }
+
+    #[test]
+    fn types_and_dictionaries() {
+        let want = "struct Stack<T: Key + Text, U> {\n    items: [Stack<?T, {str: U}>] = []\n\n    fn f<V>(var self, a: {str: int} = {}) -> {T: V} {\n        return Stack<int, [str]> { items: [] }\n    }\n}\n";
+        let messy = "struct Stack < T : Key+Text , U > {\nitems :[ Stack < ? T,{ str : U } > ]=[ ]\n\nfn f < V > ( var self,a:{ str:int }={ } )->{ T:V }{\nreturn Stack<int,[str]>{ items:[ ] }\n}\n}";
+        assert_eq!(f(messy), want);
+        assert_eq!(f(want), want);
+        let want = "fn main() {\n    let d = {\"a\": -1, \"b\": 2}\n    if a < b and c > d {\n        g({1: {2: 3}}, x: [{}])\n    }\n    for k, v in d { }\n}\n";
+        assert_eq!(f(&want.replace("{\"a\"", "{  \"a\"").replace("[{}]", "[ { } ]").replace("k, v", "k,v")), want);
     }
 
     #[test]

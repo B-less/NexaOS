@@ -1,0 +1,9 @@
+// error: expected `int`, but this is `str`
+struct S {
+    n: int = "one"
+}
+
+fn main() {
+    let s = S { }
+    print(s.n)
+}

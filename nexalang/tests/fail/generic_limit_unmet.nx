@@ -1,0 +1,8 @@
+// error: needs a type that is `Ordered`, but `bool` isn't
+fn larger<T: Ordered>(a: T, b: T) -> bool {
+    return a > b
+}
+
+fn main() {
+    print(larger(true, false))
+}

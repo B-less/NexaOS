@@ -1,0 +1,39 @@
+pub struct Grid<T> {
+    cells: {int: T} = {}
+    w: int
+    fallback: T
+
+    pub fn of(w: int, fallback: T) -> Grid<T> {
+        return Grid { w: w, fallback: fallback }
+    }
+    pub fn set(var self, x: int, y: int, v: T) -> ?T {
+        let k = key(self.w, x, y)
+        let old = self.cells[k]
+        self.cells[k] = v
+        return old
+    }
+    pub fn get(self, x: int, y: int) -> T {
+        return self.cells[key(self.w, x, y)].unwrap_or(self.fallback)
+    }
+    pub fn each(self) -> [T] {
+        return self.cells.values()
+    }
+    fn hidden(self) { }
+}
+
+pub enum Mode { On, Off }
+
+fn key(w: int, x: int, y: int) -> int {
+    return y * w + x
+}
+
+pub fn describe<T: Text>(g: Grid<T>, sep: str = "|", mode: Mode = Mode.On) -> str {
+    var out: [str] = []
+    for i, v in g.each() {
+        out.push("{i}={v}")
+    }
+    match mode {
+        On => { return out.join(sep) }
+        Off => { return "off" }
+    }
+}

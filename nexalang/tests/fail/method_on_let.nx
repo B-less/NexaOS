@@ -1,0 +1,13 @@
+// error: can't call `up` on `c`: it was made with `let`
+struct C {
+    n: int
+
+    fn up(var self) {
+        self.n += 1
+    }
+}
+
+fn main() {
+    let c = C { n: 0 }
+    c.up()
+}

@@ -1,0 +1,4 @@
+// error: only for functions inside
+fn f(self) { }
+
+fn main() { }

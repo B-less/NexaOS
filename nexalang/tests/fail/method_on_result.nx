@@ -1,0 +1,16 @@
+// error: can't call `up` on this
+struct C {
+    n: int = 0
+
+    fn up(var self) {
+        self.n += 1
+    }
+}
+
+fn make() -> C {
+    return C { }
+}
+
+fn main() {
+    make().up()
+}

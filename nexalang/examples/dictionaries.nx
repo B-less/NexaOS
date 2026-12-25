@@ -1,0 +1,114 @@
+// 0.13: {key: value}, in the order the keys were put in.
+struct Person {
+    name: str
+    phones: {str: str} = {}
+}
+
+fn total(prices: {str: int}, basket: [str]) -> !int {
+    var sum = 0
+    for item in basket {
+        match prices[item] {
+            some(p) => { sum += p }
+            none => { return err("no price for {item}") }
+        }
+    }
+    return ok(sum)
+}
+
+fn change(d: {str: [int]}) -> {str: [int]} {
+    var mine = d
+    mine["new"] = [9]
+    assert(mine.remove("a"))
+    return mine
+}
+
+fn main() {
+    var ages = {"Ama": 31, "Kofi": 27, "Esi": 45}
+    ages["Yaw"] = 19
+    ages["Ama"] = 32
+    print("{ages.len()} {ages["Ama"].unwrap_or(0)} {ages["Nobody"].unwrap_or(-1)}")
+    print("{ages.has("Esi")} {ages.remove("Esi")} {ages.remove("Esi")} {ages.has("Esi")}")
+    for name, age in ages {
+        print("{name} is {age}")
+    }
+    print(ages.keys().join(" "))
+    var sum = 0
+    for a in ages.values() {
+        sum += a
+    }
+    print(sum)
+
+    // removed and put back: it goes to the end
+    let kofi = ages["Kofi"].unwrap_or(0)
+    assert(ages.remove("Kofi"))
+    ages["Kofi"] = kofi
+    print(ages.keys().join(" "))
+
+    // changing it while looping doesn't change the loop
+    for name, _ in ages {
+        ages[name + "2"] = 0
+        assert(ages.remove(name))
+    }
+    print(ages.keys().join(" "))
+
+    // copies are separate; values can be anything
+    var lists = {"a": [1, 2], "b": []}
+    let kept = lists
+    lists["b"] = [3]
+    lists["b"] = lists["b"].unwrap_or([])
+    let changed = change(lists)
+    print("{kept["b"].unwrap_or([0]).len()} {lists["b"].unwrap_or([]).len()} {changed.keys().join(",")} {lists.keys().join(",")}")
+
+    var p = Person { name: "Ama" }
+    p.phones["home"] = "030 123"
+    p.phones["work"] = "024 {p.phones["home"].unwrap_or("?")}"
+    for place, number in p.phones {
+        print("{place}: {number}")
+    }
+
+    let grid = {"x": {1: "one"}, "y": {}}
+    match grid["x"] {
+        some(row) => { print(row[1].unwrap_or("-") + row[2].unwrap_or("-")) }
+        none => { }
+    }
+
+    let prices = {
+        "bread": 12
+        "milk": 9,
+        "eggs": 30,
+    }
+    print(unwrap_or(total(prices, ["bread", "eggs"]), 0))
+    match total(prices, ["bread", "tea"]) {
+        ok(n) => { print(n) }
+        err(m) => { print(m) }
+    }
+
+    // many keys: numbers and text
+    var squares: {int: int} = {}
+    var words: {str: str} = {}
+    for i in 0..5000 {
+        squares[i * 7919 - 1000] = i * i
+        words["w{i}"] = "v{i}"
+    }
+    for i in 0..5000 {
+        if i % 3 != 0 {
+            assert(squares.remove(i * 7919 - 1000))
+            assert(words.remove("w{i}"))
+        }
+    }
+    var good = squares.len() == 1667 and words.len() == 1667
+    for i in 0..5000 {
+        let there = i % 3 == 0
+        if squares.has(i * 7919 - 1000) != there or words["w{i}"].unwrap_or("") != unwrap_or(if_there(there, i), "") {
+            good = false
+        }
+    }
+    print(good)
+}
+
+fn if_there(there: bool, i: int) -> ?str {
+    if there {
+        return some("v{i}")
+    }
+    return none
+}
