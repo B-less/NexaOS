@@ -104,8 +104,18 @@ try:
     check("...and on again, with its networks", wifi.radio() is True and len(wifi.list_networks()) == 4)
 
     mock.terminate(); mock.wait(5)
+    has_radio, wifi._has_radio = wifi._has_radio, lambda: True
     e = raises(wifi.WifiError, wifi.status)
     check("iwd not running -> friendly error", e is not None and "isn't running" in str(e), str(e))
+    wifi._has_radio = lambda: False
+    e = raises(wifi.WifiError, wifi.status)
+    check("...and no radio at all -> says so", str(e) == "No Wi-Fi hardware found.", str(e))
+
+    class Spawn:
+        message = "GDBus.Error:org.freedesktop.DBus.Error.Spawn.ExecFailed: Failed to execute program net.connman.iwd: Permission denied"
+    check("D-Bus failing to start iwd -> says the same", wifi._friendly(Spawn) == "No Wi-Fi hardware found.", wifi._friendly(Spawn))
+    wifi._has_radio = has_radio
+    check("a missing /sys folder means no radio", wifi._has_radio("/nonexistent") is False)
 finally:
     if mock.poll() is None:
         mock.kill()

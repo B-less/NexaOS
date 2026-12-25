@@ -199,7 +199,7 @@ def main(argv):
         # A choice from Settings > Keyboard reaches the running keyboard.
         conf = "/home/user/.config/nexa/phone-keyboard"
         vm.run(as_user(f"echo size=l > {conf}"))
-        got = vm.run("for i in $(seq 30); do pgrep -a wvkbd | grep -c -- ' 250 ' && break; sleep 1; done", 100)
+        got = vm.run("for i in $(seq 30); do tr '\\0' ' ' < /proc/$(pgrep -x wvkbd-mobintl)/cmdline | grep -c -- '-H 250 ' && break; sleep 1; done", 100)
         ok = got is not None and got.strip().endswith("1")
         failed += not ok
         print(f"{'ok  ' if ok else 'FAIL'} the keyboard follows Settings" + ("" if ok else f": {got!r}"), flush=True)

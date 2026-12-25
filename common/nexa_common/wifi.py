@@ -72,8 +72,20 @@ class PassphraseRequired(WifiError):
 _bus_factory = lambda: Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
 
 
+def _has_radio(where="/sys/class/ieee80211"):
+    """Does the kernel know a Wi-Fi device?"""
+    try:
+        return bool(os.listdir(where))
+    except OSError:
+        return False
+
+
 def _friendly(err):
-    if "ServiceUnknown" in (err.message or "") or "was not provided by any .service" in (err.message or ""):
+    text = err.message or ""
+    # D-Bus can't start iwd itself (OpenRC does): Spawn.* when it tries.
+    if any(t in text for t in ("ServiceUnknown", "DBus.Error.Spawn.", "Failed to execute program", "was not provided by any .service")):
+        if not _has_radio():
+            return "No Wi-Fi hardware found."
         return "The Wi-Fi service isn't running. If this keeps happening, restart NexaOS."
     m = _REMOTE_ERROR_RE.search(err.message or "")
     if m:
