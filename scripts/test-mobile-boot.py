@@ -49,11 +49,14 @@ class Machine:
         self.mon_path, self.ser_path = (os.path.join(self.work, n) for n in ("mon.sock", "ser.sock"))
         qmp_path = os.path.join(self.work, "qmp.sock")
         self.err = os.path.join(self.work, "qemu.err")
+        # A window on a PC gives the phone a wide screen (seen with QEMU's GTK
+        # window on Windows): it has to become a phone all the same.
+        wide = dict(os.environ, NEXA_SCREEN_W="1280", NEXA_SCREEN_H="800")
         self.proc = subprocess.Popen(
             ["sh", os.path.join(REPO, "scripts", "run-mobile.sh"), image, "-snapshot", "-display", "none",
              "-serial", f"unix:{self.ser_path},server,nowait", "-monitor", f"unix:{self.mon_path},server,nowait",
              "-qmp", f"unix:{qmp_path},server,nowait"],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=open(self.err, "w"))
+            env=wide, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=open(self.err, "w"))
         self.mon, self.ser = self.connect(self.mon_path), self.connect(self.ser_path)
         self.ser.settimeout(0.5)
         self.qmp, self.pressed = self.connect(qmp_path), False

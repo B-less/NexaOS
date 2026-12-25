@@ -84,6 +84,8 @@ step_packages() {
 step_system() {
     [ -d build/icons ] || run "$base" sh scripts/build-icons.sh assets/icons build/icons
     provision system
+    # nexa-desktop: the phone interface, whatever the screen's shape.
+    own sh -c "mkdir -p $root/etc/nexa && echo 'NexaOS for phones' > $root/etc/nexa/phone"
 }
 
 step_image() {

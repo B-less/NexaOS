@@ -22,5 +22,5 @@ fi
 # shellcheck disable=SC2086
 exec qemu-system-aarch64 -M virt $accel -smp 4 -m 3G -bios "$fw" \
     -drive "file=$img,if=none,id=disk,format=qcow2" -device virtio-blk-pci,drive=disk \
-    -device virtio-gpu-pci,xres=720,yres=1440 -device virtio-keyboard-pci -device virtio-tablet-pci \
+    -device "virtio-gpu-pci,xres=${NEXA_SCREEN_W:-720},yres=${NEXA_SCREEN_H:-1440}" -device virtio-keyboard-pci -device virtio-tablet-pci \
     -device virtio-rng-pci -nic user,model=virtio-net-pci "$@"

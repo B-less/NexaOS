@@ -1650,14 +1650,23 @@ gpu_id() {
 }
 # A phone's screen: upright and at least 1.7 times as tall as wide (tablet
 # panels, often upright too, are 1.33 to 1.6). Every connected screen must be.
+# The phone image (/etc/nexa/phone, scripts/build-mobile.sh) is always a phone.
+# In a virtual machine its screen follows the shape of the window on the PC,
+# so there it gets a phone's screen of its own, and the window shows it.
 phone_screen() {
+    phone_mode=
+    if [ -e /etc/nexa/phone ]; then
+        case "$(gpu_id)" in *virtio*) phone_mode=720x1440 phone_scale=2; return 0 ;; esac
+    fi
     found=1
     for c in /sys/class/drm/card*-*; do
         [ "$(cat "$c/status" 2>/dev/null)" = connected ] || continue
         mode=$(head -n 1 "$c/modes" 2>/dev/null)
         w=${mode%%x*} h=${mode#*x}
         h=${h%%[!0-9]*}
-        [ "${w:-0}" -gt 0 ] 2>/dev/null && [ $((h * 10)) -ge $((w * 17)) ] || return 1
+        [ "${w:-0}" -gt 0 ] 2>/dev/null || return 1
+        [ $((h * 10)) -ge $((w * 17)) ] || [ -e /etc/nexa/phone ] || return 1
+        [ "$h" -ge "$w" ] || w=$h
         phone_scale=$(((w + 180) / 360))  # 720 wide: 2, 1080: 3
         [ "$phone_scale" -ge 1 ] || phone_scale=1
         found=0
@@ -1670,6 +1679,7 @@ screen_conf() {
         echo "# Written by nexa-desktop at each start, for the screen it found."
         if phone_screen; then
             echo '# Apps are laid out for a screen 360 wide (docs/WRITING_NEXA_APPS.md).'
+            [ -z "$phone_mode" ] || echo "output * mode --custom $phone_mode"
             echo "output * scale $phone_scale"
             echo 'set $floating_apps ^$'
             echo 'workspace_layout tabbed'
