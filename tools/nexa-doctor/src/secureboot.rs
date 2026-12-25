@@ -198,7 +198,20 @@ pub fn read(sys: &Path) -> Keys {
         problems: vec![],
     };
     k.problems = problems(&k);
+    if virtual_machine(sys) {
+        // Its firmware comes without keys: nobody cleared them, and there
+        // is no BIOS setup with factory keys to go to.
+        k.problems.retain(|p| p.id != "secureboot-cleared");
+    }
     k
+}
+
+/// QEMU, VirtualBox, VMware, Hyper-V and the like, by what the machine says it is.
+fn virtual_machine(sys: &Path) -> bool {
+    let dmi = |f: &str| fs::read_to_string(sys.join("class/dmi/id").join(f)).unwrap_or_default();
+    let (maker, model) = (dmi("sys_vendor"), dmi("product_name"));
+    ["QEMU", "innotek", "VMware", "Parallels", "Xen"].iter().any(|v| maker.starts_with(v))
+        || ["Virtual Machine", "VirtualBox", "KVM"].iter().any(|v| model.starts_with(v))
 }
 
 const RESTORE: &str = "Restart, open the BIOS setup (ThinkPad: F1; Dell: F2; HP: F10), go to Security > Secure Boot \
@@ -378,6 +391,12 @@ pub mod tests {
         assert_eq!(k.problems[0].id, "secureboot-cleared");
         assert!(k.problems[0].detail.contains("Restore Factory Keys") && k.problems[0].detail.contains("Windows may not start"));
         assert!(text(&k).contains("CLEARED"));
+        // A virtual machine's firmware never had keys: nothing to warn about.
+        fs::create_dir_all(r.join("class/dmi/id")).unwrap();
+        fs::write(r.join("class/dmi/id/sys_vendor"), "QEMU\n").unwrap();
+        assert!(read(&r).problems.is_empty());
+        fs::write(r.join("class/dmi/id/sys_vendor"), "LENOVO\n").unwrap();
+        assert_eq!(read(&r).problems.len(), 1);
         // Factory keys back: no problem; the 2023 note shows.
         put(&d, "SetupMode", GLOBAL, &[0]);
         put(&d, "SecureBoot", GLOBAL, &[1]);

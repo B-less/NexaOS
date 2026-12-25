@@ -29,14 +29,15 @@ CHECKS = [
     ("bar", "pgrep -u user -x waybar | wc -l", r"^[1-9]"),
     ("Orbit", "pgrep -u user -x nexa-orbit | wc -l", r"^[1-9]"),
     ("notifications", "pgrep -u user -x nexa-signald | wc -l", r"^[1-9]"),
-    ("lock screen", "pgrep -u user -x nexa-locker | wc -l", r"^1$"),
+    ("lock screen", "pgrep -u user -x nexa-locker | wc -l", r"^2$"),  # it, and its watcher
     ("system broker", "su user -c 'nexa-brokerd call set_timezone \"{\\\"zone\\\":\\\"Africa/Accra\\\"}\"'", r'"ok":\s*true'),
     ("broker says no to others", "su nexa-mind -s /bin/sh -c 'nexa-brokerd call set_brightness {}'", r"only administrators"),
     ("app sandbox", "dmesg | grep -ci 'landlock: Up and running'", r"^1$"),
     ("firewall", "nft list ruleset | grep -c 'policy drop'", r"^[1-9]"),
     ("network", "ip -4 addr show | grep -c 'inet 10.0.2'", r"^1$"),
     ("memory swap", "grep -c zram /proc/swaps", r"^1$"),
-    ("failed services", "rc-status --crashed 2>/dev/null | wc -l", r"^0$"),
+    # Bluetooth can't run here: Alpine's kernel for virtual machines has none.
+    ("failed services", "rc-status --crashed 2>/dev/null | grep -vc bluetooth", r"^0$"),
 ]
 
 

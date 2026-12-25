@@ -5,13 +5,14 @@
 # Without an ARM computer QEMU emulates one: expect it to be slow.
 set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd)
-img=$repo/dist/mobile/NexaOS-Mobile-$(sed -n 's/^PROJECT_VERSION=//p' "$repo/build.conf").qcow2
+img=$repo/dist/mobile/NexaOS-Mobile-$(sed -n 's/^PROJECT_VERSION=//p' "$repo/build.conf" 2>/dev/null).qcow2
 case ${1:-} in *.qcow2) img=$1; shift ;; esac
 for fw in /usr/share/qemu-efi-aarch64/QEMU_EFI.fd /usr/share/AAVMF/AAVMF_CODE.fd \
           /usr/share/edk2/aarch64/QEMU_EFI.fd /opt/homebrew/share/qemu/edk2-aarch64-code.fd \
           /usr/share/qemu/edk2-aarch64-code.fd; do
     [ -f "$fw" ] && break
 done
+[ -f "$img" ] || { echo "No such image: $img" >&2; exit 1; }
 [ -f "$fw" ] || { echo "The ARM start-up firmware is missing (Debian/Ubuntu: qemu-efi-aarch64)" >&2; exit 1; }
 if [ "$(uname -m)" = aarch64 ] && [ -w /dev/kvm ]; then
     accel="-accel kvm -cpu host"

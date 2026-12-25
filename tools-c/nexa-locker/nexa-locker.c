@@ -1238,7 +1238,10 @@ static void draw_scene(cairo_t *cr, struct output *o, double W, double H) {
     cairo_fill(cr);
     double nw = text(cr, "JetBrains Mono Bold", 14 * U, 5 * U, "NEXA", m + 30 * U, m, 0, th->text, 1);
     snprintf(buf, sizeof buf, "//  %s@%s", A.user, A.host);
-    text(cr, "JetBrains Mono", 12 * U, 0, buf, m + 40 * U + nw, m, 0, th->muted, 0.9);
+    /* On a phone-shaped screen it would run into the readings. (JetBrains
+     * Mono: every character is 0.6 of the size wide.) */
+    if (m + 40 * U + nw + g_utf8_strlen(buf, -1) * 0.6 * 12 * U < W - m - 250 * U - 12 * U)
+        text(cr, "JetBrains Mono", 12 * U, 0, buf, m + 40 * U + nw, m, 0, th->muted, 0.9);
 
     /* Top right: live readings. */
     const struct telemetry *tm = &A.tm;
@@ -1277,9 +1280,13 @@ static void draw_scene(cairo_t *cr, struct output *o, double W, double H) {
     snprintf(buf, sizeof buf, "linux %s", tm->kernel);
     text(cr, "JetBrains Mono", 10 * U, 0, buf, tx, ty + nrows * row, 0, th->muted, 0.6);
 
-    /* Bottom left: what happened, newest last. */
+    /* Bottom left: what happened, newest last; above the power buttons
+     * where a line would run into them. */
+    double widest = 0, foot = H - m;
+    for (int i = 0; i < A.nlog; i++) widest = fmax(widest, g_utf8_strlen(A.log[i], -1) * 0.6 * 11 * U);
+    if (m + widest > W - m - 26 * U - 2 * 78 * U - 36 * U) foot -= 72 * U;
     for (int i = 0; i < A.nlog; i++) {
-        double yy = H - m - (A.nlog - 1 - i) * 18 * U;
+        double yy = foot - (A.nlog - 1 - i) * 18 * U;
         double a = 0.35 + 0.6 * (i + 1) / A.nlog;
         text(cr, "JetBrains Mono", 11 * U, 0, A.log[i], m, yy, 0, i == A.nlog - 1 ? th->text : th->muted, a);
     }

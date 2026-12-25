@@ -10,6 +10,8 @@ on:
     paths:
       - '.github/workflows/build-mobile.yml'
       - 'scripts/build-mobile*.sh'
+      - 'scripts/run-mobile.sh'
+      - 'scripts/test-mobile-boot.py'
       - 'scripts/mobile/**'
   workflow_dispatch:
 
@@ -53,7 +55,7 @@ jobs:
         if: always()
         run: |
           sudo chown -R "$(id -u)" dist/mobile || true
-          cp scripts/mobile/start-nexaos-mobile.bat dist/mobile/ || true
+          cp scripts/mobile/start-nexaos-mobile.bat scripts/mobile/README.txt scripts/run-mobile.sh dist/mobile/ || true
 
       - uses: actions/upload-artifact@v4
         if: always()
