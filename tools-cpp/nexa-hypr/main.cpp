@@ -17,6 +17,8 @@
 // (CDesktopAnimationManager::animationPopin). nexa-hypr-plugin loads it
 // after start-up, and nexa-desktop turns it off for this Hyprland if the
 // session ever ends with an error.
+#include <dlfcn.h>
+
 #include <src/Compositor.hpp>
 #include <src/config/ConfigManager.hpp>
 #include <src/desktop/Workspace.hpp>
@@ -239,15 +241,10 @@ static SDispatchResult setIcons(std::string args) {
     return {};
 }
 
-static void* findOne(const std::string& name, const std::string& qualified) {
-    void* target = nullptr;
-    int   found  = 0;
-    for (const auto& f : HyprlandAPI::findFunctionsByName(g_handle, name))
-        if (f.demangled.find(qualified) != std::string::npos) {
-            target = f.address;
-            found++;
-        }
-    return found == 1 ? target : nullptr;
+// By symbol, from Hyprland itself: HyprlandAPI::findFunctionsByName runs `nm`,
+// which NexaOS doesn't ship. Null when this Hyprland has no such function.
+static void* findOne(const char* symbol) {
+    return dlsym(RTLD_DEFAULT, symbol);
 }
 
 APICALL EXPORT std::string PLUGIN_API_VERSION() {
@@ -262,7 +259,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
         throw std::runtime_error("[nexa-hypr] version mismatch");
     }
 
-    if (void* target = findOne("animationPopin", "CDesktopAnimationManager::animationPopin")) {
+    if (void* target = findOne("_ZN24CDesktopAnimationManager14animationPopinEN9Hyprutils6Memory14CSharedPointerIN7Desktop4View7CWindowEEEbf")) {
         g_popinHook = HyprlandAPI::createFunctionHook(g_handle, target, (void*)&hkPopin);
         if (g_popinHook && !g_popinHook->hook())
             g_popinHook = nullptr;
@@ -276,7 +273,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     HyprlandAPI::addDispatcherV2(g_handle, "nexalaunchfrom", launchFrom);
     HyprlandAPI::addDispatcherV2(g_handle, "nexaicons", setIcons);
     // Minimising into the icon: optional; without it windows minimise as usual.
-    if (void* target = findOne("moveActiveToWorkspaceSilent", "CKeybindManager::moveActiveToWorkspaceSilent")) {
+    if (void* target = findOne("_ZN15CKeybindManager27moveActiveToWorkspaceSilentENSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEE")) {
         g_moveHook = HyprlandAPI::createFunctionHook(g_handle, target, (void*)&hkMoveSilent);
         if (g_moveHook && !g_moveHook->hook())
             g_moveHook = nullptr;

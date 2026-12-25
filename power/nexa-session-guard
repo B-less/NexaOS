@@ -1,0 +1,103 @@
+#!/bin/sh
+# Never a black screen: decides how much of the desktop's graphics to use,
+# from how the last starts went. nexa-desktop asks before it starts
+# Hyprland and reports how it ended; the session itself says when it is up.
+#
+#   level 0  full effects        level 1  no blur, shadows or animations
+#   level 2  Sway
+#
+#   begin ID        print the level for this start (ID: graphics driver,
+#                   kernel and Hyprland; the level is forgotten when it changes)
+#   ended STATUS S  Hyprland ended after S seconds with this exit status
+#   watch           in the session: once the lock screen has been passed (or
+#                   there is none), this start counts as good
+#
+# A start that crashed takes the next one a level down. So do two in a row
+# that were never got past (the computer was switched off at a black screen;
+# one alone can be the power button at the lock screen). Hyprland's own
+# answer to a crash is its "safe mode", which loads no config: nothing but a
+# black screen on NexaOS, so nexa-desktop doesn't use its watchdog.
+set -u
+dir=$HOME/.cache/nexa
+level_f=$dir/desktop-level        # LEVEL, then ID
+starting=$dir/desktop-starting    # from the start until it counts as good: how many such in a row
+plugins=$dir/desktop-plugins      # nexa-hypr-plugin: plugins loaded in this start
+told=$dir/desktop-told
+mkdir -p "$dir"
+
+level() { n=$(sed -n 1p "$level_f" 2>/dev/null); case "$n" in [012]) echo "$n" ;; *) echo 0 ;; esac; }
+step_down() {  # WHY
+    if [ -f "$plugins" ]; then
+        # The plugins first: the desktop itself may be fine.
+        cp "$plugins" "$dir/desktop-plugins-failed"
+        rm -f "$plugins"
+        echo "nexa-session-guard: $1; plugins off" >&2
+        return
+    fi
+    n=$(level)
+    [ "$n" -lt 2 ] && n=$((n + 1))
+    { echo "$n"; sed -n '2,$p' "$level_f" 2>/dev/null; } > "$level_f.new" && mv "$level_f.new" "$level_f"
+    rm -f "$told"
+    echo "nexa-session-guard: $1; now level $n" >&2
+}
+
+case "${1:-}" in
+    begin)
+        id=${2:-}
+        [ "$(sed -n '2,$p' "$level_f" 2>/dev/null)" = "$id" ] || {
+            printf '0\n%s\n' "$id" > "$level_f"
+            rm -f "$starting" "$plugins" "$dir/desktop-plugins-failed" "$told"
+        }
+        n=$(cat "$starting" 2>/dev/null)
+        case "$n" in [0-9]) ;; *) n=0 ;; esac
+        if [ "$n" -ge 2 ]; then
+            step_down "the last $n starts never got past the lock screen"
+            n=0
+        fi
+        rm -f "$plugins"
+        echo $((n + 1)) > "$starting"
+        level ;;
+    ended)
+        status=${2:-1} secs=${3:-0}
+        case "$status" in
+            0) rm -f "$starting" "$plugins"; exit 0 ;;
+            129|130|137|143) exit 0 ;;  # stopped from outside: says nothing about it
+        esac
+        # It may have been locked: come back locked, as after a logout
+        # (nexa-login-lock), even where the desktop starts without asking.
+        : > "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/nexa-logged-out" 2>/dev/null
+        # Keep what it said (the last three times): the next start overwrites it.
+        keep=$dir/desktop-crashes/$(date +%Y%m%d-%H%M%S)
+        mkdir -p "$keep"
+        cp "$HOME/.cache/nexa-hyprland.log" "$keep/" 2>/dev/null
+        report=$(ls -t "$HOME"/.cache/hyprland/hyprlandCrashReport*.txt 2>/dev/null | head -n 1)
+        [ -n "$report" ] && cp "$report" "$keep/"
+        ls -d "$dir"/desktop-crashes/*/ | sort -r | tail -n +4 | while read -r old; do rm -rf "$old"; done
+        # Up and used for a while before it crashed: just start it again.
+        if [ ! -f "$starting" ] && [ "$secs" -ge 600 ]; then exit 0; fi
+        rm -f "$starting"
+        step_down "Hyprland ended with status $status after $secs s" ;;
+    watch)
+        sleep "${NEXA_GUARD_WAIT:-20}"
+        # Locked with no lock screen: Hyprland's "lockscreen app died" page,
+        # which nobody can get past. Put one up (allow_session_lock_restore).
+        alone=0
+        while :; do
+            if pgrep -u "$(id -u)" 'nexa-locker|swaylock|^nexa-lock$' >/dev/null 2>&1; then
+                alone=0
+            elif [ "$(hyprctl locked 2>/dev/null)" = true ]; then
+                alone=$((alone + 1))
+                [ $alone -ge 2 ] && { nexa-lock --boot; alone=0; }
+            else
+                break
+            fi
+            sleep "${NEXA_GUARD_STEP:-3}"
+        done
+        rm -f "$starting"
+        if [ "$(level)" != 0 ] && [ ! -f "$told" ]; then
+            : > "$told"
+            notify-send -a NexaOS -i dialog-information "Simpler graphics" \
+                "The full effects didn't start properly on this graphics card, so NexaOS turned them off. A NexaOS update tries them again." 2>/dev/null
+        fi ;;
+    *) echo "usage: nexa-session-guard begin ID | ended STATUS SECONDS | watch" >&2; exit 2 ;;
+esac

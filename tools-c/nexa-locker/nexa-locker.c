@@ -133,6 +133,7 @@ struct output {
     struct wl_surface *surface;
     struct ext_session_lock_surface_v1 *lock_surface;
     int width, height, configured;
+    int first;                /* the plain first frame is up */
     struct buffer buf[2];
     cairo_surface_t *bg;
     int bg_w, bg_h;
@@ -147,6 +148,7 @@ struct output {
     int cap_state;            /* 1 waiting, 2 done, -1 failed */
 };
 
+#define LOCK_WAIT_S 20
 enum { P_SLEEP, P_RESTART, P_OFF };
 enum { RP_KEY, RP_WRONG, RP_GOOD };
 /* Transitions: leaving for someone else's desktop, the black screen while
@@ -1496,9 +1498,41 @@ static void render_frame(cairo_t *cr, struct output *o, cairo_surface_t *bg, cai
     draw_transition(cr, src, BW, BH, s);
 }
 
+/* The first frame, before the screen counts as locked: a plain one (or the
+ * desktop as it was, when switching person), at once. Hyprland refuses the
+ * lock of a client that takes some seconds to draw, and then stays locked
+ * with nothing on screen; the wallpaper and the glass can take that long on
+ * a slow or busy computer. */
+static int render_first(struct output *o, int BW, int BH) {
+    struct buffer *b = &o->buf[0];
+    if (b->busy || ((b->w != BW || b->h != BH) && make_buffer(b, BW, BH) < 0)) return -1;
+    cairo_t *cr = cairo_create(b->cs);
+    cairo_set_source_rgb(cr, A.th.bg.r, A.th.bg.g, A.th.bg.b);
+    cairo_paint(cr);
+    if (o->snap) {
+        cairo_scale(cr, (double)BW / cairo_image_surface_get_width(o->snap),
+                    (double)BH / cairo_image_surface_get_height(o->snap));
+        cairo_set_source_surface(cr, o->snap, 0, 0);
+        cairo_paint(cr);
+    }
+    cairo_destroy(cr);
+    cairo_surface_flush(b->cs);
+    wl_surface_set_buffer_scale(o->surface, o->scale > 0 ? o->scale : 1);
+    wl_surface_attach(o->surface, b->wl, 0, 0);
+    wl_surface_damage_buffer(o->surface, 0, 0, BW, BH);
+    wl_surface_commit(o->surface);
+    b->busy = 1;
+    wl_display_flush(A.display);
+    return 0;
+}
+
 static void render_output(struct output *o) {
     if (!o->configured || !o->width || !o->height) return;
     int s = o->scale > 0 ? o->scale : 1, BW = o->width * s, BH = o->height * s;
+    if (!A.locked) {
+        if (!o->first && render_first(o, BW, BH) == 0) o->first = 1;
+        return;  /* the rest once it's locked (lock_locked) */
+    }
     struct buffer *b = NULL;
     for (int i = 0; i < 2; i++)
         if (!o->buf[i].busy) { b = &o->buf[i]; break; }
@@ -1958,6 +1992,11 @@ static void ptr_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, 
 static void power_action(int which) {
     static const char *acts[3] = {"suspend", "reboot", "poweroff"};
     add_log("power: %s", acts[which]);
+    /* Pressed here, so the screen works: nexa-session-guard must not take
+     * a shutdown from the lock screen for a desktop that never came up. */
+    const char *home = getenv("HOME");
+    char mark[512];
+    if (home && snprintf(mark, sizeof mark, "%s/.cache/nexa/desktop-starting", home) < (int)sizeof mark) unlink(mark);
     pid_t pid = fork();
     if (pid == 0) {
         int fd = open("/dev/null", O_RDWR);
@@ -2046,6 +2085,7 @@ static const struct wl_registry_listener registry_listener = {.global = reg_glob
 
 static void lock_locked(void *d, struct ext_session_lock_v1 *l) {
     A.locked = 1;
+    A.redraw = 1;
     waiting_ask(&A.waiting, A.since, now_s());
     add_log(A.boot ? "session started, locked" : "session locked (ext-session-lock-v1)");
     if (A.switch_to[0]) A.tr_at = now_s();     /* the hand-over starts now */
@@ -2280,6 +2320,14 @@ static int run_locker(void) {
         /* Power-button helpers. SIGCHLD stays default: pam_unix waits for
          * its own unix_chkpwd child, which an ignored SIGCHLD would break. */
         while (waitpid(-1, NULL, WNOHANG) > 0) {}
+
+        /* No answer to the lock request: say so instead of waiting for ever
+         * (nexa-lock tries again). */
+        if (!A.locked && A.running && now_s() - A.start_at > LOCK_WAIT_S) {
+            fprintf(stderr, "nexa-locker: the compositor didn't confirm the lock\n");
+            A.exit_code = 2;
+            break;
+        }
 
         time_t s = time(NULL);
         if (s != last_sec) {

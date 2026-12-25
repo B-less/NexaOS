@@ -3,7 +3,8 @@
 # version NexaOS ships): /etc/hypr/hyprland.conf as generate-configs.sh
 # writes it, plus every file it sources as nexa-theme, Settings >
 # Accessibility and Settings > Mouse & Touchpad write them, in each
-# combination of glass, Reduce transparency and Reduce motion.
+# combination of glass, Reduce transparency and Reduce motion; and
+# nexa-gpu.conf as nexa-desktop writes it for each kind of graphics card.
 #
 # Usage: sh scripts/test-hypr-config.sh        (needs Docker)
 set -eu
@@ -17,6 +18,12 @@ docker run --rm --user 1000:1000 -v "$repo:/src:ro" -e XDG_RUNTIME_DIR=/tmp "$im
 set -eu
 sed -n "/<< .HYPR_EOF./,/^HYPR_EOF/p" /src/scripts/generate-configs.sh | sed "1d;\$d" > /tmp/hyprland.conf
 [ -s /tmp/hyprland.conf ] || { echo "FAIL: could not extract hyprland.conf"; exit 1; }
+: > /tmp/gpu-full
+for kind in simple nouveau; do
+    mark=$(echo $kind | tr a-z A-Z)_EOF
+    sed -n "/<< .$mark./,/^$mark/p" /src/scripts/generate-configs.sh | sed "1d;\$d" > /tmp/gpu-$kind
+    [ -s /tmp/gpu-$kind ] || { echo "FAIL: could not extract nexa-gpu.conf ($kind)"; exit 1; }
+done
 fail=0
 for glass in True False; do for solid in false true; do for still in false true; do
     export HOME=/tmp/home-$glass-$solid-$still
@@ -31,14 +38,17 @@ import os
 open(os.path.expanduser(\"~/.config/hypr/nexa-access.conf\"), \"w\").write(accessconf.hypr_conf(p))
 open(os.path.expanduser(\"~/.config/hypr/nexa-input.conf\"), \"w\").write(inputconf.hypr_conf(inputconf.load()))
 "
+    for gpu in full simple nouveau; do
+    cp /tmp/gpu-$gpu $HOME/.config/hypr/nexa-gpu.conf
     out=$(Hyprland --verify-config -c /tmp/hyprland.conf 2>&1 || true)
     if echo "$out" | grep -qi "config ok"; then
-        echo "PASS glass=$glass reduce_transparency=$solid reduce_motion=$still"
+        echo "PASS glass=$glass reduce_transparency=$solid reduce_motion=$still graphics=$gpu"
     else
-        echo "FAIL glass=$glass reduce_transparency=$solid reduce_motion=$still"
+        echo "FAIL glass=$glass reduce_transparency=$solid reduce_motion=$still graphics=$gpu"
         echo "$out" | grep -iv "^\s*$" | tail -15
         fail=1
     fi
+    done
 done; done; done
 exit $fail
 '

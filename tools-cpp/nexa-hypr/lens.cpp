@@ -11,9 +11,11 @@
 // from ignore_alpha, the damage, the panel on top) stays Hyprland's.
 //
 // A separate plugin from nexa-hypr.so, so a fault here can't take the
-// window animations down with it: nexa-hypr-plugin loads each with its own
-// crash guard. If the shader doesn't build on this GPU, it says so once
+// window animations down with it, and each can be used without the other
+// (nexa-hypr-plugin loads them). If the shader doesn't build on this GPU, it says so once
 // and Hyprland's plain blur is used.
+#include <dlfcn.h>
+
 #include <src/Compositor.hpp>
 #include <src/desktop/view/LayerSurface.hpp>
 #include <src/helpers/Monitor.hpp>
@@ -222,15 +224,10 @@ static SDispatchResult setLens(std::string args) {
     return {};
 }
 
-static void* findOne(const std::string& name, const std::string& qualified) {
-    void* target = nullptr;
-    int   found  = 0;
-    for (const auto& f : HyprlandAPI::findFunctionsByName(g_handle, name))
-        if (f.demangled.find(qualified) != std::string::npos) {
-            target = f.address;
-            found++;
-        }
-    return found == 1 ? target : nullptr;
+// By symbol, from Hyprland itself: HyprlandAPI::findFunctionsByName runs `nm`,
+// which NexaOS doesn't ship. Null when this Hyprland has no such function.
+static void* findOne(const char* symbol) {
+    return dlsym(RTLD_DEFAULT, symbol);
 }
 
 APICALL EXPORT std::string PLUGIN_API_VERSION() {
@@ -239,12 +236,12 @@ APICALL EXPORT std::string PLUGIN_API_VERSION() {
 
 APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     g_handle = handle;
-    if (__hyprland_api_get_hash() != __hyprland_api_get_client_hash()) {
+    if (std::string(__hyprland_api_get_hash()) != __hyprland_api_get_client_hash()) {  // the text, not the addresses
         HyprlandAPI::addNotification(handle, "[nexa-lens] Built for another Hyprland: not loaded", CHyprColor{1.0, 0.4, 0.4, 1.0}, 6000);
         throw std::runtime_error("nexa-lens: version mismatch");
     }
-    void* blur = findOne("renderTextureWithBlurInternal", "CHyprOpenGLImpl::renderTextureWithBlurInternal");
-    void* tex  = findOne("renderTextureInternal", "CHyprOpenGLImpl::renderTextureInternal(");
+    void* blur = findOne("_ZN15CHyprOpenGLImpl29renderTextureWithBlurInternalEN9Hyprutils6Memory14CSharedPointerI8CTextureEERKNS0_4Math4CBoxERKNS_18STextureRenderDataE");
+    void* tex  = findOne("_ZN15CHyprOpenGLImpl21renderTextureInternalEN9Hyprutils6Memory14CSharedPointerI8CTextureEERKNS0_4Math4CBoxERKNS_18STextureRenderDataE");
     if (blur && tex) {
         g_texHook  = HyprlandAPI::createFunctionHook(handle, tex, (void*)&hkTex);
         g_blurHook = HyprlandAPI::createFunctionHook(handle, blur, (void*)&hkBlur);

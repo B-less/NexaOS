@@ -207,6 +207,17 @@ memory and CPU before and after, and on the 2 GB profile.
   that Hyprland, the launch logic's unit tests, the loader in 7 cases,
   Orbit's command through a stand-in socket. Not yet run inside Hyprland:
   that needs a GPU (this build machine has none).
+- **The plugins are off by default** (since the black screen on a GTX 970):
+  Hyprland's plugin API looks functions up with `nm`, which NexaOS doesn't
+  ship, so they had never been active on a real system. Found with dlsym
+  instead, both load in a VM, and Hyprland crashes when the lock screen is
+  unlocked. To do before they come back: find that crash. For testing:
+  `on` or `nolens` in `~/.config/nexa/hypr-plugin`.
+- **Never a black screen** (`power/nexa-session-guard`): after a crash the
+  desktop starts again with simpler graphics, then with Sway;
+  `~/.cache/nexa/desktop-crashes` keeps the logs. NexaOS doesn't use
+  Hyprland's own safe mode, which loads no config. NVIDIA (nouveau) gets
+  the lighter glass from before Hexa 2.
 - **Minimise into Orbit, close toward the icon** (same plugin): Orbit keeps
   it told where each app's icon is (`nexaicons`). Minimising (any app's
   title bar, Orbit, Constellation: all `movetoworkspacesilent

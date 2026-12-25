@@ -22,20 +22,24 @@ pgrep -u "$(id -u)" -x nexa-locker >/dev/null 2>&1 && exit 0
 pgrep -u "$(id -u)" -x swaylock >/dev/null 2>&1 && exit 0
 
 if command -v nexa-locker >/dev/null 2>&1; then
-    nexa-locker --daemonize "$@"
-    rc=$?
-    [ $rc = 0 ] && exit 0
-    # 3: --switch-to someone who can't be switched to; it said why, and
-    # nothing was locked (the desktop stays as it was).
-    [ $rc = 3 ] && exit 3
-    logger -t nexa-lock "nexa-locker couldn't lock (exit $rc); using swaylock" 2>/dev/null || true
-    # swaylock can't hand over to someone else: just lock.
-    case " $* " in *" --switch-to "*) set -- ;; esac
+    for try in 1 2; do
+        nexa-locker --daemonize "$@"
+        rc=$?
+        [ $rc = 0 ] && exit 0
+        # 3: --switch-to someone who can't be switched to; it said why, and
+        # nothing was locked (the desktop stays as it was).
+        [ $rc = 3 ] && exit 3
+        # It can't hand over to someone else any more: just lock.
+        case " $* " in *" --switch-to "*) set -- ;; esac
+        logger -t nexa-lock "nexa-locker couldn't lock (exit $rc, try $try)" 2>/dev/null || true
+        sleep 1
+    done
 fi
 
-# swaylock: the theme's colours (~/.config/swaylock/config, from
-# nexa-theme) over the blurred wallpaper. Never a screenshot: right after
-# login or logout the desktop isn't drawn yet, and the lock was black.
+# swaylock, plain on purpose: a refused lock can leave the screen locked with
+# nothing on it (Hyprland), so what comes next has to be up at once and has to
+# keep trying. Never a screenshot: right after login or logout the desktop
+# isn't drawn yet, and the lock was black.
 if [ -f /etc/nexa/login-required ]; then
     prompt="Type your password to unlock"
     extra="--ignore-empty-password"
@@ -43,10 +47,13 @@ else
     prompt="Press Enter to unlock"
     extra=""
 fi
-common="--daemonize --clock --timestr %H:%M --indicator --indicator-idle-visible --indicator-radius 120 --indicator-thickness 8 --font Inter --show-failed-attempts"
-wall=/usr/share/backgrounds/nexaos/wallpaper.png
-# shellcheck disable=SC2086
-[ -f "$wall" ] && swaylock $common --datestr "$prompt" $extra --image "$wall" --scaling fill --effect-blur 9x4 --effect-vignette 0.4:0.6 && exit 0
-logger -t nexa-lock "swaylock with effects failed; locking with a plain background" 2>/dev/null || true
-# shellcheck disable=SC2086
-exec swaylock $common --datestr "$prompt" $extra --color 0c1228
+try=0
+while [ $try -lt 20 ]; do
+    # shellcheck disable=SC2086
+    swaylock --daemonize --clock --timestr %H:%M --datestr "$prompt" --indicator --indicator-idle-visible \
+        --indicator-radius 120 --indicator-thickness 8 --font Inter --show-failed-attempts $extra --color 0c1228 && exit 0
+    try=$((try + 1))
+    sleep 1
+done
+logger -t nexa-lock "no lock screen could be started" 2>/dev/null || true
+exit 1

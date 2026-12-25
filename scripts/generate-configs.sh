@@ -1206,6 +1206,7 @@ exec nexa-boot-finish --handover
 exec nexa-display apply-saved
 exec nexa-nightlight
 exec nexa-login-lock
+exec nexa-session-guard watch
 exec pipewire
 exec pipewire-pulse
 exec wireplumber
@@ -1378,7 +1379,9 @@ exec-once = pipewire-pulse
 exec-once = wireplumber
 exec-once = swaybg -i /usr/share/backgrounds/nexaos/wallpaper.png -m fill
 exec-once = nexa-bar
-# NexaOS's plugins (C++): windows open from and go back to Orbit; glass lens.
+# This start counts as good once the lock screen has been passed.
+exec-once = nexa-session-guard watch
+# NexaOS's plugins (C++), when turned on (see nexa-hypr-plugin).
 exec-once = nexa-hypr-plugin
 exec-once = nexa-signald
 exec-once = nexa-signals
@@ -1492,8 +1495,8 @@ misc {
     disable_hyprland_logo = true
     disable_splash_rendering = true
     # No warning banners across the top of the screen at every login:
-    # NexaOS starts Hyprland through start-hyprland (nexa-desktop) and sets
-    # the desktop environment itself; hyprland-guiutils (optional dialogs)
+    # nexa-desktop starts Hyprland itself, with its own answer to a crash
+    # (nexa-session-guard), and sets the desktop environment; hyprland-guiutils (optional dialogs)
     # isn't packaged by Alpine 3.24.
     disable_watchdog_warning = true
     disable_xdg_env_checks = true
@@ -1590,6 +1593,8 @@ bindl = , switch:on:Lid Switch, exec, nexa-lid
 source = ~/.config/hypr/nexa-input.conf
 source = ~/.config/hypr/nexa-access.conf
 source = ~/.config/hypr/nexa-glass.conf
+# What this graphics card takes (nexa-desktop, at each start): the last word.
+source = ~/.config/hypr/nexa-gpu.conf
 HYPR_EOF
 
     # Starts the user's desktop: Hyprland where a real GPU driver is loaded
@@ -1657,18 +1662,63 @@ done
 case "$choice" in
     sway) start_sway ;;
     hyprland) ;;
-    *) { gpu_ok && command -v start-hyprland >/dev/null 2>&1; } || start_sway ;;
+    *) { gpu_ok && command -v Hyprland >/dev/null 2>&1; } || start_sway ;;
 esac
 
 mkdir -p "$HOME/.cache"
-# A new login: the plugin's crash check starts over (nexa-hypr-plugin).
-rm -f "${XDG_RUNTIME_DIR:-/tmp}/nexa-hypr-plugin.loaded"
-started=$(date +%s)
-start-hyprland -- -c /etc/hypr/hyprland.conf >"$HOME/.cache/nexa-hyprland.log" 2>&1
-# Exiting within seconds means Hyprland couldn't use this GPU: fall back.
-if [ $(( $(date +%s) - started )) -lt 20 ]; then
-    start_sway
+# How much of the graphics to use, from how the last starts went.
+level=$(nexa-session-guard begin "$(gpu_id) $(Hyprland --version 2>/dev/null | head -n 1) $(cat /etc/nexaos-build 2>/dev/null)")
+[ "$level" = 2 ] && start_sway
+gpu_conf="$HOME/.config/hypr/nexa-gpu.conf"
+if [ "$level" = 1 ]; then
+    cat > "$gpu_conf" << 'SIMPLE_EOF'
+# Written by nexa-desktop at each start: the full effects failed here.
+decoration {
+    rounding_power = 2
+    blur {
+        enabled = false
+    }
+    shadow {
+        enabled = false
+    }
+}
+animations {
+    enabled = false
+}
+SIMPLE_EOF
+elif gpu_id | grep -qwE 'nouveau|radeon'; then
+    cat > "$gpu_conf" << 'NOUVEAU_EOF'
+# Written by nexa-desktop at each start: NVIDIA (nouveau runs the card at its
+# starting clocks) and old AMD cards get the lighter glass of NexaOS before
+# Hexa 2, which is known to run on them (GTX 970).
+decoration {
+    rounding = 12
+    rounding_power = 2
+    blur {
+        size = 8
+        passes = 3
+        noise = 0.0117
+        vibrancy = 0.17
+        vibrancy_darkness = 0
+        popups = false
+    }
+    shadow {
+        range = 24
+    }
+}
+layerrule = blur_popups off, match:namespace ^(waybar|nexa-.*)$
+NOUVEAU_EOF
+else
+    : > "$gpu_conf"
 fi
+started=$(date +%s)
+# Not start-hyprland: after a crash it starts Hyprland's safe mode, which
+# loads no config (a black screen). Ending here has nexa-sessiond clear up
+# and start the desktop again, a level down if need be.
+Hyprland -c /etc/hypr/hyprland.conf >"$HOME/.cache/nexa-hyprland.log" 2>&1
+status=$?
+nexa-session-guard ended "$status" $(( $(date +%s) - started ))
+exit "$status"
 DESKTOP_SESSION_EOF
     chmod +x "$MNT_DIR/usr/local/bin/nexa-desktop"
 
@@ -1769,34 +1819,22 @@ WAYBAR_CONFIG_EOF
     # bends at its edges). Loaded once Hyprland is up (exec-once).
     cat > "$MNT_DIR/usr/local/bin/nexa-hypr-plugin" << 'HYPRPLUGIN_EOF'
 #!/bin/sh
-# ~/.config/nexa/hypr-plugin: "off" loads neither, "nolens" loads no lens.
-# If a Hyprland with plugins loaded died earlier in this login
-# (start-hyprland then starts it again, in safe mode, and this runs again),
-# the lens is turned off for this Hyprland version if it was loaded, else
-# nexa-hypr.so is; a Hyprland update turns them back on. nexa-desktop
-# clears the note at each login.
+# Loads NexaOS's Hyprland plugins, when asked for: ~/.config/nexa/hypr-plugin
+# holds "on" (both) or "nolens" (no lens). Off without it, until they have
+# been seen working on real graphics cards. If a start with them crashes,
+# nexa-session-guard notes it and they stay off for that Hyprland.
 lib=/usr/local/lib/nexa
 [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] || exit 0
-choice=$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/nexa/hypr-plugin" 2>/dev/null)
-[ "$choice" = off ] && exit 0
+choice=$(cat "$HOME/.config/nexa/hypr-plugin" 2>/dev/null)
+case "$choice" in on|nolens) ;; *) exit 0 ;; esac
+state=$HOME/.cache/nexa
 ver=$(Hyprland --version 2>/dev/null | head -n 1)
-cache=${XDG_CACHE_HOME:-$HOME/.cache}/nexa
-loaded=${XDG_RUNTIME_DIR:-/tmp}/nexa-hypr-plugin.loaded
-if [ -f "$loaded" ] && [ "$(head -n 1 "$loaded")" != "$HYPRLAND_INSTANCE_SIGNATURE" ]; then
-    mkdir -p "$cache"
-    if grep -qx nexa-lens "$loaded"; then note=hypr-lens-crashed name=nexa-lens; else note=hypr-plugin-crashed name=nexa-hypr; fi
-    printf '%s\n' "$ver" > "$cache/$note"
-    echo "nexa-hypr-plugin: Hyprland stopped with plugins loaded; $name stays off for $ver" >&2
-fi
-printf '%s\n' "$HYPRLAND_INSTANCE_SIGNATURE" > "$loaded"
-load() {  # NAME FILE CRASHED-NOTE
-    [ -f "$2" ] || return 0
-    [ "$(cat "$cache/$3" 2>/dev/null)" = "$ver" ] && return 0
-    printf '%s\n' "$1" >> "$loaded"
-    hyprctl plugin load "$2"
-}
-load nexa-hypr "$lib/nexa-hypr.so" hypr-plugin-crashed
-[ "$choice" = nolens ] || load nexa-lens "$lib/nexa-lens.so" hypr-lens-crashed
+[ "$(cat "$state/desktop-plugins-failed" 2>/dev/null)" = "$ver" ] && exit 0
+[ "$(sed -n 1p "$state/desktop-level" 2>/dev/null)" = 1 ] && exit 0
+mkdir -p "$state"
+printf '%s\n' "$ver" > "$state/desktop-plugins"
+hyprctl plugin load "$lib/nexa-hypr.so"
+[ "$choice" = nolens ] || hyprctl plugin load "$lib/nexa-lens.so"
 HYPRPLUGIN_EOF
     chmod +x "$MNT_DIR/usr/local/bin/nexa-hypr-plugin"
 
