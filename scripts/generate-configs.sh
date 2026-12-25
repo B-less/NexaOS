@@ -1172,7 +1172,12 @@ floating_modifier $mod
 # Windows open floating/overlapping by default (a normal desktop feel)
 # instead of auto-tiling into side-by-side regions. mod+shift+space still
 # toggles a window into the tiled layer for anyone who wants that instead.
-for_window [app_id=".*"] floating enable
+# On a phone's screen nexa-desktop's screen.conf changes this: windows fill
+# the space beside Orbit, with a tab for each when several are open; dialogs
+# still float (Sway does that by itself).
+set $floating_apps .*
+include ~/.config/sway/screen.conf
+for_window [app_id="$floating_apps"] floating enable
 
 # Output configuration
 output * bg /usr/share/backgrounds/nexaos/wallpaper.png fill
@@ -1637,7 +1642,34 @@ gpu_id() {
     done | sort -u | tr '\n' ' '
     uname -r
 }
+# A phone's screen: upright and at least 1.7 times as tall as wide (tablet
+# panels, often upright too, are 1.33 to 1.6). Every connected screen must be.
+phone_screen() {
+    found=1
+    for c in /sys/class/drm/card*-*; do
+        [ "$(cat "$c/status" 2>/dev/null)" = connected ] || continue
+        mode=$(head -n 1 "$c/modes" 2>/dev/null)
+        w=${mode%%x*} h=${mode#*x}
+        h=${h%%[!0-9]*}
+        [ "${w:-0}" -gt 0 ] 2>/dev/null && [ $((h * 10)) -ge $((w * 17)) ] || return 1
+        found=0
+    done
+    return $found
+}
+screen_conf() {
+    mkdir -p "$HOME/.config/sway"
+    {
+        echo "# Written by nexa-desktop at each start, for the screen it found."
+        if phone_screen; then
+            echo 'set $floating_apps ^$'
+            echo 'workspace_layout tabbed'
+            echo '# No tab bar for a single window.'
+            echo 'hide_edge_borders --i3 none'
+        fi
+    } > "$HOME/.config/sway/screen.conf"
+}
 start_sway() {
+    screen_conf
     if [ -z "${WLR_RENDERER:-}" ] && gpu_ok && [ "$(cat "$gpu_failed" 2>/dev/null)" != "$(gpu_id)" ]; then
         started=$(date +%s)
         WLR_RENDERER=gles2 sway -c /etc/sway/config && exit 0

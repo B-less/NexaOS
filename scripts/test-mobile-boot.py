@@ -107,6 +107,21 @@ def option(argv, name, default=None):
     return argv[argv.index(name) + 1] if name in argv else default
 
 
+# Prints the left and right edge of the window of the app named; 1 without one.
+WINDOW = """
+import json, sys
+def look(n):
+    if n.get("app_id") == sys.argv[1]:
+        r = n["rect"]; print(r["x"], r["x"] + r["width"]); sys.exit(0)
+    for k in n.get("nodes", []) + n.get("floating_nodes", []): look(k)
+look(json.load(sys.stdin)); sys.exit(1)
+""".strip()
+
+
+def as_user(command):
+    return f'su user -c "XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK=$(ls /run/user/1000/sway-ipc.*) {command}"'
+
+
 def main(argv):
     images = [a for a in argv if a.endswith(".qcow2")]
     image = images[0] if images else os.path.join(REPO, "dist", "mobile", f"NexaOS-Mobile-{live.project_version()}.qcow2")
@@ -141,6 +156,16 @@ def main(argv):
         print(f"{'ok  ' if ok else 'FAIL'} Enter unlocks the screen", flush=True)
         time.sleep(15)
         vm.shot(os.path.join(shots, "desktop.png"))
+        # Windows fill the space beside Orbit (they used to open underneath it).
+        for app in ("nexa-files", "foot"):
+            vm.run(as_user(f"swaymsg exec {app}"))
+            where = vm.run(f"for i in $(seq 60); do {as_user('swaymsg -t get_tree')} | python3 -c '{WINDOW}' {app} && break; sleep 2; done", 300)
+            x, right = ([int(n) for n in where.split()] if re.fullmatch(r"\d+ \d+", where or "") else (0, 0))
+            ok = x >= 60 and 0 < right <= 720
+            failed += not ok
+            print(f"{'ok  ' if ok else 'FAIL'} {app} opens beside Orbit" + ("" if ok else f": {where!r}"), flush=True)
+            time.sleep(10)
+            vm.shot(os.path.join(shots, f"{app}.png"))
         print(f"screenshots: {shots}/lock.png, desktop.png")
         extra = option(argv, "--run")
         if extra:
