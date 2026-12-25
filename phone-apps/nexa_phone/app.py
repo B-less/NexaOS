@@ -23,6 +23,9 @@ def lasted(seconds):
     return f"{m // 60}:{m % 60:02}:{s:02}" if m >= 60 else f"{m}:{s:02}"
 
 
+KEY, GAP = 72, (26, 8)  # round keys, and the space between them (across, down)
+
+
 class Phone(ui.Window):
     def __init__(self):
         super().__init__("Phone", "nexa-phone")
@@ -65,21 +68,23 @@ class Phone(ui.Window):
         middle.pack_start(self.shown, False, False, 0)
         middle.pack_start(self.match, False, False, 0)
         page.pack_start(middle, True, True, 0)
-        page.pack_start(self._keys(self.press), False, False, 0)
-        bar = Gtk.Box(spacing=8)
+        # Call stands under the 0, in the same columns as the keys.
+        keys = self._keys(self.press)
+        page.pack_start(keys, False, False, 0)
         self.add_b = ui.button("", "list-add-symbolic", self.keep, tip="Add to contacts")
         self.del_b = ui.button("", "nexa-backspace-symbolic", lambda: self.show_number(self.number[:-1]), tip="Delete the last digit")
         hold = Gtk.GestureLongPress.new(self.del_b)
         hold.connect("pressed", lambda *_a: self.show_number(""))
         self._hold = hold
-        go = ui.primary("Call", "nexa-call-symbolic", self.dial)
-        for b, w in ((self.add_b, False), (go, True), (self.del_b, False)):
-            bar.pack_start(b, w, True, 0)
-        page.pack_start(bar, False, False, 4)
+        go = ui.button("", "nexa-call-symbolic", self.dial, "pk-yes", tip="Call")
+        go.get_child().get_children()[0].set_pixel_size(30)
+        for x, b in enumerate((self.add_b, go, self.del_b)):
+            b.set_size_request(KEY, KEY)
+            keys.attach(ui.style(b, "pk-key", *([] if b is go else ["side"])), x, 4, 1, 1)
         return page
 
-    def _keys(self, press):
-        grid = Gtk.Grid(row_spacing=8, column_spacing=8, column_homogeneous=True)
+    def _keys(self, press, size=KEY):
+        grid = Gtk.Grid(row_spacing=GAP[1], column_spacing=GAP[0], halign=Gtk.Align.CENTER)
         for i, (k, letters) in enumerate(KEYS):
             b = Gtk.Button()
             box = ui.column(0)
@@ -88,6 +93,7 @@ class Phone(ui.Window):
             if letters:
                 box.pack_start(ui.label(letters, "pk-letters", x=0.5), False, False, 0)
             b.add(box)
+            b.set_size_request(size, size)
             b.get_accessible().set_name(k)
             b.connect("clicked", lambda _b, k=k: press(k))
             if k == "0":
@@ -192,7 +198,7 @@ class Phone(ui.Window):
         how = ui.label("", "pk-sub", x=0.5)
         page.pack_start(how, False, False, 0)
         keys = Gtk.Revealer()
-        keys.add(self._keys(self._tone))
+        keys.add(self._keys(self._tone, 66))
         page.pack_start(keys, True, True, 0)
         self.live.update(page=page, how=how)
         tools = Gtk.Box(spacing=8, homogeneous=True)

@@ -18,6 +18,7 @@ from nexa_pocket import alarms, data, telephony, ui
 
 OUT, MOCK = os.environ["OUT"], os.environ["MOCK_DIR"]
 WIDE = 360
+HIGH = 720 - 26 - 28  # between the status line and the Cell
 bad = 0
 
 
@@ -74,7 +75,7 @@ def shot(win, name):
     need = win.get_child().get_preferred_width()[0]
     check(need <= WIDE, f"{name} fits the phone", need)
     tall = win.get_child().get_preferred_height_for_width(WIDE)[0]
-    check(tall <= win.get_child().get_allocated_height(), f"{name}: nothing is cut off below", tall)
+    check(tall <= HIGH, f"{name}: nothing is cut off below", tall)
     subprocess.run(["grim", f"{OUT}/{name}.png"], check=False)
 
 
@@ -152,6 +153,13 @@ def phone():
         press(w, k)
     check("Ama Mensah" in words(w), "Phone: the keypad knows whose number it is")
     shot(w, "phone-1-keypad")
+    at = {}
+    for b in everything(w):
+        if isinstance(b, Gtk.Button) and b.get_style_context().has_class("pk-key") and b.get_mapped():
+            a = b.get_allocation()
+            at[b.get_accessible().get_name()] = (a.x + a.width / 2, a.width, a.height)
+    check(len(at) == 15 and all(v[1] == v[2] for v in at.values()), "Phone: the keys are round", at)
+    check(at["Call"][0] == at["0"][0] == at["2"][0], "Phone: Call is under the 0", at)
     press(w, "Call")
     check("call 0241234567" in said() and "Ringing…" in words(w), "Phone: it calls", said())
     steer("pickup")
@@ -382,6 +390,13 @@ def no_modem():
         check(False, "and nothing is sent")
     except telephony.LineError:
         check(True, "and nothing is sent")
+    from nexa_phone.app import Phone
+    w = show(Phone)
+    check("no modem" in words(w), "the keypad says it too", words(w))
+    for k in "0241234567":
+        press(w, k)
+    shot(w, "phone-0-no-modem")
+    end(w)
 
 
 import faulthandler  # noqa: E402

@@ -38,10 +38,14 @@ button.pk-tab { background: none; background-color: transparent; border: none; b
 button.pk-tab label, button.pk-tab image { color: @nexa_muted; font-size: 12px; font-weight: 600; }
 button.pk-tab:checked { background-color: alpha(@nexa_text_strong, 0.12); }
 button.pk-tab:checked label, button.pk-tab:checked image { color: @nexa_text_strong; }
-button.pk-key { background: none; background-color: alpha(@nexa_text_strong, 0.08); border: none; box-shadow: none; border-radius: 24px; min-height: 58px; padding: 0; }
+button.pk-key { background: none; background-color: alpha(@nexa_text_strong, 0.08); border: none; box-shadow: none; border-radius: 999px; min-height: 0; min-width: 0; padding: 0; }
 button.pk-key:active { background-color: alpha(@nexa_text_strong, 0.22); }
 button.pk-key label { color: @nexa_text_strong; }
-.pk-digit { font-size: 27px; font-weight: 500; }
+button.pk-key.side { background-color: transparent; }
+button.pk-key.side:disabled { opacity: 0; }
+button.pk-key.pk-yes { background-color: #46d58c; }
+button.pk-key.pk-yes:active { background-color: #37b975; }
+.pk-digit { font-size: 28px; font-weight: 500; }
 .pk-letters { font-size: 10px; font-weight: 600; opacity: 0.6; }
 button.pk-day { background: none; background-color: transparent; border: none; box-shadow: none; border-radius: 16px; min-height: 42px; min-width: 0; padding: 0; }
 button.pk-day label { color: @nexa_text; font-size: 15px; }
