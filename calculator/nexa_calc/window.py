@@ -6,6 +6,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gtk, Gdk
 
+from nexa_common import phone
 from nexa_common.titlebar import attach_titlebar
 
 CSS = b"""
@@ -62,7 +63,7 @@ class CalcWindow(Gtk.Window):
         display_box.pack_start(self.display, False, False, 0)
         root.pack_start(display_box, False, False, 0)
 
-        grid = Gtk.Grid(row_spacing=8, column_spacing=8)
+        grid = Gtk.Grid(row_spacing=2 if phone.on() else 8, column_spacing=4 if phone.on() else 8)
         grid.set_border_width(12)
         grid.set_row_homogeneous(True)
         grid.set_column_homogeneous(True)
@@ -85,6 +86,8 @@ class CalcWindow(Gtk.Window):
                 btn = Gtk.Button(label=label)
                 btn.set_name(css_name)
                 btn.connect("clicked", handler)
+                if phone.on():
+                    phone.hex_key(btn, *(("nexa_accent", 1, 0.8) if css_name == "eqbtn" else ()))
                 grid.attach(btn, c, r, 1, 1)
 
         provider = Gtk.CssProvider()

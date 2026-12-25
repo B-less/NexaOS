@@ -169,19 +169,6 @@ static void spawn(const char *const *argv)
 
 /* ---------- drawing ---------- */
 
-/* An icon's shape: NexaOS's hexagon, a point up, its corners rounded. About
- * as wide as a square of side 2 r, a little taller. */
-static void tile_path(cairo_t *cr, double cx, double cy, double r)
-{
-    double round = 0.32 * r, d = 1.13 * r - round / cos(G_PI / 6);
-    cairo_new_path(cr);
-    for (int i = 0; i < 6; i++) {
-        double a = (i * 2 - 3) * G_PI / 6;
-        cairo_arc(cr, cx + d * cos(a), cy + d * sin(a), round, a - G_PI / 6, a + G_PI / 6);
-    }
-    cairo_close_path(cr);
-}
-
 static void dot(cairo_t *cr, double x, double y, double r)
 {
     cairo_new_path(cr);
@@ -709,7 +696,7 @@ static void draw_tile_shape(cairo_t *cr, const struct app *a, double cx, double 
     cairo_pattern_t *g = cairo_pattern_create_linear(cx - r * 0.3, cy - r, cx + r * 0.3, cy + r);
     cairo_pattern_add_color_stop_rgb(g, 0, a->top.r, a->top.g, a->top.b);
     cairo_pattern_add_color_stop_rgb(g, 1, a->bottom.r, a->bottom.g, a->bottom.b);
-    tile_path(cr, cx, cy, r);
+    nexa_hexagon(cr, cx, cy, r);
     cairo_set_source(cr, g);
     cairo_fill(cr);
     cairo_pattern_destroy(g);
@@ -719,7 +706,7 @@ static void draw_tile_shape(cairo_t *cr, const struct app *a, double cx, double 
     cairo_pattern_add_color_stop_rgba(g, 0, 1, 1, 1, 0.5);
     cairo_pattern_add_color_stop_rgba(g, 0.4, 1, 1, 1, 0.04);
     cairo_pattern_add_color_stop_rgba(g, 1, 1, 1, 1, 0.14);
-    tile_path(cr, cx, cy, r - lw / 2);
+    nexa_hexagon(cr, cx, cy, r - lw / 2);
     cairo_set_source(cr, g);
     cairo_set_line_width(cr, lw);
     cairo_stroke(cr);
@@ -768,13 +755,13 @@ static void tile_at(int k, double *x, double *y)
 static void draw_tile(cairo_t *cr, const struct app *a, double cx, double cy, int named)
 {
     double full = named ? V.grid.r : dock_r(), r = full * (1 - 0.07 * a->press), U = V.U;
-    tile_path(cr, cx, cy + 1.6 * U, r);
+    nexa_hexagon(cr, cx, cy + 1.6 * U, r);
     ink(cr, INK, 0.2);
     cairo_fill(cr);
     draw_tile_shape(cr, a, cx, cy, r);
     draw_glyph(cr, a, cx, cy, r / V.grid.r);
     if (a->press > 0) {  /* a pressed icon darkens */
-        tile_path(cr, cx, cy, r);
+        nexa_hexagon(cr, cx, cy, r);
         ink(cr, INK, 0.28 * a->press);
         cairo_fill(cr);
     }
@@ -1026,7 +1013,7 @@ static gboolean draw_home(GtkWidget *w, cairo_t *cr, gpointer d)
         text(cr, "Inter Medium", 14 * U, "Icon size", 32 * U, sy, 0, WHITE, 0.8);
         for (int k = 3; k <= 5; k++) {
             size_choice(k, &sx, &sy, &sr);
-            tile_path(cr, sx, sy, sr);
+            nexa_hexagon(cr, sx, sy, sr);
             ink(cr, WHITE, k == V.grid.across ? 1 : 0.18);
             cairo_fill(cr);
             text(cr, "Inter Semi-Bold", 12 * U, k == 3 ? "L" : k == 4 ? "M" : "S", sx, sy, 1, k == V.grid.across ? INK : WHITE, 1);
@@ -1134,14 +1121,14 @@ static gboolean draw_cell(GtkWidget *w, cairo_t *cr, gpointer d)
 static const char *const TOGGLE[NTOGGLES] = {"Wi-Fi", "Bluetooth", "Quiet", "Mute", "Settings", "Lock", "Power"};
 
 /* Its panes: Wi-Fi and Bluetooth in one, two tall sliders beside it, four
- * round buttons under them; Power is at the top right. */
+ * buttons under them; Power is at the top right. */
 #define PANE_GAP 12.0
 static double pane_w(void) { return (V.W - 32 * V.U - 3 * PANE_GAP * V.U) / 4; }
 static double panes_top(void) { return (82 + 54 * V.power_open) * V.U; }
 static double pane_x(int col) { return 16 * V.U + col * (pane_w() + PANE_GAP * V.U); }
 static double big_pane(void) { return 2 * pane_w() + PANE_GAP * V.U; }
 
-/* Centre and radius of a button's circle. */
+/* Centre and size of a button's hexagon. */
 static void toggle_at(int i, double *x, double *y, double *r)
 {
     double U = V.U, h = big_pane();
@@ -1307,7 +1294,7 @@ static void draw_face(cairo_t *cr, int app, const char *name, double x, double y
     }
     char c[8] = "N";
     if (name[0]) g_strlcpy(c, name, (gsize)(g_utf8_next_char(name) - name) + 1);
-    tile_path(cr, x, y, r);
+    nexa_hexagon(cr, x, y, r);
     ink(cr, CORAL2, 1);
     cairo_fill(cr);
     text(cr, "Inter Bold", r, c, x, y, 1, WHITE, 1);
@@ -1328,7 +1315,7 @@ static void draw_sheet_quick(cairo_t *cr)
         toggle_at(i, &x, &y, &r);
         int on = V.lit[i] || (i == T_POWER && V.power_open), dead = !V.have[i];
         rgb c = dead ? mix(INK, WHITE, 0.6) : WHITE;
-        dot(cr, x, y, r);
+        nexa_hexagon(cr, x, y, r);
         if (on) {
             cairo_pattern_t *g = cairo_pattern_create_linear(x - r, y - r, x + r, y + r);
             cairo_pattern_add_color_stop_rgb(g, 0, CORAL.r, CORAL.g, CORAL.b);
@@ -1337,11 +1324,11 @@ static void draw_sheet_quick(cairo_t *cr)
             cairo_fill(cr);
             cairo_pattern_destroy(g);
         } else nexa_pane(cr, y - r, 2 * r, U, dead ? 0.07 : 0.18, dead ? 0.6 : 1);
-        draw_toggle_glyph(cr, i, x, y, r * 0.78, c);
+        draw_toggle_glyph(cr, i, x, y, r * 0.74, c);
         if (i == T_WIFI || i == T_BT) {
             text(cr, "Inter Semi-Bold", 13 * U, TOGGLE[i], x + r + 9 * U, y - 7 * U, 0, WHITE, 1);
             text(cr, "Inter", 12 * U, dead ? "Not here" : on ? "On" : "Off", x + r + 9 * U, y + 9 * U, 0, WHITE, 0.8);
-        } else if (i != T_POWER) text(cr, "Inter Medium", 11 * U, TOGGLE[i], x, y + r + 11 * U, 1, WHITE, 0.95);
+        } else if (i != T_POWER) text(cr, "Inter Medium", 11 * U, TOGGLE[i], x, y + r + 13 * U, 1, WHITE, 0.95);
     }
     if (V.power_open) {
         static const char *const what[2] = {"Restart", "Turn off"};

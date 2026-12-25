@@ -38,13 +38,10 @@ button.pk-tab { background: none; background-color: transparent; border: none; b
 button.pk-tab label, button.pk-tab image { color: @nexa_muted; font-size: 12px; font-weight: 600; }
 button.pk-tab:checked { background-color: alpha(@nexa_text_strong, 0.12); }
 button.pk-tab:checked label, button.pk-tab:checked image { color: @nexa_text_strong; }
-button.pk-key { background: none; background-color: alpha(@nexa_text_strong, 0.08); border: none; box-shadow: none; border-radius: 999px; min-height: 0; min-width: 0; padding: 0; }
-button.pk-key:active { background-color: alpha(@nexa_text_strong, 0.22); }
+button.pk-key { background: none; background-color: transparent; border: none; box-shadow: none; min-height: 0; min-width: 0; padding: 0; }
 button.pk-key label { color: @nexa_text_strong; }
-button.pk-key.side { background-color: transparent; }
 button.pk-key.side:disabled { opacity: 0; }
-button.pk-key.pk-yes { background-color: #46d58c; }
-button.pk-key.pk-yes:active { background-color: #37b975; }
+button.pk-key:active, button.pk-key.pk-yes, button.pk-key.pk-yes:active { background-color: transparent; }
 .pk-digit { font-size: 28px; font-weight: 500; }
 .pk-letters { font-size: 10px; font-weight: 600; opacity: 0.6; }
 button.pk-day { background: none; background-color: transparent; border: none; box-shadow: none; border-radius: 16px; min-height: 42px; min-width: 0; padding: 0; }
@@ -85,6 +82,16 @@ def style(w, *names, there=True):
     for n in names:
         (w.get_style_context().add_class if there else w.get_style_context().remove_class)(n)
     return w
+
+
+def key(b, *names):
+    """A keypad's key: a hexagon. "pk-yes": the green one; "side": only seen
+    while pressed."""
+    if "pk-yes" in names:
+        phone.hex_key(b, (0.27, 0.84, 0.55), 1, 0.8)
+    else:
+        phone.hex_key(b, light=0 if "side" in names else 0.10)
+    return style(b, "pk-key", *names)
 
 
 def label(text="", *names, wrap=False, x=0.0, lines=0):

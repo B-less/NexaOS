@@ -147,7 +147,7 @@ notebook > stack:not(:only-child) {{ background-color: transparent; border: none
 #calcbtn, #calcbtn label {{ font-size: 24px; font-weight: 500; }}
 #clearbtn label {{ font-size: 19px; color: @nexa_crit; }}
 #opbtn label {{ font-size: 25px; color: @nexa_accent; }}
-#eqbtn {{ background-color: @nexa_accent; }}
+button.nexa-hex, button.nexa-hex:hover, button.nexa-hex:active {{ background-color: transparent; background-image: none; border: none; box-shadow: none; min-width: 0; min-height: 0; padding: 0; }}
 #eqbtn label {{ font-size: 25px; color: @nexa_on_accent; }}
 """
 
@@ -451,6 +451,26 @@ def hexagon(cr, x, y, size):
         a = (i * 2 - 3) * math.pi / 6
         cr.arc(x + r + d * math.cos(a), y + r + d * math.sin(a), corner, a - math.pi / 6, a + math.pi / 6)
     cr.close_path()
+
+
+def hex_key(b, fill="nexa_text_strong", light=0.10, down=0.24):
+    """A keypad's key (GTK 3): a hexagon behind what the button shows, filled
+    with a theme colour's name or an (r, g, b), as strong as light says, or
+    down while it is pressed."""
+    def draw(w, cr):
+        a, held = w.get_allocation(), bool(w.get_state_flags() & Gtk.StateFlags.ACTIVE)
+        size = min(a.width * 1.08, a.height) * (0.95 if held else 1)
+        hexagon(cr, (a.width - size) / 2, (a.height - size) / 2, size)
+        rgb = fill
+        if isinstance(fill, str):
+            there, c = w.get_style_context().lookup_color(fill)
+            rgb = (c.red, c.green, c.blue) if there else (1, 1, 1)
+        cr.set_source_rgba(*rgb, down if held else light)
+        cr.fill()
+        return False
+    b.connect("draw", draw)
+    _class(b, "nexa-hex")
+    return b
 
 
 def round_square(cr, x, y, size, power=0.4):

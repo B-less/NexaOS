@@ -195,7 +195,7 @@ starts it on Windows.
   goes to `~/.config/nexa` (common/nexa_common/phoneconf.py); nexa-hive watches
   that folder and follows at once.
 - **The lock screen** is nexa-locker with a phone layout (phone.h): slide up
-  to open; an account with a password gets round PIN keys or letters.
+  to open; an account with a password gets hexagon PIN keys or letters.
 - **The session:** `nexa-desktop` sees a phone's screen, sets `NEXA_PHONE=1`
   and always starts Sway; `nexa-on pc|phone COMMAND` in Sway's config starts
   each part only where it belongs. Apps leave out their window buttons.

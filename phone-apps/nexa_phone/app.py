@@ -23,7 +23,7 @@ def lasted(seconds):
     return f"{m // 60}:{m % 60:02}:{s:02}" if m >= 60 else f"{m}:{s:02}"
 
 
-KEY, GAP = 72, (26, 8)  # round keys, and the space between them (across, down)
+KEY, GAP = 76, (22, 5)  # hexagon keys, and the space between them (across, down)
 
 
 class Phone(ui.Window):
@@ -80,7 +80,7 @@ class Phone(ui.Window):
         go.get_child().get_children()[0].set_pixel_size(30)
         for x, b in enumerate((self.add_b, go, self.del_b)):
             b.set_size_request(KEY, KEY)
-            keys.attach(ui.style(b, "pk-key", *([] if b is go else ["side"])), x, 4, 1, 1)
+            keys.attach(ui.key(b, "pk-yes" if b is go else "side"), x, 4, 1, 1)
         return page
 
     def _keys(self, press, size=KEY):
@@ -100,7 +100,7 @@ class Phone(ui.Window):
                 h = Gtk.GestureLongPress.new(b)
                 h.connect("pressed", lambda g, *_a: (g.set_state(Gtk.EventSequenceState.CLAIMED), press("+")))
                 b._hold = h
-            grid.attach(ui.style(b, "pk-key"), i % 3, i // 3, 1, 1)
+            grid.attach(ui.key(b), i % 3, i // 3, 1, 1)
         return grid
 
     def _typed(self, _w, e):

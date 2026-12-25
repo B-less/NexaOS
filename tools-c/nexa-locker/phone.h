@@ -2,7 +2,7 @@
  * by nexa-locker.c, and nothing like its PC layout. The home's sky, its
  * lights drifting slowly; the date over the time; what arrived, as glass
  * cards by the thumb. Drag up to open. An
- * account with a password gets a pad there: round digits as on the Phone, or
+ * account with a password gets a pad there: hexagon keys as on the Phone, or
  * letters. The locker draws the pad itself, since nothing else may show
  * above a locked screen. */
 
@@ -116,7 +116,7 @@ static void phone_keys(double W, double H) {
     P.nkeys = 0;
     if (P.page == 0) {
         /* 1 2 3 / 4 5 6 / 7 8 9 / abc 0 Delete: the Phone's keypad. */
-        double r = 36 * U, across = 98 * U, down = 80 * U, top = H - 356 * U;
+        double r = 36 * U, across = 98 * U, down = 82 * U, top = H - 360 * U;
         static const char *const pad[12] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "abc", "0", "Delete"};
         for (int i = 0; i < 12; i++)
             add_key(W / 2 + (i % 3 - 1) * across, top + i / 3 * down, r, 0, 1, i == 9 ? K_LETTERS : i == 11 ? K_DEL : K_CHAR, pad[i]);
@@ -232,7 +232,7 @@ static void draw_phone(cairo_t *cr, struct output *o, double W, double H) {
         int armed = A.armed == P_OFF && t - A.armed_at < 4;
         double qx = W - 44 * U, qy = H - 62 * U;
         P.power = (struct rect){qx - 28 * U, qy - 28 * U, 56 * U, 56 * U};
-        dot(cr, qx, qy, 24 * U);
+        nexa_hexagon(cr, qx, qy, 24 * U);
         if (armed) {
             set_rgb(cr, P_CORAL, a);
             cairo_fill(cr);
@@ -285,7 +285,7 @@ static void draw_phone(cairo_t *cr, struct output *o, double W, double H) {
         const struct key *k = &P.keys[i];
         int hot = P.down && P.key == i, main_ = k->kind == K_OK, on = k->kind == K_SHIFT && P.page == 2;
         double kx = k->round ? k->x : k->x + k->w / 2, ky = k->round ? k->y : k->y + k->h / 2;
-        if (k->round) dot(cr, kx, ky, k->w * (hot ? 0.94 : 1));
+        if (k->round) nexa_hexagon(cr, kx, ky, k->w * (hot ? 0.92 : 0.98));
         else rounded_rect(cr, k->x, k->y, k->w, k->h, k->kind == K_CHAR ? 9 * U : 14 * U);
         if (main_ && A.pw_len) set_rgb(cr, P_CORAL, (hot ? 0.8 : 1) * pa);  /* something to open with */
         else if (on || (hot && !main_)) set_rgb(cr, P_WHITE, (on ? 0.9 : 0.5) * pa);

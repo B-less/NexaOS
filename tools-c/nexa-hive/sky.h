@@ -129,6 +129,19 @@ static inline void nexa_core(cairo_t *cr, double x, double y, double r, double d
     cairo_restore(cr);
 }
 
+/* The shape of icons, keys and round buttons: NexaOS's hexagon, a point up,
+ * its corners rounded. About as wide as a circle of radius r, a little taller. */
+static inline void nexa_hexagon(cairo_t *cr, double cx, double cy, double r)
+{
+    double round = 0.32 * r, d = 1.13 * r - round / cos(M_PI / 6);
+    cairo_new_path(cr);
+    for (int i = 0; i < 6; i++) {
+        double a = (i * 2 - 3) * M_PI / 6;
+        cairo_arc(cr, cx + d * cos(a), cy + d * sin(a), round, a - M_PI / 6, a + M_PI / 6);
+    }
+    cairo_close_path(cr);
+}
+
 /* Fill the current path as a pane of glass, from y down to y + h: light in
  * it, and along its edges. The sky is soft already, so it needs no blur. */
 static inline void nexa_pane(cairo_t *cr, double y, double h, double unit, double light, double alpha)
