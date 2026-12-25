@@ -245,6 +245,7 @@ class SettingsWindow(Gtk.Window):
         label.set_xalign(0)
         box.pack_start(label, False, False, 0)
         label.set_visible(not phone.on())  # a phone has it at the top, beside the arrow
+        phone.cells(box)
         return box
 
     def _field_label(self, text):

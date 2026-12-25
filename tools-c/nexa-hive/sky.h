@@ -1,9 +1,10 @@
-/* The phone's sky, behind its home (nexa-hive) and its lock screen
- * (nexa-locker): dawn, day, dusk, night. Soft lights on a deep ground, dark
- * enough everywhere for white text. */
+/* What the phone's home (nexa-hive) and its lock screen (nexa-locker) share:
+ * the sky behind them (dawn, day, dusk, night: soft lights on a deep ground,
+ * dark enough everywhere for white text), the clock, and panes of glass. */
 #ifndef NEXA_SKY_H
 #define NEXA_SKY_H
 #include <cairo.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -50,7 +51,9 @@ static inline int nexa_sky_now(void)
     return sky_of_hour(h && *h ? atoi(h) : tm.tm_hour);
 }
 
-static inline cairo_surface_t *nexa_sky(int kind, int w, int h)
+/* t: seconds the lights have drifted; drift: how far from their places they
+ * may go, 0 (the home: they rest) to 1 (the lock screen). */
+static inline cairo_surface_t *nexa_sky(int kind, int w, int h, double t, double drift)
 {
     static const unsigned ground[4][2] = {{0x3b2a6b, 0x7a3b62}, {0x123a5c, 0x1f6b74}, {0x3a1d5e, 0x8c3350}, {0x140f2e, 0x2b1747}};
     static const struct { double x, y, r, a; unsigned c; } light[4][4] = {
@@ -70,7 +73,11 @@ static inline cairo_surface_t *nexa_sky(int kind, int w, int h)
     cairo_paint(c);
     cairo_pattern_destroy(g);
     for (int i = 0; i < 4; i++) {
-        double x = light[kind][i].x * sw, y = light[kind][i].y * sh, r = light[kind][i].r * sw * 1.3;
+        /* Each on its own slow round, in periods that never line up. */
+        static const double turn[4][2] = {{0.26, 0.18}, {0.20, 0.27}, {0.23, 0.15}, {0.17, 0.22}};
+        double x = (light[kind][i].x + drift * 0.42 * sin(t * turn[i][0] + i * 1.7) * (light[kind][i].x > 0.5 ? -1 : 1)) * sw;
+        double y = (light[kind][i].y + drift * 0.20 * sin(t * turn[i][1] + i * 2.3)) * sh;
+        double r = light[kind][i].r * sw * (1.3 + drift * 0.16 * sin(t * 0.21 + i));
         unsigned l = light[kind][i].c;
         g = cairo_pattern_create_radial(x, y, 0, x, y, r);
         for (int k = 0; k <= 8; k++) {  /* a smooth fall-off, no visible rim */
@@ -83,5 +90,21 @@ static inline cairo_surface_t *nexa_sky(int kind, int w, int h)
     }
     cairo_destroy(c);
     return out;
+}
+
+/* Fill the current path as a pane of glass, from y down to y + h: light in
+ * it, and along its edges. The sky is soft already, so it needs no blur. */
+static inline void nexa_pane(cairo_t *cr, double y, double h, double unit, double light, double alpha)
+{
+    cairo_set_source_rgba(cr, 1, 1, 1, light * alpha);
+    cairo_fill_preserve(cr);
+    cairo_pattern_t *g = cairo_pattern_create_linear(0, y, 0, y + h);
+    cairo_pattern_add_color_stop_rgba(g, 0, 1, 1, 1, 0.42 * alpha);
+    cairo_pattern_add_color_stop_rgba(g, 0.5, 1, 1, 1, 0.08 * alpha);
+    cairo_pattern_add_color_stop_rgba(g, 1, 1, 1, 1, 0.2 * alpha);
+    cairo_set_source(cr, g);
+    cairo_set_line_width(cr, 0.8 * unit);
+    cairo_stroke(cr);
+    cairo_pattern_destroy(g);
 }
 #endif

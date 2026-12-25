@@ -4,25 +4,24 @@
 #define NEXA_HIVE_MODEL_H
 #include <stddef.h>
 
-/* The home's grid: straight rows and columns of icons (pointy-top hexagons),
- * each with its name under it. */
+/* The home's grid: pages of straight rows and columns of icons, each with its
+ * name under it. The first page keeps some rows free at its top. */
 struct grid {
     int across;     /* icons in a row: 3 (large), 4, 5 (small) */
+    int rows, kept; /* on a page; free ones on the first */
+    double top;     /* where the first row starts */
     double margin;  /* beside the outer columns */
     double cell_w, step;  /* from one column, and one row, to the next */
-    double r;       /* an icon's radius */
+    double r;       /* half an icon's side */
     double name_h;  /* the name's room under it */
 };
-/* unit: a 360th of the screen's width. */
-void grid_init(struct grid *g, double w, int across, double unit);
-/* Centre of icon i, from the grid's top left (row 0's are at y = r). */
-void grid_cell(const struct grid *g, int i, double *x, double *y);
-/* Height of a grid of n icons. */
-double grid_height(const struct grid *g, int n);
-/* The app at (x, y): its icon, its name or just beside them; or -1. */
-int grid_hit(const struct grid *g, int n, double x, double y);
-/* Inside a pointy-top hexagon of radius r around (0, 0)? */
-int hex_inside(double x, double y, double r);
+/* unit: a 360th of the screen's width. The rows share top..bottom. */
+void grid_init(struct grid *g, double w, double top, double bottom, int across, int kept, double unit);
+/* Icon i's page (0..) and the centre of its picture there. */
+int grid_place(const struct grid *g, int i, double *x, double *y);
+int grid_pages(const struct grid *g, int n);
+/* Is a point this far from an icon's centre on it, on its name or just beside them? */
+int grid_over(const struct grid *g, double dx, double dy);
 
 /* An app's name on a tile: "Nexa Pulse" -> "Pulse", foot -> "Terminal". */
 void tile_name(const char *id, const char *name, char *out, size_t cap);

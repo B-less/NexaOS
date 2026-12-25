@@ -6,43 +6,46 @@
 #include <stdlib.h>
 #include <string.h>
 
-void grid_init(struct grid *g, double w, int across, double unit)
+void grid_init(struct grid *g, double w, double top, double bottom, int across, int kept, double unit)
 {
-    static const double part[] = {0.62, 0.66, 0.70};  /* of its column an icon takes */
+    static const double part[] = {0.62, 0.68, 0.72};  /* of its column an icon takes */
     g->across = across = across < 3 ? 3 : across > 5 ? 5 : across;
     g->margin = 12 * unit;
     g->cell_w = (w - 2 * g->margin) / across;
-    g->r = g->cell_w * part[across - 3] / sqrt(3);
+    g->r = g->cell_w * part[across - 3] / 2;
     g->name_h = 20 * unit;
-    g->step = 2 * g->r + g->name_h + 3 * unit;
+    g->top = top;
+    double least = 2 * g->r + g->name_h + 7 * unit;
+    g->rows = (int)((bottom - top) / least);
+    if (g->rows < kept + 1) g->rows = kept + 1;
+    g->step = (bottom - top) / g->rows;
+    g->kept = kept;
 }
 
-void grid_cell(const struct grid *g, int i, double *x, double *y)
+int grid_place(const struct grid *g, int i, double *x, double *y)
 {
-    *x = g->margin + (i % g->across + 0.5) * g->cell_w;
-    *y = g->r + i / g->across * g->step;
-}
-
-double grid_height(const struct grid *g, int n)
-{
-    return n <= 0 ? 0 : (n - 1) / g->across * g->step + 2 * g->r + g->name_h;
-}
-
-int hex_inside(double x, double y, double r)
-{
-    x = fabs(x);
-    y = fabs(y);
-    return x <= r * sqrt(3) / 2 && y <= r - x / sqrt(3);
-}
-
-int grid_hit(const struct grid *g, int n, double x, double y)
-{
-    for (int i = 0; i < n; i++) {
-        double cx, cy;
-        grid_cell(g, i, &cx, &cy);
-        if (fabs(x - cx) <= g->cell_w / 2 && y >= cy - g->r && y < cy + g->r + g->name_h) return i;
+    int page = 0, first = (g->rows - g->kept) * g->across, row = g->kept;
+    if (i >= first) {
+        int full = g->rows * g->across;
+        page = 1 + (i - first) / full;
+        i = (i - first) % full;
+        row = 0;
     }
-    return -1;
+    row += i / g->across;
+    *x = g->margin + (i % g->across + 0.5) * g->cell_w;
+    *y = g->top + g->r + row * g->step;
+    return page;
+}
+
+int grid_pages(const struct grid *g, int n)
+{
+    double x, y;
+    return n <= 0 ? 1 : 1 + grid_place(g, n - 1, &x, &y);
+}
+
+int grid_over(const struct grid *g, double dx, double dy)
+{
+    return fabs(dx) <= g->cell_w / 2 && dy >= -g->r && dy < g->r + g->name_h;
 }
 
 void tile_name(const char *id, const char *name, char *out, size_t cap)

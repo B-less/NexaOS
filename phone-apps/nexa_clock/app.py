@@ -6,7 +6,7 @@ import zoneinfo
 
 from gi.repository import GLib, Gtk
 
-from nexa_common import design
+from nexa_common import design, phone
 from nexa_pocket import alarms, ui
 
 
@@ -158,7 +158,7 @@ class Clock(ui.Window):
         return page
 
     def _draw_face(self, w, cr):
-        """A hexagon dial with the time here."""
+        """A dial with the time here: round on a phone, a hexagon on a PC."""
         a = w.get_allocation()
         ink, mark = ((c.red, c.green, c.blue) for c in (w.get_style_context().lookup_color(n)[1] for n in ("nexa_text_strong", "nexa_accent")))
         cx, cy, r = a.width / 2, a.height / 2, min(a.width, a.height) / 2 - 6
@@ -166,10 +166,13 @@ class Clock(ui.Window):
         cr.set_line_join(1)
         cr.set_line_width(16)
         cr.set_source_rgba(*ink, 0.09)
-        cr.move_to(*pts[0])
-        for p in pts[1:]:
-            cr.line_to(*p)
-        cr.close_path()
+        if phone.on():
+            cr.arc(cx, cy, r, 0, 7)
+        else:
+            cr.move_to(*pts[0])
+            for p in pts[1:]:
+                cr.line_to(*p)
+            cr.close_path()
         cr.fill()
         now = time.localtime()
         for i in range(12):

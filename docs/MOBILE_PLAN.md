@@ -47,16 +47,21 @@ Later NexaOS can build its own images from the same device packages.
 Whether a phone is ready is decided from its postmarketOS wiki page (calls,
 modem, camera, suspend), not assumed.
 
-## 3. The touch shell (Nexa's own, not a copy of iOS or Android)
+## 3. The touch shell (works the way an iPhone does, in Nexa's own dress)
 
 The compositor: Sway, which NexaOS already ships and tests (**phoc**, built
 for phones, stays an option for P1 if rotation or blanking needs it); the Nexa shell parts are
 layer-shell clients, as on the PC (the Dock, Nexus, the For you card and the
 drives layer already are). On top:
 
-- **Home.** Apps as hexagons in straight rows, four across, each with its name
-  under it (a staggered honeycomb was built first and dropped: harder to
-  read), the For you row (Nexa Patterns) at the top, swipe up for Nexus (search, all apps, ask Nexa).
+- **Home.** Pages of rounded icons, four across, each with its name under it;
+  a clock and a date widget on the first page; the four apps used most in a
+  glass dock; a Search button over it. Swipe sideways for the next page, down
+  for quick settings. Hold an icon to keep its app at the front, close it, or
+  change the icons' size.
+- **Lock screen.** The date over a large clock, notifications as glass cards
+  by the thumb, and the sky's lights drifting slowly behind them (still with
+  Reduce motion, on the last 20 % of the battery and while the screen is off).
 - **Status bar** (time, signal, Wi-Fi, battery) and, swiped down, **quick
   settings**: Wi-Fi, mobile data, Bluetooth, airplane, flashlight,
   brightness, rotation lock, Do not disturb. Glass, edge-lit, the theme's
@@ -68,10 +73,12 @@ drives layer already are). On top:
 - **On-screen keyboard**: an existing Wayland input-method keyboard first
   (squeekboard or stevia), themed; a Nexa keyboard (Rust, with word
   suggestions from the on-device model) later.
-- **Its own look, not the PC's** (decided December 2026): the phone doesn't
-  copy the PC desktop on a smaller screen. No bar, Orbit, window buttons or
-  wallpaper; a sky that follows the hour, even rows of coloured hexagons and
-  one control, the Cell. The hexagon and the font are what the two share.
+- **Its own look, not the PC's** (December 2026): no bar, Orbit, window
+  buttons or wallpaper. By the owner's decision later that month the phone
+  follows the way iOS is laid out: dock, pages, a bar at the bottom edge,
+  quick settings as panes, settings in grouped cards. What it's made of
+  stays NexaOS's own: the icons, Inter, the sky and its colours, the words.
+  Apple's fonts, symbols, icons and names are never used.
 
 ## 4. Phone things the PC never needed
 
@@ -131,7 +138,7 @@ phone. Encrypted, no cloud, every feature a separate permission.
 |---|---|---|
 | **P0 Port** | aarch64 builds of every Rust/C tool and the Python apps; `postmarketos-ui-nexa` package; image for QEMU aarch64 | the NexaOS desktop starts in QEMU aarch64 (test-live-boot for arm) |
 | **P1 Reference phone** | OnePlus 6 image: boots, Wi-Fi, touch, the shell, rotation, on-screen keyboard | screenshots from the phone; apps open and work by touch |
-| **P2 Phone shell** | home (honeycomb), status bar, quick settings, gestures, lock screen, notifications | daily-use checklist on the phone |
+| **P2 Phone shell** | home, status bar, quick settings, gestures, lock screen, notifications | daily-use checklist on the phone |
 | **P3 Calls and messages** | modem, calls, SMS, mobile data, emergency calls, wake on call | a day with a SIM: calls in and out, texts, data |
 | **P4 Battery and sensors** | suspend that lasts, proximity, light, measured battery life | a full day on one charge, measured |
 | **P5 Apps** | every Nexa app adapted to phone size; Store with aarch64 packages; Camera | the app checklist at 360 px |

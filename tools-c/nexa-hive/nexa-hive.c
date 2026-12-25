@@ -3,13 +3,14 @@
  * docs/MOBILE_PLAN.md, section 3. It shares nothing visible with the PC's
  * desktop on purpose.
  *
- *   Home     the clock over the apps, in straight rows with their names, that scroll;
- *            the sky behind it follows the hour. Hold a tile: keep the app
- *            at the top, or close it.
+ *   Home     pages of icons with their names, to swipe; two widgets on the
+ *            first; the four apps used most in a glass dock under them all.
+ *            The sky behind follows the hour. Hold an icon: keep the app at
+ *            the front, close it, or change the icons' size.
  *   Line     the status line at the top. Pull it down: the sheet.
- *   Sheet    quick settings as hexagons, volume, brightness, notifications.
- *   Cell     the half hexagon at the bottom. Tap: home. Drag up: open
- *            apps. Drag sideways: the app before / after. Hold: Nexa AI.
+ *   Sheet    quick settings as panes of glass, notifications under them.
+ *   Cell     the bar at the bottom. Tap: home. Drag up: open apps. Drag
+ *            sideways: the app before / after. Hold: Nexa AI.
  *   Open     the open apps as cards: tap one, or throw it up to close it.
  *   Banner   a notification, for as long as nexa-signald says.
  *
@@ -46,6 +47,8 @@
 #define CELL_H 28
 #define HOLD_MS 480
 #define SLOP 8.0       /* units a finger may move and still tap */
+#define DOCK 4         /* icons in it */
+#define KEPT 2         /* rows the widgets take on the first page */
 #define SPLASH_S 90.0  /* an app that hasn't come by then isn't coming */
 
 typedef struct { double r, g, b; } rgb;
@@ -63,7 +66,7 @@ struct app {
 
 enum { NONE_, HOME, LINE, CELL, SHEET, BANNER };
 enum { S_CLOSED, S_PULL, S_OPEN };   /* what the sheet surface shows */
-enum { T_WIFI, T_BT, T_QUIET, T_MUTE, T_SETTINGS, T_LOCK, T_POWER, NTOGGLES };
+enum { T_WIFI, T_BT, T_QUIET, T_MUTE, T_SETTINGS, T_LOCK, T_POWER, NTOGGLES, T_SUN, T_LOUD };  /* the last two: only signs */
 
 static struct {
     GtkWidget *home, *line, *cell, *sheet, *banner;          /* windows */
@@ -75,9 +78,7 @@ static struct {
     int nfirst;
     struct grid grid;
     int across;                          /* the tile size chosen: 3, 4 or 5 in a row */
-    double grid_top;
-    nexa_spring scroll;
-    double fling;
+    nexa_spring scroll;                  /* sideways: a page is a screen's width */
     struct wm_win win[WM_MAX_WIN];
     int nwin, ws, front;                 /* front: index in win, -1 = home */
     unsigned long recent[WM_MAX_WIN];    /* window ids, last in front first */
@@ -85,6 +86,7 @@ static struct {
     cairo_surface_t *sky;
     int sky_kind;
     int animations;
+    rgb band;                            /* the colour of the app in front, for the edges around it */
     /* a start being shown */
     int start_app, start_ws;
     double start_at;
@@ -167,25 +169,22 @@ static void spawn(const char *const *argv)
 
 /* ---------- drawing ---------- */
 
-/* A pointy-top hexagon with rounded corners. */
-static void hexagon(cairo_t *cr, double cx, double cy, double r, double round)
+/* An icon's shape: a square whose sides run into its corners without a
+ * seam (a superellipse). r is half its side. */
+static void tile_path(cairo_t *cr, double cx, double cy, double r)
 {
-    double px[6], py[6];
-    for (int i = 0; i < 6; i++) {
-        double a = -G_PI / 2 + i * G_PI / 3;
-        px[i] = cx + r * cos(a);
-        py[i] = cy + r * sin(a);
-    }
     cairo_new_path(cr);
-    for (int i = 0; i < 6; i++) {
-        int p = (i + 5) % 6, n = (i + 1) % 6;
-        double k = clamp(round / r, 0, 0.5);
-        double ax = px[i] + (px[p] - px[i]) * k, ay = py[i] + (py[p] - py[i]) * k;
-        double bx = px[i] + (px[n] - px[i]) * k, by = py[i] + (py[n] - py[i]) * k;
-        if (i == 0) cairo_move_to(cr, ax, ay); else cairo_line_to(cr, ax, ay);
-        cairo_curve_to(cr, ax + (px[i] - ax) * 0.6, ay + (py[i] - ay) * 0.6, bx + (px[i] - bx) * 0.6, by + (py[i] - by) * 0.6, bx, by);
+    for (int i = 0; i < 96; i++) {
+        double a = i * G_PI / 48, c = cos(a), n = sin(a);
+        cairo_line_to(cr, cx + r * copysign(pow(fabs(c), 0.4), c), cy + r * copysign(pow(fabs(n), 0.4), n));
     }
     cairo_close_path(cr);
+}
+
+static void dot(cairo_t *cr, double x, double y, double r)
+{
+    cairo_new_path(cr);
+    cairo_arc(cr, x, y, r, 0, 2 * G_PI);
 }
 
 static void pill(cairo_t *cr, double x, double y, double w, double h, double r)
@@ -245,7 +244,7 @@ static void paint_sky(cairo_t *cr)
         cairo_surface_destroy(V.sky);
         V.sky = NULL;
     }
-    if (!V.sky) V.sky = nexa_sky(kind, w / 4, h / 4);  /* it has no edges to lose */
+    if (!V.sky) V.sky = nexa_sky(kind, w / 4, h / 4, 0, 0);  /* it has no edges to lose */
     V.sky_kind = kind;
     cairo_save(cr);
     cairo_scale(cr, V.W / cairo_image_surface_get_width(V.sky), V.H / cairo_image_surface_get_height(V.sky));
@@ -257,7 +256,7 @@ static void paint_sky(cairo_t *cr)
 
 /* ---------- apps ---------- */
 
-static int glyph_px(void) { return (int)(V.grid.r * 0.88 + 0.5); }
+static int glyph_px(void) { return (int)(V.grid.r * 1.06 + 0.5); }
 /* Pixels to a unit: glyphs are drawn once, and must stay sharp on a dense screen. */
 static int dense(void) { return V.ahome ? gtk_widget_get_scale_factor(V.ahome) : 1; }
 
@@ -310,6 +309,7 @@ static int by_place(const void *pa, const void *pb)
     return g_ascii_strcasecmp(a->name, b->name);
 }
 
+static double scroll_max(void);
 static void apply_search(void)
 {
     int score[MAX_APPS];
@@ -326,14 +326,16 @@ static void apply_search(void)
         V.shown[at] = i;
         V.nshown++;
     }
+    V.scroll.target = clamp(V.scroll.target, 0, scroll_max());
 }
 
 static void count_open(void);
+static void lay_grid(void);
 
 static void load_first(void)
 {
-    static const char *const start[] = {"nexa-phone", "nexa-messages", "nexa-contacts", "nexa-browser",
-                                        "nexa-camera", "nexa-viewer", "nexa-clock", "nexa-calendar",
+    static const char *const start[] = {"nexa-phone", "nexa-messages", "nexa-browser", "nexa-camera",  /* the dock */
+                                        "nexa-contacts", "nexa-viewer", "nexa-clock", "nexa-calendar",
                                         "nexa-ai", "nexa-weather", "nexa-music", "nexa-files",
                                         "nexa-notes", "nexa-recorder", "nexa-calc", "nexa-settings", "nexa-store"};
     char *t = NULL;
@@ -435,6 +437,28 @@ static int win_by_id(unsigned long id)
     return -1;
 }
 
+/* The apps' own background (the theme's nexa_bg_deep, in gtk.css): the status
+ * line and the bar sit on it, as if the app reached the screen's edges. */
+static void read_band(void)
+{
+    char *p = g_build_filename(g_get_user_config_dir(), "gtk-3.0", "gtk.css", NULL), *t = NULL;
+    unsigned v = 0x170d2a;
+    if (g_file_get_contents(p, &t, NULL, NULL)) {
+        const char *at = strstr(t, "@define-color nexa_bg_deep #");
+        if (at) sscanf(at + 28, "%6x", &v);
+    }
+    g_free(t);
+    g_free(p);
+    V.band = hex(v);
+}
+
+/* White, or the ink that reads on a light app. */
+static rgb edge_ink(void)
+{
+    int light = V.front >= 0 && V.pull.value < 0.5 && 0.3 * V.band.r + 0.59 * V.band.g + 0.11 * V.band.b > 0.6;
+    return light ? INK : WHITE;
+}
+
 static void refresh(void)
 {
     static struct wm_win now[WM_MAX_WIN];
@@ -476,6 +500,7 @@ static void refresh(void)
     memcpy(V.recent, r, sizeof r);
     V.nrecent = nr;
     if (V.front >= 0) V.start_app = -1;  /* it's here */
+    if (V.front >= 0) read_band();
     const char *cap[WM_MAX_WIN];
     unsigned long ids[WM_MAX_WIN];
     for (int i = 0; i < n; i++) ids[i] = V.win[i].id, cap[i] = V.win[i].capture;
@@ -589,6 +614,7 @@ static void end_search(void)
     V.searching = 0;
     V.query[0] = 0;
     keyboard(0);
+    lay_grid();
     apply_search();
     nexa_spring_init(&V.scroll, NEXA_SPRING_SMOOTH, 0);
 }
@@ -598,6 +624,7 @@ static void begin_search(void)
     V.searching = 1;
     V.query[0] = 0;
     keyboard(1);
+    lay_grid();
     apply_search();
     nexa_spring_init(&V.scroll, NEXA_SPRING_SMOOTH, 0);
     redraw(V.ahome);
@@ -668,7 +695,7 @@ static void open_by_id(const char *id)
     for (int i = 0; i < V.napp; i++)
         if (!strcmp(V.app[i].id, id)) {
             if (V.front >= 0) wm_workspace_go(empty_workspace());
-            open_app(i, V.W / 2, V.H);
+            open_app(i, V.W / 2, V.H * 0.8);
             return;
         }
     spawn((const char *[]){id, NULL});
@@ -678,12 +705,23 @@ static void open_by_id(const char *id)
 
 static void draw_tile_shape(cairo_t *cr, const struct app *a, double cx, double cy, double r)
 {
-    cairo_pattern_t *g = cairo_pattern_create_linear(cx - r * 0.5, cy - r, cx + r * 0.5, cy + r);
+    cairo_pattern_t *g = cairo_pattern_create_linear(cx - r * 0.3, cy - r, cx + r * 0.3, cy + r);
     cairo_pattern_add_color_stop_rgb(g, 0, a->top.r, a->top.g, a->top.b);
     cairo_pattern_add_color_stop_rgb(g, 1, a->bottom.r, a->bottom.g, a->bottom.b);
-    hexagon(cr, cx, cy, r, r * 0.2);
+    tile_path(cr, cx, cy, r);
     cairo_set_source(cr, g);
     cairo_fill(cr);
+    cairo_pattern_destroy(g);
+    /* A thin light along its upper edge. */
+    double lw = 0.7 * V.U;
+    g = cairo_pattern_create_linear(0, cy - r, 0, cy + r);
+    cairo_pattern_add_color_stop_rgba(g, 0, 1, 1, 1, 0.5);
+    cairo_pattern_add_color_stop_rgba(g, 0.4, 1, 1, 1, 0.04);
+    cairo_pattern_add_color_stop_rgba(g, 1, 1, 1, 1, 0.14);
+    tile_path(cr, cx, cy, r - lw / 2);
+    cairo_set_source(cr, g);
+    cairo_set_line_width(cr, lw);
+    cairo_stroke(cr);
     cairo_pattern_destroy(g);
 }
 
@@ -701,31 +739,124 @@ static void draw_glyph(cairo_t *cr, const struct app *a, double cx, double cy, d
     cairo_restore(cr);
 }
 
-static void draw_tile(cairo_t *cr, const struct app *a, double cx, double cy)
+static int in_dock(int k) { return !V.searching && k < DOCK; }
+static int on_grid(void) { return V.searching ? V.nshown : V.nshown > DOCK ? V.nshown - DOCK : 0; }
+static double scroll_max(void) { return (grid_pages(&V.grid, on_grid()) - 1) * V.W; }
+
+/* The dock: its pane, and where the search pill over it is. */
+static double dock_h(void) { return 2 * V.grid.r + 24 * V.U; }
+static double dock_top(void) { return V.H - (CELL_H + 1) * V.U - dock_h(); }
+static double find_y(void) { return dock_top() - 34 * V.U; }
+
+/* The centre of shown icon k on the screen. */
+static void tile_at(int k, double *x, double *y)
+{
+    if (in_dock(k)) {
+        double w = (V.W - 24 * V.U) / DOCK;
+        *x = 12 * V.U + (k + 0.5) * w;
+        *y = dock_top() + dock_h() / 2;
+        return;
+    }
+    int page = grid_place(&V.grid, V.searching ? k : k - DOCK, x, y);
+    *x += page * V.W - V.scroll.value;
+}
+
+static void draw_tile(cairo_t *cr, const struct app *a, double cx, double cy, int named)
 {
     double r = V.grid.r * (1 - 0.07 * a->press), U = V.U;
-    hexagon(cr, cx, cy + 2.5 * U, r, r * 0.2);
-    ink(cr, INK, 0.24);
+    tile_path(cr, cx, cy + 1.6 * U, r);
+    ink(cr, INK, 0.2);
     cairo_fill(cr);
     draw_tile_shape(cr, a, cx, cy, r);
     draw_glyph(cr, a, cx, cy, r / V.grid.r);
-    static const double size[] = {13.5, 12.5, 11};  /* large, medium, small icons */
-    double w = V.grid.cell_w - 4 * U, y = cy + V.grid.r + 11 * U, dot = a->open ? 9 * U : 0;
-    const char *font = "Inter Medium";
-    double tw = text_box(cr, font, size[V.grid.across - 3] * U, a->name, 0, 0, 0, w - dot, 1, WHITE, 0);
-    double x = cx - (tw + dot) / 2;
-    if (a->open) {  /* open: a drop of light before its name */
-        hexagon(cr, x + 3 * U, y, 3 * U, 0.6 * U);
-        ink(cr, WHITE, 1);
+    if (a->press > 0) {  /* a pressed icon darkens */
+        tile_path(cr, cx, cy, r);
+        ink(cr, INK, 0.28 * a->press);
         cairo_fill(cr);
     }
-    text_box(cr, font, size[V.grid.across - 3] * U, a->name, x + dot, y, 0, w - dot, 1, WHITE, 1);
+    if (!named) {
+        if (a->open) {
+            dot(cr, cx, cy + V.grid.r + 6 * U, 1.8 * U);
+            ink(cr, WHITE, 0.95);
+            cairo_fill(cr);
+        }
+        return;
+    }
+    static const double size[] = {13, 12, 10.5};  /* large, medium, small icons */
+    double w = V.grid.cell_w - 4 * U, y = cy + V.grid.r + 11 * U, room = a->open ? 8 * U : 0;
+    const char *font = "Inter Medium";
+    double tw = text_box(cr, font, size[V.grid.across - 3] * U, a->name, 0, 0, 0, w - room, 1, WHITE, 0);
+    double x = cx - (tw + room) / 2;
+    if (a->open) {  /* open: a light before its name */
+        dot(cr, x + 2 * U, y, 1.8 * U);
+        ink(cr, WHITE, 0.95);
+        cairo_fill(cr);
+    }
+    text_box(cr, font, size[V.grid.across - 3] * U, a->name, x + room, y, 0, w - room, 1, WHITE, 1);
 }
 
-static double scroll_max(void)
+/* The two widgets at the top of the first page: k 0 the clock, 1 the day. */
+static void widget_at(int k, double *x, double *y, double *w, double *h)
 {
-    double bottom = V.grid_top + grid_height(&V.grid, V.nshown) + (CELL_H + 62) * V.U;
-    return fmax(0, bottom - V.H);
+    double side = V.grid.margin + V.grid.cell_w / 2 - V.grid.r, gap = 2 * side - V.grid.margin;
+    gap = fmin(gap, 28 * V.U);
+    *w = (V.W - 2 * side - gap) / 2;
+    *h = fmin(*w, (KEPT - 1) * V.grid.step + 2 * V.grid.r);
+    *x = side + k * (*w + gap);
+    *y = V.grid.top;
+}
+
+static void draw_widgets(cairo_t *cr, const struct tm *tm, double dx)
+{
+    double U = V.U, x, y, w, h;
+    char buf[64];
+    /* The clock */
+    widget_at(0, &x, &y, &w, &h);
+    x += dx;
+    pill(cr, x, y, w, h, 24 * U);
+    nexa_pane(cr, y, h, U, 0.18, 1);
+    double cx = x + w / 2, cy = y + h / 2, R = fmin(w, h) / 2 - 11 * U;
+    dot(cr, cx, cy, R);
+    ink(cr, WHITE, 0.97);
+    cairo_fill(cr);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    for (int i = 0; i < 12; i++) {
+        double a = i * G_PI / 6;
+        snprintf(buf, sizeof buf, "%d", i ? i : 12);
+        text(cr, "Inter Semi-Bold", R * 0.2, buf, cx + R * 0.79 * sin(a), cy - R * 0.79 * cos(a), 1, INK, i % 3 ? 0.6 : 1);
+    }
+    double turn[2] = {(tm->tm_hour % 12 + tm->tm_min / 60.0) / 12, tm->tm_min / 60.0}, len[2] = {0.44, 0.64}, wide[2] = {0.085, 0.06};
+    for (int i = 0; i < 2; i++) {
+        double a = turn[i] * 2 * G_PI;
+        cairo_move_to(cr, cx, cy);
+        cairo_line_to(cr, cx + R * len[i] * sin(a), cy - R * len[i] * cos(a));
+        cairo_set_line_width(cr, R * wide[i]);
+        ink(cr, INK, 1);
+        cairo_stroke(cr);
+    }
+    dot(cr, cx, cy, R * 0.07);
+    ink(cr, CORAL2, 1);
+    cairo_fill(cr);
+    text(cr, "Inter Medium", 12 * U, "Clock", cx, y + h + 11 * U, 1, WHITE, 1);
+    /* The day, and what's waiting */
+    widget_at(1, &x, &y, &w, &h);
+    x += dx;
+    pill(cr, x, y, w, h, 24 * U);
+    nexa_pane(cr, y, h, U, 0.18, 1);
+    strftime(buf, sizeof buf, "%A", tm);
+    double k = fmin(1, h / (138 * U));  /* small icons make it lower */
+    text(cr, "Inter Bold", 13 * U, buf, x + 16 * U, y + 22 * U * k, 0, WHITE, 0.95);
+    snprintf(buf, sizeof buf, "%d", tm->tm_mday);
+    double dw = text(cr, "Inter Display Medium", 50 * U * k, buf, x + 14 * U, y + 60 * U * k, 0, WHITE, 1);
+    strftime(buf, sizeof buf, "%b", tm);
+    text(cr, "Inter Display Medium", 20 * U * k, buf, x + 20 * U + dw, y + 68 * U * k, 0, WHITE, 0.85);
+    if (V.nnote) snprintf(buf, sizeof buf, "%d notification%s", V.nnote, V.nnote == 1 ? "" : "s");
+    else snprintf(buf, sizeof buf, "Nothing new");
+    text(cr, "Inter Medium", 12 * U, buf, x + 16 * U, y + h - 35 * U * k, 0, WHITE, 0.95);
+    if (V.nrecent) snprintf(buf, sizeof buf, "%d app%s open", V.nrecent, V.nrecent == 1 ? "" : "s");
+    else snprintf(buf, sizeof buf, "No apps open");
+    text(cr, "Inter Medium", 12 * U, buf, x + 16 * U, y + h - 19 * U, 0, WHITE, 0.8);
+    text(cr, "Inter Medium", 12 * U, "Calendar", x + w / 2, y + h + 11 * U, 1, WHITE, 1);
 }
 
 static void menu_rects(GdkRectangle *a, GdkRectangle *b)
@@ -735,111 +866,109 @@ static void menu_rects(GdkRectangle *a, GdkRectangle *b)
     *b = (GdkRectangle){a->x, (int)(V.H - (CELL_H + 64) * U), a->width, a->height};
 }
 
-/* The icon sizes offered when one is held: three hexagons, each as big as
- * it makes the tiles look beside the others. */
+/* The icon sizes offered when one is held: three icons, each as big as
+ * it makes them look beside the others. */
 static void size_choice(int across, double *x, double *y, double *r)
 {
     double U = V.U;
     *x = V.W - 122 * U + (across - 4) * -66 * U;
     *y = V.H - (CELL_H + 160) * U;
-    *r = (across == 3 ? 27 : across == 4 ? 22 : 17) * U;
+    *r = (across == 3 ? 24 : across == 4 ? 20 : 16) * U;
 }
 
+/* An app starting: its icon opens up into the screen it will have. */
 static void draw_start(cairo_t *cr)
 {
     const struct app *a = &V.app[V.start_app];
-    double k = clamp(V.start_grow.value, 0, 1), U = V.U, t = now_s() - V.start_at;
-    double cx = V.start_x + (V.W / 2 - V.start_x) * k, cy = V.start_y + (V.H * 0.46 - V.start_y) * k;
-    draw_tile_shape(cr, a, cx, cy, V.grid.r + (V.H * 1.35 - V.grid.r) * k * k);
-    draw_glyph(cr, a, cx, cy, 1 + 0.5 * k);
+    double k = clamp(V.start_grow.value, 0, 1), U = V.U, t = now_s() - V.start_at, r = V.grid.r;
+    double cx = V.start_x + (V.W / 2 - V.start_x) * k, cy = V.start_y + (V.H / 2 - V.start_y) * k;
+    double w = 2 * r + (V.W - 2 * r) * k, h = 2 * r + (V.H - 2 * r) * k;
+    pill(cr, cx - w / 2, cy - h / 2, w, h, (0.45 * r + (30 * U - 0.45 * r) * k) * (k < 1));
+    ink(cr, mix(a->bottom, V.band, fmin(1, k * 1.6)), 1);
+    cairo_fill(cr);
+    double iy = cy - 30 * U * k, R = r * (1 + 0.25 * k);
+    draw_tile_shape(cr, a, cx, iy, R);
+    draw_glyph(cr, a, cx, iy, R / r);
     if (k < 0.8) return;
-    double al = (k - 0.8) * 5, R = V.grid.r * 1.15;
-    hexagon(cr, cx, cy, R, R * 0.2);
-    cairo_set_line_width(cr, 3 * U);
-    ink(cr, WHITE, 0.22 * al);
-    cairo_stroke_preserve(cr);
-    double per = 6 * R, dash[2] = {per * 0.2, per * 0.8};
-    cairo_set_dash(cr, dash, 2, -t * per * 0.45);
+    double al = (k - 0.8) * 5, turn = t * 5;
+    rgb c = 0.3 * V.band.r + 0.59 * V.band.g + 0.11 * V.band.b > 0.6 ? INK : WHITE;
+    text(cr, "Inter Display Semi-Bold", 22 * U, a->name, cx, iy + R + 32 * U, 1, c, al);
+    if (t > 12) text(cr, "Inter", 13 * U, "Still opening...", cx, iy + R + 58 * U, 1, c, 0.75 * al);
+    cairo_new_path(cr);
+    cairo_arc(cr, cx, iy + R + 92 * U, 9 * U, turn, turn + 1.5 * G_PI);
+    cairo_set_line_width(cr, 2.4 * U);
     cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
-    ink(cr, WHITE, 0.95 * al);
+    ink(cr, c, 0.8 * al);
     cairo_stroke(cr);
-    cairo_set_dash(cr, NULL, 0, 0);
-    text(cr, "Inter Display Bold", 24 * U, a->name, cx, cy + R + 40 * U, 1, WHITE, al);
-    text(cr, "Inter", 13 * U, t > 12 ? "Still opening..." : "Opening...", cx, cy + R + 66 * U, 1, WHITE, 0.8 * al);
+}
+
+static void draw_lens(cairo_t *cr, double x, double y, double U, rgb c, double a)
+{
+    cairo_new_path(cr);
+    cairo_arc(cr, x, y, 5 * U, 0, 2 * G_PI);
+    cairo_move_to(cr, x + 3.7 * U, y + 3.7 * U);
+    cairo_line_to(cr, x + 7.5 * U, y + 7.5 * U);
+    cairo_set_line_width(cr, 1.9 * U);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    ink(cr, c, a);
+    cairo_stroke(cr);
 }
 
 static gboolean draw_home(GtkWidget *w, cairo_t *cr, gpointer d)
 {
-    double U = V.U, sc = V.scroll.value;
+    double U = V.U, x, y;
+    if (V.front >= 0) {  /* the app, as if it reached the edges */
+        ink(cr, V.band, 1);
+        cairo_paint(cr);
+        return FALSE;
+    }
     paint_sky(cr);
-    if (V.front >= 0) return FALSE;  /* only the sky shows around an app */
-    char buf[160];
     time_t now = time(NULL);
     struct tm tm;
     localtime_r(&now, &tm);
-    if (!V.searching) {
-        double fade = clamp(1 - sc / (120 * U), 0, 1), y = 88 * U - sc * 0.6;
-        if (fade > 0) {
-            char hh[4], mm[4];
-            nexa_clock(&tm, hh, mm);
-            double hw = text(cr, "Inter Display Black", 92 * U, hh, 18 * U, y, 0, WHITE, fade);
-            text(cr, "Inter Display Thin", 92 * U, mm, 24 * U + hw, y, 0, WHITE, fade);
-            strftime(buf, sizeof buf, "%A, %-d %B", &tm);
-            text(cr, "Inter Semi-Bold", 16 * U, buf, 22 * U, y + 62 * U, 0, WHITE, fade);
-            if (V.nrecent) snprintf(buf, sizeof buf, "%d app%s open", V.nrecent, V.nrecent == 1 ? "" : "s");
-            else snprintf(buf, sizeof buf, "Nothing open");
-            if (V.nnote) snprintf(buf + strlen(buf), sizeof buf - strlen(buf), "  \xc2\xb7  %d notification%s", V.nnote, V.nnote == 1 ? "" : "s");
-            text(cr, "Inter", 13 * U, buf, 22 * U, y + 84 * U, 0, WHITE, 0.82 * fade);
-        }
-    }
-    for (int k = 0; k < V.nshown; k++) {
-        double x, y;
-        grid_cell(&V.grid, k, &x, &y);
-        y += V.grid_top - sc;
-        if (y + V.grid.r < 0 || y - V.grid.r > V.H) continue;
-        draw_tile(cr, &V.app[V.shown[k]], x, y);
+    if (V.searching) {
+        ink(cr, INK, 0.3);
+        cairo_paint(cr);
+    } else if (V.scroll.value < V.W) draw_widgets(cr, &tm, -V.scroll.value);
+    for (int k = in_dock(0) ? DOCK : 0; k < V.nshown; k++) {
+        tile_at(k, &x, &y);
+        if (x + V.grid.cell_w > 0 && x - V.grid.cell_w < V.W) draw_tile(cr, &V.app[V.shown[k]], x, y, 1);
     }
     if (V.searching) {
-        if (!V.nshown) text(cr, "Inter Semi-Bold", 16 * U, "No app with that name", V.W / 2, V.grid_top + 60 * U, 1, WHITE, 0.95);
-        pill(cr, 16 * U, 40 * U, V.W - 32 * U, 50 * U, 25 * U);
-        ink(cr, WHITE, 0.97);
-        cairo_fill(cr);
-        double tw = text_box(cr, "Inter Semi-Bold", 17 * U, V.query[0] ? V.query : "Which app?", 38 * U, 65 * U, 0, V.W - 160 * U, 1, INK, V.query[0] ? 1 : 0.5);
+        if (!V.nshown) text(cr, "Inter Semi-Bold", 16 * U, "No app with that name", V.W / 2, 160 * U, 1, WHITE, 0.95);
+        pill(cr, 14 * U, 42 * U, V.W - 28 * U, 46 * U, 23 * U);
+        nexa_pane(cr, 42 * U, 46 * U, U, 0.24, 1);
+        draw_lens(cr, 34 * U, 64 * U, U, WHITE, 0.9);
+        double tw = text_box(cr, "Inter Medium", 17 * U, V.query[0] ? V.query : "Which app?", 52 * U, 65 * U, 0, V.W - 176 * U, 1, WHITE, V.query[0] ? 1 : 0.7);
         if (V.query[0]) {
-            cairo_rectangle(cr, 40 * U + tw, 54 * U, 2 * U, 22 * U);
-            ink(cr, CORAL2, 1);
+            cairo_rectangle(cr, 54 * U + tw, 54 * U, 2 * U, 22 * U);
+            ink(cr, WHITE, 1);
             cairo_fill(cr);
         }
-        pill(cr, V.W - 112 * U, 47 * U, 89 * U, 36 * U, 18 * U);
+        pill(cr, V.W - 109 * U, 47 * U, 90 * U, 36 * U, 18 * U);
         ink(cr, CORAL2, 1);
         cairo_fill(cr);
-        text(cr, "Inter Semi-Bold", 13 * U, "Ask Nexa", V.W - 67.5 * U, 65 * U, 1, WHITE, 1);
-    } else if (V.menu_app < 0) {
-        /* The grid fades out into the sky under the search pill. */
-        double y = V.H - (CELL_H + 58) * U;
-        cairo_save(cr);
-        cairo_rectangle(cr, 0, y - 34 * U, V.W, V.H - y + 34 * U);
-        cairo_clip(cr);
-        cairo_push_group(cr);
-        paint_sky(cr);
-        cairo_pop_group_to_source(cr);
-        cairo_pattern_t *f = cairo_pattern_create_linear(0, y - 34 * U, 0, y + 22 * U);
-        cairo_pattern_add_color_stop_rgba(f, 0, 0, 0, 0, 0);
-        cairo_pattern_add_color_stop_rgba(f, 1, 0, 0, 0, 0.94);
-        cairo_mask(cr, f);
-        cairo_pattern_destroy(f);
-        cairo_restore(cr);
-        pill(cr, 60 * U, y, V.W - 120 * U, 46 * U, 23 * U);
-        ink(cr, WHITE, 0.96);
-        cairo_fill(cr);
-        cairo_arc(cr, 84 * U, y + 22 * U, 6 * U, 0, 2 * G_PI);
-        cairo_move_to(cr, 88.5 * U, y + 26.5 * U);
-        cairo_line_to(cr, 93 * U, y + 31 * U);
-        cairo_set_line_width(cr, 2.2 * U);
-        cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
-        ink(cr, INK, 0.8);
-        cairo_stroke(cr);
-        text(cr, "Inter Medium", 14 * U, "Find an app, or ask Nexa", 104 * U, y + 23 * U, 0, INK, 0.75);
+        text(cr, "Inter Semi-Bold", 13 * U, "Ask Nexa", V.W - 64 * U, 65 * U, 1, WHITE, 1);
+    } else {
+        /* The search pill, the pages, the dock */
+        double fy = find_y();
+        pill(cr, V.W / 2 - 44 * U, fy, 88 * U, 26 * U, 13 * U);
+        nexa_pane(cr, fy, 26 * U, U, 0.18, 1);
+        draw_lens(cr, V.W / 2 - 27 * U, fy + 12 * U, U * 0.85, WHITE, 0.95);
+        text(cr, "Inter Medium", 13 * U, "Search", V.W / 2 + 8 * U, fy + 13 * U, 1, WHITE, 0.98);
+        int pages = grid_pages(&V.grid, on_grid());
+        for (int i = 0; pages > 1 && i < pages; i++) {
+            double here = clamp(1 - fabs(V.scroll.value / V.W - i), 0, 1);
+            dot(cr, V.W / 2 + (i - (pages - 1) / 2.0) * 12 * U, fy - 10 * U, 2.8 * U);
+            ink(cr, WHITE, 0.38 + 0.6 * here);
+            cairo_fill(cr);
+        }
+        pill(cr, 10 * U, dock_top(), V.W - 20 * U, dock_h(), 0.45 * V.grid.r + 16 * U);
+        nexa_pane(cr, dock_top(), dock_h(), U, 0.2, 1);
+        for (int k = 0; k < DOCK && k < V.nshown; k++) {
+            tile_at(k, &x, &y);
+            draw_tile(cr, &V.app[V.shown[k]], x, y, 0);
+        }
     }
     if (V.menu_app >= 0) {
         const struct app *a = &V.app[V.menu_app];
@@ -849,35 +978,37 @@ static gboolean draw_home(GtkWidget *w, cairo_t *cr, gpointer d)
          * held stays lit, unless it is behind the choices. */
         ink(cr, INK, 0.5);
         cairo_paint(cr);
-        double sx, sy, sr, x, y;
+        double sx, sy, sr;
         size_choice(4, &sx, &sy, &sr);
-        double top = sy - 98 * U;
+        double top = sy - 86 * U;
         for (int k = 0; k < V.nshown; k++) {
             if (V.shown[k] != V.menu_app) continue;
-            grid_cell(&V.grid, k, &x, &y);
-            y += V.grid_top - sc;
-            if (y + V.grid.r < top) draw_tile(cr, a, x, y);
+            tile_at(k, &x, &y);
+            if (y + V.grid.r < top) draw_tile(cr, a, x, y, !in_dock(k));
         }
-        pill(cr, 0, top, V.W, V.H - top + 40 * U, 28 * U);
-        ink(cr, mix(INK, hex(0x3a1c66), 0.55), 1);
-        cairo_fill(cr);
-        text(cr, "Inter Display Bold", 20 * U, a->name, 30 * U, top + 32 * U, 0, WHITE, 1);
-        text(cr, "Inter Medium", 14 * U, "Icon size", 30 * U, sy, 0, WHITE, 0.8);
-        for (int n = 3; n <= 5; n++) {
-            size_choice(n, &sx, &sy, &sr);
-            hexagon(cr, sx, sy, sr, sr * 0.2);
-            ink(cr, WHITE, n == V.grid.across ? 1 : 0.18);
+        pill(cr, 12 * U, top, V.W - 24 * U, V.H - CELL_H * U - top + 2 * U, 30 * U);
+        ink(cr, mix(INK, hex(0x5a4a86), 0.42), 0.97);
+        cairo_fill_preserve(cr);
+        cairo_set_line_width(cr, 0.8 * U);
+        ink(cr, WHITE, 0.16);
+        cairo_stroke(cr);
+        text(cr, "Inter Display Semi-Bold", 19 * U, a->name, 32 * U, top + 32 * U, 0, WHITE, 1);
+        text(cr, "Inter Medium", 14 * U, "Icon size", 32 * U, sy, 0, WHITE, 0.8);
+        for (int k = 3; k <= 5; k++) {
+            size_choice(k, &sx, &sy, &sr);
+            tile_path(cr, sx, sy, sr);
+            ink(cr, WHITE, k == V.grid.across ? 1 : 0.18);
             cairo_fill(cr);
-            text(cr, "Inter Semi-Bold", 12 * U, n == 3 ? "L" : n == 4 ? "M" : "S", sx, sy, 1, n == V.grid.across ? INK : WHITE, 1);
+            text(cr, "Inter Semi-Bold", 12 * U, k == 3 ? "L" : k == 4 ? "M" : "S", sx, sy, 1, k == V.grid.across ? INK : WHITE, 1);
         }
-        pill(cr, m.x, m.y, m.width, m.height, m.height / 2.0);
-        ink(cr, WHITE, 1);
+        pill(cr, m.x, m.y, m.width, m.height, 16 * U);
+        ink(cr, WHITE, 0.16);
         cairo_fill(cr);
-        text(cr, "Inter Semi-Bold", 14 * U, a->first ? "Take off the top" : "Keep at the top", V.W / 2, m.y + m.height / 2.0, 1, INK, 1);
-        pill(cr, n.x, n.y, n.width, n.height, n.height / 2.0);
+        text(cr, "Inter Semi-Bold", 15 * U, a->first ? "Don't keep at the front" : "Keep at the front", V.W / 2, m.y + m.height / 2.0, 1, WHITE, 1);
+        pill(cr, n.x, n.y, n.width, n.height, 16 * U);
         ink(cr, a->open ? CORAL2 : WHITE, a->open ? 1 : 0.16);
         cairo_fill(cr);
-        text(cr, "Inter Semi-Bold", 14 * U, a->open ? "Close the app" : "Open", V.W / 2, n.y + n.height / 2.0, 1, WHITE, 1);
+        text(cr, "Inter Semi-Bold", 15 * U, a->open ? "Close the app" : "Open", V.W / 2, n.y + n.height / 2.0, 1, WHITE, 1);
     }
     if (V.start_app >= 0) draw_start(cr);
     return FALSE;
@@ -885,65 +1016,61 @@ static gboolean draw_home(GtkWidget *w, cairo_t *cr, gpointer d)
 
 /* ---------- the status line ---------- */
 
-static void draw_battery(cairo_t *cr, double x, double y, double U)
+static void draw_battery(cairo_t *cr, double x, double y, double U, rgb c)
 {
-    /* A hexagon that fills up. */
-    double r = 7.5 * U;
-    hexagon(cr, x, y, r, r * 0.2);
-    ink(cr, WHITE, 0.35);
+    double w = 23 * U, h = 11.5 * U, f = clamp(V.bat.percent / 100.0, 0.06, 1);
+    pill(cr, x - w, y - h / 2, w, h, 3.6 * U);
+    ink(cr, c, 0.45);
+    cairo_set_line_width(cr, U);
+    cairo_stroke(cr);
+    pill(cr, x + 1.2 * U, y - 2 * U, 1.6 * U, 4 * U, 0.8 * U);
+    ink(cr, c, 0.5);
     cairo_fill(cr);
-    cairo_save(cr);
-    double h = 2 * r * V.bat.percent / 100;
-    cairo_rectangle(cr, x - r, y + r - h, 2 * r, h);
-    cairo_clip(cr);
-    hexagon(cr, x, y, r, r * 0.2);
-    ink(cr, V.bat.percent <= 15 && !V.bat.charging ? CORAL : WHITE, 1);
+    pill(cr, x - w + 1.8 * U, y - h / 2 + 1.8 * U, (w - 3.6 * U) * f, h - 3.6 * U, 2.2 * U);
+    ink(cr, V.bat.charging ? hex(0x46d58c) : V.bat.percent <= 15 ? CORAL : c, 1);
     cairo_fill(cr);
-    cairo_restore(cr);
 }
 
-static void line_items(cairo_t *cr, double x, double y, double U)
+static void line_items(cairo_t *cr, double x, double y, double U, rgb c)
 {
     char b[32];
     if (V.have_bat) {
-        draw_battery(cr, x - 8 * U, y, U);
-        snprintf(b, sizeof b, "%s%d%%", V.bat.charging ? "+" : "", V.bat.percent);
-        x -= 20 * U;
-        x -= text(cr, "Inter Semi-Bold", 12 * U, b, x, y, 2, WHITE, 1) + 10 * U;
+        draw_battery(cr, x - 3 * U, y, U, c);
+        snprintf(b, sizeof b, "%d%%", V.bat.percent);
+        x -= 32 * U;
+        x -= text(cr, "Inter Semi-Bold", 12 * U, b, x, y, 2, c, 1) + 9 * U;
     }
     if (V.net_wifi) {
         for (int i = 0; i < 3; i++) {
-            cairo_arc(cr, x - 9 * U, y + 5 * U, (3 + 4 * i) * U, -0.75 * G_PI, -0.25 * G_PI);
-            cairo_set_line_width(cr, 2.2 * U);
+            cairo_new_path(cr);
+            cairo_arc(cr, x - 9 * U, y + 5 * U, (2 + 4 * i) * U, -0.75 * G_PI, -0.25 * G_PI);
+            cairo_set_line_width(cr, 2.4 * U);
             cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
-            ink(cr, WHITE, i < V.net_bars ? 1 : 0.35);
+            ink(cr, c, i < V.net_bars ? 1 : 0.35);
             cairo_stroke(cr);
         }
         x -= 28 * U;
     } else if (V.net_wired) {
-        x -= text(cr, "Inter Semi-Bold", 12 * U, "Wired", x, y, 2, WHITE, 1) + 10 * U;
+        x -= text(cr, "Inter Semi-Bold", 12 * U, "Wired", x, y, 2, c, 1) + 10 * U;
     } else {
-        x -= text(cr, "Inter Semi-Bold", 12 * U, "Offline", x, y, 2, WHITE, 0.8) + 10 * U;
+        x -= text(cr, "Inter Semi-Bold", 12 * U, "Offline", x, y, 2, c, 0.8) + 10 * U;
     }
-    if (V.quiet) x -= text(cr, "Inter Semi-Bold", 12 * U, "Quiet", x, y, 2, WHITE, 0.85) + 10 * U;
-    if (V.muted) text(cr, "Inter Semi-Bold", 12 * U, "Muted", x, y, 2, WHITE, 0.85);
+    if (V.quiet) x -= text(cr, "Inter Semi-Bold", 12 * U, "Quiet", x, y, 2, c, 0.85) + 10 * U;
+    if (V.muted) text(cr, "Inter Semi-Bold", 12 * U, "Muted", x, y, 2, c, 0.85);
 }
 
 static gboolean draw_line(GtkWidget *w, cairo_t *cr, gpointer d)
 {
-    double U = V.U, y = LINE_H * U / 2;
-    char b[16];
+    double U = V.U, y = LINE_H * U / 2 + 2 * U;
+    char b[16], hh[4], mm[4];
     time_t t = time(NULL);
     struct tm tm;
     localtime_r(&t, &tm);
-    /* Home and the sheet have a big clock already. */
-    if (V.front >= 0 && V.pull.value < 0.05) {
-        char hh[4], mm[4];
-        nexa_clock(&tm, hh, mm);
-        snprintf(b, sizeof b, "%s:%s", hh, mm);
-        text(cr, "Inter Bold", 13 * U, b, 16 * U, y, 0, WHITE, 1);
-    }
-    line_items(cr, V.W - 14 * U, y, U);
+    rgb c = edge_ink();
+    nexa_clock(&tm, hh, mm);
+    snprintf(b, sizeof b, "%s:%s", hh, mm);
+    text(cr, "Inter Semi-Bold", 14.5 * U, b, 24 * U, y, 0, c, 1);
+    line_items(cr, V.W - 20 * U, y, U, c);
     return FALSE;
 }
 
@@ -951,29 +1078,22 @@ static gboolean draw_line(GtkWidget *w, cairo_t *cr, gpointer d)
 
 static gboolean draw_cell(GtkWidget *w, cairo_t *cr, gpointer d)
 {
-    double U = V.U, h = CELL_H * U, cx = V.W / 2, up = clamp(V.cell_pull.value, 0, 1);
-    double half = (30 + 8 * up) * U, top = h - (15 + 9 * up) * U, dx = V.on == CELL && V.drag_axis == 1 ? clamp(V.x - V.x0, -40 * U, 40 * U) : 0;
-    /* The top half of a hexagon, rising out of the edge. */
-    cairo_new_path(cr);
-    cairo_move_to(cr, cx + dx - half, h + 1);
-    cairo_line_to(cr, cx + dx - half * 0.72, top + 3 * U);
-    cairo_curve_to(cr, cx + dx - half * 0.66, top, cx + dx - half * 0.66, top, cx + dx - half * 0.52, top);
-    cairo_line_to(cr, cx + dx + half * 0.52, top);
-    cairo_curve_to(cr, cx + dx + half * 0.66, top, cx + dx + half * 0.66, top, cx + dx + half * 0.72, top + 3 * U);
-    cairo_line_to(cr, cx + dx + half, h + 1);
-    cairo_close_path(cr);
-    ink(cr, V.held ? CORAL : WHITE, 0.95);
+    double U = V.U, h = CELL_H * U, up = clamp(V.cell_pull.value, 0, 1);
+    double wide = (134 - 14 * up) * U, dx = V.on == CELL && V.drag_axis == 1 ? clamp(V.x - V.x0, -40 * U, 40 * U) : 0;
+    rgb c = edge_ink();
+    pill(cr, V.W / 2 + dx - wide / 2, h - (13 + 9 * up) * U, wide, 5 * U, 2.5 * U);
+    ink(cr, V.held ? CORAL : c, 0.95);
     cairo_fill(cr);
     if (V.mode == S_CLOSED && (V.front >= 0 || V.searching)) {  /* the on-screen keyboard's key */
         double kx = V.W - 32 * U, ky = h / 2;
         pill(cr, kx - 13 * U, ky - 8 * U, 26 * U, 16 * U, 4 * U);
-        ink(cr, WHITE, V.keyboard ? 1 : 0.75);
+        ink(cr, c, V.keyboard ? 1 : 0.75);
         cairo_set_line_width(cr, 1.6 * U);
         if (V.keyboard) cairo_fill(cr); else cairo_stroke(cr);
         for (int r = 0; r < 2; r++)
-            for (int c = 0; c < 4; c++) cairo_rectangle(cr, kx - 8.6 * U + c * 5 * U, ky - 4.4 * U + r * 4 * U, 2 * U, 2 * U);
+            for (int k = 0; k < 4; k++) cairo_rectangle(cr, kx - 8.6 * U + k * 5 * U, ky - 4.4 * U + r * 4 * U, 2 * U, 2 * U);
         cairo_rectangle(cr, kx - 5 * U, ky + 3.6 * U, 10 * U, 1.8 * U);
-        ink(cr, V.keyboard ? INK : WHITE, 0.9);
+        ink(cr, V.keyboard ? (c.r > 0.5 ? INK : WHITE) : c, 0.9);
         cairo_fill(cr);
     }
     return FALSE;
@@ -983,27 +1103,52 @@ static gboolean draw_cell(GtkWidget *w, cairo_t *cr, gpointer d)
 
 static const char *const TOGGLE[NTOGGLES] = {"Wi-Fi", "Bluetooth", "Quiet", "Mute", "Settings", "Lock", "Power"};
 
-/* Four, and three nested under them. */
+/* Its panes: Wi-Fi and Bluetooth in one, two tall sliders beside it, four
+ * round buttons under them; Power is at the top right. */
+#define PANE_GAP 12.0
+static double pane_w(void) { return (V.W - 32 * V.U - 3 * PANE_GAP * V.U) / 4; }
+static double panes_top(void) { return (82 + 54 * V.power_open) * V.U; }
+static double pane_x(int col) { return 16 * V.U + col * (pane_w() + PANE_GAP * V.U); }
+static double big_pane(void) { return 2 * pane_w() + PANE_GAP * V.U; }
+
+/* Centre and radius of a button's circle. */
 static void toggle_at(int i, double *x, double *y, double *r)
 {
-    double U = V.U, w = (V.W - 32 * U - 3 * 7 * U) / 4, pitch = w + 7 * U;
-    *r = w / sqrt(3);
-    *x = i < 4 ? 16 * U + w / 2 + i * pitch : 16 * U + w + 3.5 * U + (i - 4) * pitch;
-    *y = 152 * U + *r + (i < 4 ? 0 : pitch * sqrt(3) / 2);
+    double U = V.U, h = big_pane();
+    if (i == T_WIFI || i == T_BT) {
+        *r = 21 * U;
+        *x = pane_x(0) + 33 * U;
+        *y = panes_top() + h * (i == T_WIFI ? 0.27 : 0.73);
+    } else if (i == T_POWER) {
+        *r = 18 * U;
+        *x = V.W - 34 * U;
+        *y = 55 * U;
+    } else {
+        *r = 30 * U;
+        *x = pane_x(i - T_QUIET) + pane_w() / 2;
+        *y = panes_top() + h + 14 * U + *r;
+    }
+}
+static int toggle_hit(int i, double x, double y)
+{
+    double cx, cy, r;
+    toggle_at(i, &cx, &cy, &r);
+    if (i == T_WIFI || i == T_BT) return x >= pane_x(0) && x < pane_x(0) + big_pane() && fabs(y - cy) < 0.23 * big_pane();
+    return hypot(x - cx, y - cy) <= r + 6 * V.U;
 }
 
-static double sliders_top(void)
+/* The sliders: k 1 volume, 2 brightness. */
+static GdkRectangle slider_at(int k)
 {
-    double x, y, r;
-    toggle_at(6, &x, &y, &r);
-    return y + r + 16 * V.U + (V.power_open ? 56 * V.U : 0);
+    return (GdkRectangle){(int)pane_x(k + 1), (int)panes_top(), (int)pane_w(), (int)big_pane()};
 }
-static double notes_top(void) { return sliders_top() + (V.bright >= 0 ? 108 : 58) * V.U; }
+static double notes_top(void) { return panes_top() + big_pane() + 104 * V.U; }
 
 static void draw_toggle_glyph(cairo_t *cr, int i, double x, double y, double s, rgb c)
 {
+    cairo_new_path(cr);
     ink(cr, c, 1);
-    cairo_set_line_width(cr, s * 0.13);
+    cairo_set_line_width(cr, s * 0.12);
     cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
     cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
     switch (i) {
@@ -1039,6 +1184,27 @@ static void draw_toggle_glyph(cairo_t *cr, int i, double x, double y, double s, 
         cairo_move_to(cr, x + s * 0.48, y - s * 0.15);
         cairo_line_to(cr, x + s * 0.2, y + s * 0.15);
         break;
+    case T_SUN:
+        cairo_arc(cr, x, y, s * 0.2, 0, 2 * G_PI);
+        for (int k = 0; k < 8; k++) {
+            double a = k * G_PI / 4;
+            cairo_move_to(cr, x + s * 0.36 * cos(a), y + s * 0.36 * sin(a));
+            cairo_line_to(cr, x + s * 0.48 * cos(a), y + s * 0.48 * sin(a));
+        }
+        break;
+    case T_LOUD:
+        cairo_move_to(cr, x - s * 0.45, y - s * 0.15);
+        cairo_line_to(cr, x - s * 0.22, y - s * 0.15);
+        cairo_line_to(cr, x + s * 0.02, y - s * 0.4);
+        cairo_line_to(cr, x + s * 0.02, y + s * 0.4);
+        cairo_line_to(cr, x - s * 0.22, y + s * 0.15);
+        cairo_line_to(cr, x - s * 0.45, y + s * 0.15);
+        cairo_close_path(cr);
+        for (int k = 0; k < 2; k++) {
+            cairo_new_sub_path(cr);
+            cairo_arc(cr, x + s * 0.02, y, s * (0.24 + 0.2 * k), -0.25 * G_PI, 0.25 * G_PI);
+        }
+        break;
     case T_SETTINGS:
         for (int k = 0; k < 3; k++) {
             double yy = y + (k - 1) * s * 0.34, kx = x + (k == 1 ? 0.2 : -0.18) * s;
@@ -1062,52 +1228,77 @@ static void draw_toggle_glyph(cairo_t *cr, int i, double x, double y, double s, 
     cairo_stroke(cr);
 }
 
-static void draw_slider(cairo_t *cr, double y, const char *name, int percent)
+static void draw_slider(cairo_t *cr, int k)
 {
-    double U = V.U, x = 16 * U, w = V.W - 32 * U, h = 42 * U, f = clamp(percent / 100.0, 0, 1);
+    int there = k == 1 ? V.have[T_MUTE] : V.bright >= 0, percent = k == 1 ? V.volume : V.bright;
+    GdkRectangle g = slider_at(k);
+    double U = V.U, f = there ? clamp(percent / 100.0, 0, 1) : 0, edge = g.y + g.height * (1 - f);
     char b[16];
-    pill(cr, x, y, w, h, h / 2);
-    ink(cr, WHITE, 0.16);
-    cairo_fill_preserve(cr);
+    pill(cr, g.x, g.y, g.width, g.height, 24 * U);
+    nexa_pane(cr, g.y, g.height, U, there ? 0.18 : 0.07, 1);
+    snprintf(b, sizeof b, "%d%%", percent);
     cairo_save(cr);
+    pill(cr, g.x, g.y, g.width, g.height, 24 * U);
     cairo_clip(cr);
-    cairo_rectangle(cr, x, y, w * f, h);
+    cairo_rectangle(cr, g.x, edge, g.width, g.height);
     ink(cr, WHITE, 0.95);
     cairo_fill(cr);
-    /* The words change colour where the light has reached them. */
-    snprintf(b, sizeof b, "%d%%", percent);
-    if (name[0] == 'N') b[0] = 0;
-    for (int k = 0; k < 2; k++) {
+    /* The signs change colour where the light has reached them. */
+    for (int lit = 0; lit < 2; lit++) {
         cairo_save(cr);
-        if (k) cairo_rectangle(cr, x, y, w * f, h); else cairo_rectangle(cr, x + w * f, y, w, h);
+        cairo_rectangle(cr, g.x, lit ? edge : g.y, g.width, lit ? g.height : edge - g.y);
         cairo_clip(cr);
-        text(cr, "Inter Semi-Bold", 14 * U, name, x + 20 * U, y + h / 2, 0, k ? INK : WHITE, 1);
-        text(cr, "Inter Semi-Bold", 14 * U, b, x + w - 20 * U, y + h / 2, 2, k ? INK : WHITE, 0.9);
+        rgb c = lit ? INK : there ? WHITE : mix(INK, WHITE, 0.55);
+        draw_toggle_glyph(cr, k == 2 ? T_SUN : V.muted || !there ? T_MUTE : T_LOUD, g.x + g.width / 2.0, g.y + g.height - 28 * U, 24 * U, c);
+        if (there) text(cr, "Inter Semi-Bold", 12 * U, b, g.x + g.width / 2.0, g.y + 18 * U, 1, c, 0.9);
         cairo_restore(cr);
     }
     cairo_restore(cr);
 }
 
-static double note_height(const struct note *n) { return (n->body[0] ? 74 : 56) * V.U; }
+static double note_height(const struct note *n) { return (n->body[0] ? 66 : 50) * V.U; }
+
+/* The app a notification came from, by the name it gives; or -1. */
+static int app_named(const char *name)
+{
+    char n[80];
+    tile_name("", name, n, sizeof n);
+    for (int i = 0; i < V.napp; i++) if (!g_ascii_strcasecmp(V.app[i].name, n)) return i;
+    return -1;
+}
+
+/* An app's icon, or the first letter of what has none. */
+static void draw_face(cairo_t *cr, int app, const char *name, double x, double y, double r)
+{
+    if (app >= 0) {
+        draw_tile_shape(cr, &V.app[app], x, y, r);
+        draw_glyph(cr, &V.app[app], x, y, r / V.grid.r);
+        return;
+    }
+    char c[8] = "N";
+    if (name[0]) g_strlcpy(c, name, (gsize)(g_utf8_next_char(name) - name) + 1);
+    tile_path(cr, x, y, r);
+    ink(cr, CORAL2, 1);
+    cairo_fill(cr);
+    text(cr, "Inter Bold", r, c, x, y, 1, WHITE, 1);
+}
 
 static void draw_sheet_quick(cairo_t *cr)
 {
-    double U = V.U;
+    double U = V.U, x, y, r;
     char b[64];
     time_t t = time(NULL);
     struct tm tm;
     localtime_r(&t, &tm);
-    char hh[4], mm[4];
-    nexa_clock(&tm, hh, mm);
-    double hw = text(cr, "Inter Display Black", 58 * U, hh, 18 * U, 78 * U, 0, WHITE, 1);
-    text(cr, "Inter Display Thin", 58 * U, mm, 22 * U + hw, 78 * U, 0, WHITE, 1);
     strftime(b, sizeof b, "%A, %-d %B", &tm);
-    text(cr, "Inter Medium", 14 * U, b, 20 * U, 120 * U, 0, WHITE, 0.9);
+    text_box(cr, "Inter Display Bold", 22 * U, b, 20 * U, 55 * U, 0, V.W - 84 * U, 1, WHITE, 1);
+    pill(cr, pane_x(0), panes_top(), big_pane(), big_pane(), 28 * U);
+    nexa_pane(cr, panes_top(), big_pane(), U, 0.16, 1);
     for (int i = 0; i < NTOGGLES; i++) {
-        double x, y, r;
         toggle_at(i, &x, &y, &r);
         int on = V.lit[i] || (i == T_POWER && V.power_open), dead = !V.have[i];
-        hexagon(cr, x, y, r, r * 0.2);
+        rgb c = dead ? mix(INK, WHITE, 0.6) : WHITE;
+        dot(cr, x, y, r);
         if (on) {
             cairo_pattern_t *g = cairo_pattern_create_linear(x - r, y - r, x + r, y + r);
             cairo_pattern_add_color_stop_rgb(g, 0, CORAL.r, CORAL.g, CORAL.b);
@@ -1115,30 +1306,34 @@ static void draw_sheet_quick(cairo_t *cr)
             cairo_set_source(cr, g);
             cairo_fill(cr);
             cairo_pattern_destroy(g);
-        } else {
-            ink(cr, WHITE, dead ? 0.07 : 0.16);
-            cairo_fill(cr);
-        }
-        rgb c = dead ? mix(INK, WHITE, 0.55) : WHITE;
-        draw_toggle_glyph(cr, i, x, y - r * 0.16, r * 0.62, c);
-        text(cr, "Inter Semi-Bold", 10.5 * U, TOGGLE[i], x, y + r * 0.42, 1, c, 1);
+        } else nexa_pane(cr, y - r, 2 * r, U, dead ? 0.07 : 0.18, dead ? 0.6 : 1);
+        draw_toggle_glyph(cr, i, x, y, r * 0.78, c);
+        if (i == T_WIFI || i == T_BT) {
+            text(cr, "Inter Semi-Bold", 13 * U, TOGGLE[i], x + r + 9 * U, y - 7 * U, 0, WHITE, 1);
+            text(cr, "Inter", 12 * U, dead ? "Not here" : on ? "On" : "Off", x + r + 9 * U, y + 9 * U, 0, WHITE, 0.8);
+        } else if (i != T_POWER) text(cr, "Inter Medium", 11 * U, TOGGLE[i], x, y + r + 11 * U, 1, WHITE, 0.95);
     }
-    double y = sliders_top();
     if (V.power_open) {
         static const char *const what[2] = {"Restart", "Turn off"};
         for (int k = 0; k < 2; k++) {
-            double w = (V.W - 40 * U) / 2;
-            pill(cr, 16 * U + k * (w + 8 * U), y - 56 * U, w, 42 * U, 21 * U);
-            ink(cr, k ? CORAL2 : WHITE, k ? 1 : 0.95);
-            cairo_fill(cr);
-            text(cr, "Inter Semi-Bold", 14 * U, what[k], 16 * U + k * (w + 8 * U) + w / 2, y - 35 * U, 1, k ? WHITE : INK, 1);
+            double w = (V.W - 44 * U) / 2, px = 16 * U + k * (w + 12 * U), py = panes_top() - 54 * U;
+            pill(cr, px, py, w, 42 * U, 21 * U);
+            if (k) {
+                ink(cr, CORAL2, 1);
+                cairo_fill(cr);
+            } else nexa_pane(cr, py, 42 * U, U, 0.2, 1);
+            text(cr, "Inter Semi-Bold", 15 * U, what[k], px + w / 2, py + 21 * U, 1, WHITE, 1);
         }
     }
-    draw_slider(cr, y, !V.have[T_MUTE] ? "No sound output" : V.muted ? "Volume (muted)" : "Volume", V.volume);
-    if (V.bright >= 0) draw_slider(cr, y + 50 * U, "Brightness", V.bright);
+    draw_slider(cr, 1);
+    draw_slider(cr, 2);
     y = notes_top();
-    text(cr, "Inter Bold", 15 * U, V.nnote ? "Notifications" : "No notifications", 20 * U, y + 10 * U, 0, WHITE, V.nnote ? 1 : 0.7);
-    if (V.nnote) text(cr, "Inter Semi-Bold", 13 * U, "Clear", V.W - 24 * U, y + 10 * U, 2, WHITE, 0.9);
+    text(cr, "Inter Display Bold", 18 * U, V.nnote ? "Notifications" : "No notifications", 20 * U, y + 10 * U, 0, WHITE, V.nnote ? 1 : 0.7);
+    if (V.nnote) {
+        pill(cr, V.W - 72 * U, y - 3 * U, 56 * U, 26 * U, 13 * U);
+        nexa_pane(cr, y - 3 * U, 26 * U, U, 0.18, 1);
+        text(cr, "Inter Semi-Bold", 12 * U, "Clear", V.W - 44 * U, y + 10 * U, 1, WHITE, 1);
+    }
     y += 30 * U;
     cairo_save(cr);
     cairo_rectangle(cr, 0, y - 4 * U, V.W, V.H - CELL_H * U - y);
@@ -1146,19 +1341,16 @@ static void draw_sheet_quick(cairo_t *cr)
     y -= V.sheet_scroll;
     for (int k = 0; k < V.nnote; k++) {
         const struct note *n = &V.note[k];
-        double h = note_height(n), dx = V.down_note == k ? V.note_dx : 0;
+        double h = note_height(n), dx = V.down_note == k ? V.note_dx : 0, tw = V.W - 100 * U;
         if (y + h > 0 && y < V.H) {
-            pill(cr, 16 * U + dx, y, V.W - 32 * U, h, 18 * U);
-            ink(cr, WHITE, 0.94);
-            cairo_fill(cr);
-            text_box(cr, "Inter Semi-Bold", 11 * U, n->app[0] ? n->app : "NexaOS", 32 * U + dx, y + 15 * U, 0, V.W - 64 * U, 1, CORAL2, 1);
-            text_box(cr, "Inter Semi-Bold", 14 * U, n->summary, 32 * U + dx, y + 34 * U, 0, V.W - 64 * U, 1, INK, 1);
-            if (n->body[0]) {
-                char one[330];
-                snprintf(one, sizeof one, "%s", n->body);
-                for (char *c = one; *c; c++) if (*c == '\n') *c = ' ';
-                text_box(cr, "Inter", 12 * U, one, 32 * U + dx, y + 54 * U, 0, V.W - 64 * U, 1, INK, 0.75);
-            }
+            char one[330];
+            snprintf(one, sizeof one, "%s", n->body);
+            for (char *c = one; *c; c++) if (*c == '\n') *c = ' ';
+            pill(cr, 14 * U + dx, y, V.W - 28 * U, h, 20 * U);
+            nexa_pane(cr, y, h, U, 0.2, 1);
+            draw_face(cr, app_named(n->app), n->app, 42 * U + dx, y + h / 2, 17 * U);
+            text_box(cr, "Inter Semi-Bold", 14.5 * U, n->summary, 70 * U + dx, y + (one[0] ? 23 * U : h / 2), 0, tw, 1, WHITE, 1);
+            if (one[0]) text_box(cr, "Inter", 13 * U, one, 70 * U + dx, y + 43 * U, 0, tw, 1, WHITE, 0.88);
         }
         y += h + 8 * U;
     }
@@ -1187,19 +1379,8 @@ static void draw_sheet_open(cairo_t *cr)
         cairo_save(cr);
         cairo_translate(cr, cx, cy);
         cairo_scale(cr, s, s);
-        /* Two corners cut like a hexagon's. */
-        double c = 34 * U, r = 14 * U, x0 = -cw / 2, y0 = -ch / 2, x1 = cw / 2, y1 = ch / 2;
-        cairo_new_path(cr);
-        cairo_move_to(cr, x0 + r, y0);
-        cairo_line_to(cr, x1 - c, y0);
-        cairo_line_to(cr, x1, y0 + c * 0.58);
-        cairo_line_to(cr, x1, y1 - r);
-        cairo_arc(cr, x1 - r, y1 - r, r, 0, G_PI / 2);
-        cairo_line_to(cr, x0 + c, y1);
-        cairo_line_to(cr, x0, y1 - c * 0.58);
-        cairo_line_to(cr, x0, y0 + r);
-        cairo_arc(cr, x0 + r, y0 + r, r, G_PI, 1.5 * G_PI);
-        cairo_close_path(cr);
+        double x0 = -cw / 2, y0 = -ch / 2, x1 = cw / 2, y1 = ch / 2;
+        pill(cr, x0, y0, cw, ch, 26 * U);
         cairo_surface_t *pic = thumbs_get(V.win[w].id);
         if (i >= 0) {
             cairo_pattern_t *g = cairo_pattern_create_linear(x0, y0, x1, y1);
@@ -1222,18 +1403,17 @@ static void draw_sheet_open(cairo_t *cr)
             cairo_new_path(cr);
             if (i >= 0) draw_glyph(cr, &V.app[i], 0, 0, 1.4);
         }
-        /* Its tile and name on the card's top edge. */
+        /* Its icon and name over the card. */
         if (i >= 0) {
-            draw_tile_shape(cr, &V.app[i], x0 + 26 * U, y0 - 6 * U, 25 * U);
-            draw_glyph(cr, &V.app[i], x0 + 26 * U, y0 - 6 * U, 25 * U / V.grid.r);
+            draw_tile_shape(cr, &V.app[i], x0 + 20 * U, y0 - 22 * U, 13 * U);
+            draw_glyph(cr, &V.app[i], x0 + 20 * U, y0 - 22 * U, 13 * U / V.grid.r);
         }
-        text_box(cr, "Inter Semi-Bold", 15 * U, i >= 0 ? V.app[i].name : V.win[w].title, x0 + 58 * U, y0 - 17 * U, 0, cw - 66 * U, 1, WHITE, 1);
+        text_box(cr, "Inter Semi-Bold", 15 * U, i >= 0 ? V.app[i].name : V.win[w].title, x0 + 41 * U, y0 - 22 * U, 0, cw - 50 * U, 1, WHITE, 1);
         cairo_restore(cr);
     }
     double y = V.H - (CELL_H + 66) * U;
     pill(cr, V.W / 2 - 70 * U, y, 140 * U, 42 * U, 21 * U);
-    ink(cr, WHITE, 0.18);
-    cairo_fill(cr);
+    nexa_pane(cr, y, 42 * U, U, 0.18, 1);
     text(cr, "Inter Semi-Bold", 14 * U, "Close all", V.W / 2, y + 21 * U, 1, WHITE, 1);
 }
 
@@ -1243,14 +1423,9 @@ static gboolean draw_sheet(GtkWidget *w, cairo_t *cr, gpointer d)
     if (V.mode == S_CLOSED || p <= 0) return FALSE;
     cairo_save(cr);
     if (V.mode == S_PULL) {
-        /* It comes down with the finger, its lower edge a shallow point. */
-        double y = V.H * p, tip = 34 * V.U * (1 - p);
-        cairo_move_to(cr, 0, 0);
-        cairo_line_to(cr, V.W, 0);
-        cairo_line_to(cr, V.W, y);
-        cairo_line_to(cr, V.W / 2, y + tip);
-        cairo_line_to(cr, 0, y);
-        cairo_close_path(cr);
+        /* It comes down with the finger. */
+        double round = 34 * V.U * clamp((1 - p) * 12, 0, 1);
+        pill(cr, 0, -round, V.W, V.H * p + round, round);
         cairo_clip(cr);
         paint_sky(cr);
         ink(cr, INK, 0.45);
@@ -1424,9 +1599,10 @@ static gboolean send_slider(gpointer d)
     }
     return G_SOURCE_REMOVE;
 }
-static void slide_to(double x)
+static void slide_to(double y)
 {
-    int p = (int)round(clamp((x - 16 * V.U) / (V.W - 32 * V.U), 0, 1) * 100);
+    GdkRectangle g = slider_at(V.slider);
+    int p = (int)round(clamp(1 - (y - g.y) / g.height, 0, 1) * 100);
     if (V.slider == 1) V.volume = p; else V.bright = p < 1 ? 1 : p;
     if (!V.slider_id) V.slider_id = g_timeout_add(80, send_slider, GINT_TO_POINTER(V.slider));
     redraw(V.asheet);
@@ -1499,13 +1675,7 @@ static gboolean anim(gpointer d)
     double t = now_s(), dt = t - V.anim_at;
     int busy = 0;
     V.anim_at = t;
-    if (V.fling && V.on != HOME) {
-        V.scroll.value = V.scroll.target = clamp(V.scroll.value + V.fling * dt, 0, scroll_max());
-        V.fling *= exp(-dt * 4.5);
-        if (fabs(V.fling) < 20 || V.scroll.value <= 0 || V.scroll.value >= scroll_max()) V.fling = 0;
-        busy = 1;
-        redraw(V.ahome);
-    } else if (V.on != HOME) {
+    if (V.on != HOME) {
         V.scroll.target = clamp(V.scroll.target, 0, scroll_max());
         if (nexa_spring_step(&V.scroll, dt)) busy = 1, redraw(V.ahome);
     }
@@ -1569,10 +1739,22 @@ static void start_anim(void)
 
 /* ---------- the finger ---------- */
 
+static int in(const GdkRectangle *r, double x, double y) { return x >= r->x && x < r->x + r->width && y >= r->y && y < r->y + r->height; }
+
 static int tile_under(double x, double y)
 {
-    int k = grid_hit(&V.grid, V.nshown, x, y - V.grid_top + V.scroll.value);
-    return k < 0 ? -1 : V.shown[k];
+    for (int k = 0; k < V.nshown; k++) {
+        double cx, cy;
+        tile_at(k, &cx, &cy);
+        if (grid_over(&V.grid, x - cx, y - cy)) return V.shown[k];
+    }
+    return -1;
+}
+
+static int on_find(double x, double y)
+{
+    double fy = find_y();
+    return !V.searching && y >= fy - 5 * V.U && y < fy + 31 * V.U && fabs(x - V.W / 2) < 52 * V.U;
 }
 
 static gboolean on_hold(gpointer d)
@@ -1613,14 +1795,12 @@ static void finger_down(int on, double x, double y)
     V.t_last = V.t_down = now_s();
     V.down_app = V.down_card = V.down_note = -1;
     V.slider = 0;
-    V.fling = 0;
     if (on == HOME) {
         V.scroll.target = V.scroll.value;
         V.pull_from = V.scroll.value;
         V.scroll.velocity = 0;
         if (V.menu_app < 0 && V.front < 0 && V.start_app < 0) V.down_app = tile_under(x, y);
-        double pill_y = V.H - (CELL_H + 58) * V.U;
-        if (!V.searching && y >= pill_y && y < pill_y + 46 * V.U && x > 60 * V.U && x < V.W - 60 * V.U) V.down_app = -1;
+        if (on_find(x, y)) V.down_app = -1;
     } else if (on == SHEET) {
         V.pull_from = V.mode == S_OPEN ? V.cards.value : V.sheet_scroll;
         if (V.mode == S_OPEN) {
@@ -1628,11 +1808,11 @@ static void finger_down(int on, double x, double y)
             int k = (int)lround(V.cards.value + off);
             if (k >= 0 && k < V.nrecent && y > V.H * 0.12 && y < V.H * 0.15 + card_h() + 30 * V.U) V.down_card = k;
         } else {
-            double s = sliders_top();
-            if (y >= s && y < s + 42 * V.U) V.slider = 1;
-            else if (V.bright >= 0 && y >= s + 50 * V.U && y < s + 92 * V.U) V.slider = 2;
+            GdkRectangle v = slider_at(1), b = slider_at(2);
+            if (V.have[T_MUTE] && in(&v, x, y)) V.slider = 1;
+            else if (V.bright >= 0 && in(&b, x, y)) V.slider = 2;
             else V.down_note = note_under(y);
-            if (V.slider) slide_to(x);
+            if (V.slider) slide_to(y);
         }
     }
     if (V.hold_id) g_source_remove(V.hold_id);
@@ -1653,20 +1833,20 @@ static void finger_move(double x, double y)
     if (!V.moved && hypot(dx, dy) > SLOP * U) {
         V.moved = 1;
         V.drag_axis = fabs(dx) > fabs(dy) ? 1 : 2;
-        if (V.on == HOME && V.drag_axis == 2 && dy > 0 && V.pull_from <= 0 && !V.searching) {
-            V.on = LINE;  /* home at the top, pulled further: the sheet */
+        if (V.on == HOME && V.drag_axis == 2 && dy > 0 && !V.searching && V.menu_app < 0) {
+            V.on = LINE;  /* down, anywhere on the home: the sheet */
             show_sheet(S_PULL);
         }
     }
     if (V.slider) {
-        slide_to(x);
+        slide_to(y);
         return;
     }
     if (!V.moved || V.held) return;
     switch (V.on) {
     case HOME:
-        if (V.drag_axis == 2 && V.menu_app < 0) {
-            double m = scroll_max(), v = V.pull_from - dy;
+        if (V.drag_axis == 1 && V.menu_app < 0) {
+            double m = scroll_max(), v = V.pull_from - dx;
             if (v < 0) v *= 0.3;
             if (v > m) v = m + (v - m) * 0.3;
             V.scroll.value = V.scroll.target = v;
@@ -1713,8 +1893,6 @@ static void finger_move(double x, double y)
     }
 }
 
-static int in(const GdkRectangle *r, double x, double y) { return x >= r->x && x < r->x + r->width && y >= r->y && y < r->y + r->height; }
-
 static void send_signal(const char *cmd, unsigned id, const char *rest)
 {
     char line[128];
@@ -1725,7 +1903,9 @@ static void send_signal(const char *cmd, unsigned id, const char *rest)
 
 static void lay_grid(void)
 {
-    grid_init(&V.grid, V.W, V.across, V.U);
+    /* The dock is as tall as the icons, and the rows end over it. */
+    grid_init(&V.grid, V.W, 0, V.H, V.across, 0, V.U);
+    grid_init(&V.grid, V.W, (V.searching ? 106 : 42) * V.U, find_y() - 14 * V.U, V.across, V.searching ? 0 : KEPT, V.U);
 }
 
 static void set_size(int across)
@@ -1789,18 +1969,24 @@ static void home_tap(double x, double y)
             return;
         }
     } else {
-        double py = V.H - (CELL_H + 58) * U;
-        if (y >= py && y < py + 46 * U && x > 60 * U && x < V.W - 60 * U) {
+        if (on_find(x, y)) {
             begin_search();
             return;
+        }
+        for (int k = 0; k < 2 && V.down_app < 0; k++) {
+            double wx, wy, ww, wh;
+            widget_at(k, &wx, &wy, &ww, &wh);
+            wx -= V.scroll.value;
+            if (x < wx || x >= wx + ww || y < wy || y >= wy + wh) continue;
+            for (int i = 0; i < V.napp; i++) if (!strcmp(V.app[i].id, k ? "nexa-calendar" : "nexa-clock")) { open_app(i, wx + ww / 2, wy + wh / 2); return; }
         }
     }
     if (V.down_app >= 0) {
         for (int k = 0; k < V.nshown; k++)
             if (V.shown[k] == V.down_app) {
                 double cx, cy;
-                grid_cell(&V.grid, k, &cx, &cy);
-                open_app(V.down_app, cx, cy + V.grid_top - V.scroll.value);
+                tile_at(k, &cx, &cy);
+                open_app(V.down_app, cx, cy);
                 return;
             }
     }
@@ -1821,15 +2007,13 @@ static void sheet_tap(double x, double y)
         return;
     }
     for (int i = 0; i < NTOGGLES; i++) {
-        double tx, ty, r;
-        toggle_at(i, &tx, &ty, &r);
-        if (hex_inside(x - tx, y - ty, r)) {
+        if (toggle_hit(i, x, y)) {
             toggle(i);
             return;
         }
     }
     if (V.power_open) {
-        double py = sliders_top() - 56 * U;
+        double py = panes_top() - 54 * U;
         if (y >= py && y < py + 42 * U) {
             spawn((const char *[]){"nexa-brokerd", "call", x < V.W / 2 ? "reboot" : "poweroff", NULL});
             return;
@@ -1863,9 +2047,10 @@ static void finger_up(double x, double y)
     } else switch (on) {
     case HOME:
         if (!V.moved) home_tap(x, y);
-        else if (V.drag_axis == 2) {
-            if (V.scroll.value < 0 || V.scroll.value > scroll_max()) V.scroll.target = clamp(V.scroll.value, 0, scroll_max());
-            else V.fling = -V.vy;
+        else if (V.drag_axis == 1) {  /* to the page it was thrown at, never past the next */
+            double from = round(V.pull_from / V.W), to = round((V.scroll.value - 0.25 * V.vx) / V.W);
+            V.scroll.velocity = -V.vx;
+            V.scroll.target = clamp(clamp(to, from - 1, from + 1) * V.W, 0, scroll_max());
         }
         break;
     case LINE:
@@ -1946,9 +2131,12 @@ static gboolean on_motion(GtkWidget *w, GdkEventMotion *e, gpointer d)
 }
 static gboolean on_wheel(GtkWidget *w, GdkEventScroll *e, gpointer d)
 {
-    double dy = e->direction == GDK_SCROLL_UP ? -1 : e->direction == GDK_SCROLL_DOWN ? 1 : 0;
-    if (e->direction == GDK_SCROLL_SMOOTH) dy = e->delta_y;
-    if (V.front < 0) V.scroll.target = clamp(V.scroll.target + dy * 90 * V.U, 0, scroll_max());
+    static double last;
+    double by = e->direction == GDK_SCROLL_UP || e->direction == GDK_SCROLL_LEFT ? -1 : 1, t = now_s();
+    if (e->direction == GDK_SCROLL_SMOOTH) by = e->delta_x + e->delta_y;
+    if (V.front >= 0 || fabs(by) < 0.1 || t - last < 0.3) return TRUE;
+    last = t;
+    V.scroll.target = clamp((round(V.scroll.target / V.W) + (by > 0 ? 1 : -1)) * V.W, 0, scroll_max());
     start_anim();
     return TRUE;
 }
@@ -1966,7 +2154,11 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer d)
     else if (e->keyval == GDK_KEY_BackSpace) {
         if (n) *g_utf8_find_prev_char(V.query, V.query + n) = 0;
     } else if (e->keyval == GDK_KEY_Return || e->keyval == GDK_KEY_KP_Enter) {
-        if (V.nshown && V.query[0]) open_app(V.shown[0], V.W / 2, V.grid_top + V.grid.r);
+        if (V.nshown && V.query[0]) {
+            double x, y;
+            tile_at(0, &x, &y);
+            open_app(V.shown[0], x, y);
+        }
         return TRUE;
     } else {
         gunichar c = gdk_keyval_to_unicode(e->keyval);
@@ -1991,23 +2183,13 @@ static gboolean draw_banner(GtkWidget *w, cairo_t *cr, gpointer d)
      * frames to come back with. */
     cairo_translate(cr, 0, (fmin(V.banner_y.value, 1.05) - 1) * 80 * U);
     for (int k = 0; k < V.napp; k++) if (!strcmp(V.app[k].id, V.sig.desktop)) i = k;
-    pill(cr, 12 * U, 4 * U, V.W - 24 * U, h, 22 * U);
-    ink(cr, mix(INK, hex(0x5b2fa0), 0.25), 0.98);
+    pill(cr, 10 * U, 4 * U, V.W - 20 * U, h, 24 * U);
+    ink(cr, mix(INK, hex(0x5a4a86), 0.42), 0.97);  /* over an app nothing can blur what's behind it */
     cairo_fill_preserve(cr);
-    cairo_set_line_width(cr, 1.2 * U);
-    ink(cr, WHITE, 0.22);
+    cairo_set_line_width(cr, 0.8 * U);
+    ink(cr, WHITE, 0.2);
     cairo_stroke(cr);
-    if (i >= 0) {
-        draw_tile_shape(cr, &V.app[i], 44 * U, 4 * U + h / 2, 23 * U);
-        draw_glyph(cr, &V.app[i], 44 * U, 4 * U + h / 2, 23 * U / V.grid.r);
-    } else {
-        hexagon(cr, 44 * U, 4 * U + h / 2, 23 * U, 5 * U);
-        ink(cr, CORAL2, 1);
-        cairo_fill(cr);
-        char c[8] = "N";
-        if (V.sig.app[0]) g_strlcpy(c, V.sig.app, (gsize)(g_utf8_next_char(V.sig.app) - V.sig.app) + 1);
-        text(cr, "Inter Bold", 18 * U, c, 44 * U, 4 * U + h / 2, 1, WHITE, 1);
-    }
+    draw_face(cr, i, V.sig.app, 42 * U, 4 * U + h / 2, 20 * U);
     double tw = V.W - 100 * U;
     text_box(cr, "Inter Semi-Bold", 14 * U, V.sig.summary, 76 * U, (V.sig.body[0] ? 27 : 37) * U, 0, tw, 1, WHITE, 1);
     if (V.sig.body[0]) text_box(cr, "Inter", 12.5 * U, V.sig.body, 76 * U, 47 * U, 0, tw, 1, WHITE, 0.82);
@@ -2198,16 +2380,16 @@ static void write_state(void)
     localtime_r(&now, &tm);
     nexa_clock(&tm, hh, mm);
     g_string_append_printf(s, "{\"screen\": [%.0f, %.0f], \"across\": %d, \"sky\": %d, \"kbd\": \"%c %s\", \"kbd_pid\": %d, \"clock\": \"%s:%s\", \"animations\": %d, \"glyph_px\": %d, \"home\": %d, \"front\": \"%s\", \"ws\": %d, \"windows\": %d, \"sheet\": \"%s\", \"pull\": %.2f, "
-                           "\"searching\": %d, \"query\": \"%s\", \"starting\": \"%s\", \"menu\": \"%s\", \"scroll\": %.0f, \"scroll_max\": %.0f, "
+                           "\"searching\": %d, \"query\": \"%s\", \"starting\": \"%s\", \"menu\": \"%s\", \"scroll\": %.0f, \"scroll_max\": %.0f, \"find_y\": %.0f, "
                            "\"keyboard\": %d, \"notes\": %d, \"banner\": \"%s\", \"volume\": %d, \"muted\": %d, \"quiet\": %d, \"card\": %.1f, \"tiles\": [",
                            V.W, V.H, V.grid.across, sky_now(), V.kbd_size ? V.kbd_size : '-', V.kbd_layers, (int)V.kbd_pid, hh, mm, V.animations, glyph_px() * dense(), V.front < 0, V.front >= 0 ? V.win[V.front].app_id : "", V.ws, V.nwin,
                            V.mode == S_PULL ? "quick" : V.mode == S_OPEN ? "open" : "", V.pull.value, V.searching, strpbrk(V.query, "\"\\") ? "?" : V.query,
-                           V.start_app >= 0 ? V.app[V.start_app].id : "", V.menu_app >= 0 ? V.app[V.menu_app].id : "", V.scroll.value, scroll_max(),
+                           V.start_app >= 0 ? V.app[V.start_app].id : "", V.menu_app >= 0 ? V.app[V.menu_app].id : "", V.scroll.value, scroll_max(), find_y() + 13 * V.U,
                            V.keyboard, V.nnote, V.banner_y.target > 0 ? "shown" : "", V.volume, V.muted, V.quiet, V.cards.target);
     for (int k = 0; k < V.nshown; k++) {
         double x, y;
-        grid_cell(&V.grid, k, &x, &y);
-        g_string_append_printf(s, "%s[\"%s\", %.0f, %.0f, %d]", k ? ", " : "", V.app[V.shown[k]].id, x, y + V.grid_top - V.scroll.value, V.app[V.shown[k]].open);
+        tile_at(k, &x, &y);
+        g_string_append_printf(s, "%s[\"%s\", %.0f, %.0f, %d]", k ? ", " : "", V.app[V.shown[k]].id, x, y, V.app[V.shown[k]].open);
     }
     g_string_append(s, "], \"toggles\": [");
     for (int i = 0; i < NTOGGLES; i++) {
@@ -2215,7 +2397,7 @@ static void write_state(void)
         toggle_at(i, &x, &y, &r);
         g_string_append_printf(s, "%s[\"%s\", %.0f, %.0f, %d]", i ? ", " : "", TOGGLE[i], x, y, V.lit[i]);
     }
-    g_string_append_printf(s, "], \"sliders\": %.0f, \"notes_y\": %.0f}\n", sliders_top(), notes_top());
+    g_string_append_printf(s, "], \"volume_at\": [%d, %d, %d, %d], \"notes_y\": %.0f}\n", slider_at(1).x, slider_at(1).y, slider_at(1).width, slider_at(1).height, notes_top());
     char *tmp = g_strconcat(path, ".tmp", NULL);
     if (g_file_set_contents(tmp, s->str, (gssize)s->len, NULL) && rename(tmp, path)) g_printerr("nexa-hive: can't write %s\n", path);
     g_free(tmp);
@@ -2232,7 +2414,6 @@ static void on_size(GtkWidget *w, GdkRectangle *a, gpointer d)
     V.H = a->height;
     V.U = V.W / 360;
     lay_grid();
-    V.grid_top = 188 * V.U;
     gtk_widget_set_size_request(V.aline, -1, (int)(LINE_H * V.U));
     gtk_widget_set_size_request(V.acell, -1, (int)(CELL_H * V.U));
     gtk_widget_set_size_request(V.abanner, -1, (int)(76 * V.U));

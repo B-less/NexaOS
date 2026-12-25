@@ -1,5 +1,5 @@
-"""The windows of the everyday apps: pages that slide in, rows, hexagon
-faces, a row of tabs by the thumb. Laid out for 360 units; on a PC the
+"""The windows of the everyday apps: pages that slide in, rows, faces
+(round on a phone, hexagons on a PC), a row of tabs by the thumb. Laid out for 360 units; on a PC the
 same window is a narrow one with a back button of its own."""
 import colorsys
 import math
@@ -65,6 +65,19 @@ button.pk-yes label, button.pk-yes image { color: #08301c; font-weight: 700; }
 .pk-toast label { color: @nexa_bg_deep; font-weight: 600; font-size: 14px; }
 textview.pk-text, textview.pk-text text { background-color: transparent; color: @nexa_text_strong; font-size: 15px; }
 .pk-field { background-color: alpha(@nexa_text_strong, 0.10); border-radius: 20px; padding: 10px 14px; }
+"""
+
+# On a phone: lines between the rows, and a tab bar that lights the one chosen.
+PHONE_CSS = """
+window.pocket { background-color: @nexa_bg_deep; }
+button.pk-row { border-radius: 0; padding: 6px 8px; background-image: linear-gradient(to right, transparent 62px, alpha(@nexa_text_strong, 0.12) 62px);
+    background-size: 100% 1px; background-position: 0 100%; background-repeat: no-repeat; }
+button.pk-row:last-child, .pk-card button.pk-row { background-image: none; }
+.pk-card { border-radius: 22px; }
+.pk-field { border-radius: 14px; }
+.pk-tabs { background-color: transparent; box-shadow: inset 0 1px alpha(@nexa_text_strong, 0.10); padding: 4px 8px 0 8px; }
+button.pk-tab:checked, button.pk-tab:active { background-color: transparent; }
+button.pk-tab:checked label, button.pk-tab:checked image { color: @nexa_accent; }
 """
 
 
@@ -144,7 +157,7 @@ def empty(icon, title, text, *actions):
     """A page with nothing on it yet says what to do."""
     b = column(10, 28)
     b.set_valign(Gtk.Align.CENTER)
-    b.pack_start(hexagon(None, icon, 84), False, False, 0)
+    b.pack_start(face(None, icon, 84), False, False, 0)
     b.pack_start(label(title, "pk-name", x=0.5, wrap=True), False, False, 0)
     t = label(text, "pk-sub", x=0.5, wrap=True)
     t.set_justify(Gtk.Justification.CENTER)
@@ -166,8 +179,9 @@ def initials(name):
     return (words[0][0] + (words[-1][0] if len(words) > 1 else "")).upper() if words else ""
 
 
-def hexagon(name=None, icon=None, size=42, rgb=None):
-    """A face: a hexagon with the initials, or with an icon."""
+def face(name=None, icon=None, size=42, rgb=None):
+    """A face: the initials, or an icon. On a phone people are round and
+    things are the shape of an app's icon; on a PC both are hexagons."""
     text = initials(name) if name else ""
     over = Gtk.Overlay(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
     area = Gtk.DrawingArea()
@@ -175,6 +189,14 @@ def hexagon(name=None, icon=None, size=42, rgb=None):
     fill = rgb or (colour(name) if name else (0.36, 0.30, 0.60))
 
     def draw(_w, cr):
+        if phone.on():
+            if name or icon in (None, "avatar-default-symbolic"):
+                cr.arc(size / 2, size / 2, size / 2, 0, 7)
+            else:
+                phone.round_square(cr, 0, 0, size)
+            cr.set_source_rgb(*fill)
+            cr.fill()
+            return False
         pts = design.hex_points(size / 2, size / 2, size / 2 - size * 0.09)
         cr.set_line_join(1)
         cr.set_line_width(size * 0.14)
@@ -308,7 +330,7 @@ class Window(Gtk.Window):
         self.set_default_size(*size)
         style(self, "pocket")
         css = Gtk.CssProvider()
-        css.load_from_data(CSS.encode())
+        css.load_from_data((CSS + (PHONE_CSS if phone.on() else "")).encode())
         # Above the phone's own rules for buttons (titlebar.py: +3).
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 4)
         over = Gtk.Overlay()

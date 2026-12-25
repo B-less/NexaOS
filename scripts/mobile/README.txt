@@ -3,6 +3,7 @@ NexaOS Mobile, a test version for QEMU
 
 On Windows
 1. Install QEMU: https://www.qemu.org/download/#windows (keep "aarch64" ticked).
+   One from MSYS2 (pacman) is found too.
 2. Unzip everything into one folder.
 3. Double-click start-nexaos-mobile.bat.
 4. Wait. Your PC imitates a phone's processor, so the start takes a few
@@ -15,17 +16,18 @@ The mouse works as a finger: hold its button and move.
   Slide up on the lock screen          opens the phone
   Tap an icon                          starts that app
   Hold an icon                         choose the icon size, keep it at the
-                                       top, or close the app
-  Drag the home up or down             more apps
-  Just type, or tap the search box     find an app, or ask Nexa AI
-The white half hexagon at the bottom is the Cell:
+                                       front, or close the app
+  Swipe the home sideways              more apps
+  Pull the home down                   quick settings and notifications
+  Just type, or tap Search             find an app, or ask Nexa AI
+The bar at the bottom edge:
   Tap it                               home
   Slide up from it                     the open apps (throw one up to close it)
   Slide left or right on it            the next app
   Hold it                              Nexa AI
 The keyboard key beside it shows and hides the on-screen keyboard; it doesn't
 come up by itself yet. Your PC's own keyboard works too.
-Pull the line at the top down for quick settings and notifications.
+In an app, pull down from the top edge for quick settings.
 
 What you change is kept in the .qcow2 file; to start fresh, unzip it again.
 

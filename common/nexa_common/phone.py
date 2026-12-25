@@ -17,6 +17,7 @@ titlebar.attach_titlebar() calls window() for every app, so an app gets all
 of this without knowing about phones. An app with a side list says what it
 should become; everything here does nothing on a PC.
 """
+import math
 import os
 import sys
 import time
@@ -46,15 +47,15 @@ def css():
     """One level above every app's own stylesheet (titlebar.py)."""
     drop = "" if GTK4 else "-gtk-icon-shadow: none;"
     return f"""
-window.background {{ background-image: linear-gradient(to bottom, @nexa_phone_top 0%, @nexa_bg_deep 46%); background-color: @nexa_bg_deep; }}
-dialog.background {{ background-image: linear-gradient(to bottom, @nexa_phone_top 0%, @nexa_bg_deep 46%); background-color: @nexa_bg_deep; }}
+window.background {{ background-image: none; background-color: @nexa_bg_deep; }}
+dialog.background {{ background-image: none; background-color: @nexa_bg_deep; }}
 dialog.background > box {{ background-color: transparent; }}
 {"window.background.csd, dialog.background.csd { box-shadow: none; border-radius: 0; }" if GTK4 else
  "window.background > decoration, dialog.background > decoration { box-shadow: none; border: none; border-radius: 0; margin: 0; }"}
 window.background *:focus, window.background *:focus-visible {{ outline: none; }}
-headerbar.nexa-titlebar {{ background-image: none; background-color: @nexa_phone_top; border: none; box-shadow: none;
+headerbar.nexa-titlebar {{ background-image: none; background-color: @nexa_bg_deep; border: none; box-shadow: none;
     min-height: 56px; padding: 4px 14px 0 18px; border-radius: 0; }}
-.nexa-phone-title {{ font-family: "Inter Display", "Inter", sans-serif; font-weight: 900; font-size: 26px; letter-spacing: -0.6px;
+.nexa-phone-title {{ font-family: "Inter Display", "Inter", sans-serif; font-weight: 800; font-size: 30px; letter-spacing: -0.7px;
     color: @nexa_text_strong; }}
 .nexa-phone-title.small {{ font-size: 19px; font-weight: 700; letter-spacing: -0.2px; }}
 #pagetitle, #page-title {{ font-size: 22px; font-weight: 800; }}
@@ -71,6 +72,7 @@ button:disabled label {{ color: alpha(@nexa_text_strong, 0.34); }}
 button.suggested-action, #actionbtn, #primary, #send {{ background-color: @nexa_accent; color: @nexa_on_accent; font-weight: 700; }}
 button.suggested-action label, #actionbtn label, #primary label, #send label {{ color: @nexa_on_accent; font-weight: 700; }}
 button.nx-btn {{ border-radius: 999px; border: none; padding: 0 17px; }}
+#hexplay {{ padding: 0; background-color: transparent; }}
 button.destructive-action {{ background-color: @nexa_crit; color: @nexa_on_accent; }}
 button.suggested-action:disabled, #actionbtn:disabled, #primary:disabled {{ background-color: alpha(@nexa_text_strong, 0.05); }}
 button.suggested-action:disabled label {{ color: alpha(@nexa_text_strong, 0.34); }}
@@ -79,7 +81,8 @@ spinbutton button {{ min-width: 30px; padding: 0 6px; }}
 notebook tab button {{ padding: 0 4px; }}
 combobox button, dropdown > button {{ border-radius: 16px; }}
 headerbar.nexa-titlebar button.nexa-hexbtn {{ padding: 0; min-width: 42px; }}
-button.nexa-phone-back {{ padding: 0; min-width: 40px; min-height: 40px; background-color: transparent; }}
+button.nexa-phone-back {{ padding: 0; min-width: 40px; min-height: 40px; background-color: transparent; color: @nexa_accent; }}
+button.nexa-phone-back label {{ color: @nexa_accent; }}
 
 .nexa-phone-tight {{ padding: 10px; }}
 .nexa-phone-tight button {{ padding: 0 6px; }}
@@ -90,26 +93,39 @@ button.lf-cell {{ background-color: transparent; border-radius: 24px; padding: 0
 /* A row of pills */
 .nexa-phone-strip {{ background-color: transparent; background-image: none; border: none; }}
 .nexa-phone-strip > * {{ background-color: transparent; background-image: none; border: none; }}
-.nexa-phone-bottom {{ background-color: alpha(@nexa_phone_top, 0.75); border-top-left-radius: 22px; border-top-right-radius: 22px; }}
+.nexa-phone-bottom {{ background-color: @nexa_bg_deep; border-radius: 0; box-shadow: inset 0 1px alpha(@nexa_text_strong, 0.10); }}
 button.nexa-phone-tab {{ background-color: transparent; padding: 0 15px; }}
 button.nexa-phone-tab label {{ color: @nexa_muted; font-weight: 600; font-size: 15px; }}
 button.nexa-phone-tab:checked {{ background-color: @nexa_text_strong; }}
 button.nexa-phone-tab:checked label {{ color: @nexa_bg_deep; }}
 #toolbar, #findbar, #statusbar, #statusrow, #store-top, #header {{ background-color: transparent; background-image: none; border: none; box-shadow: none; }}
 
+/* Rows in one card: cells() says which are its ends */
+.nexa-cell {{ min-height: 40px; padding: 7px 14px 7px 16px; border-radius: 0; background-color: alpha(@nexa_text_strong, 0.08);
+    background-image: linear-gradient(to right, transparent 16px, alpha(@nexa_text_strong, 0.12) 16px); background-size: 100% 1px;
+    background-position: 0 100%; background-repeat: no-repeat; }}
+.nexa-cell.first {{ border-top-left-radius: 22px; border-top-right-radius: 22px; }}
+.nexa-cell.last {{ border-bottom-left-radius: 22px; border-bottom-right-radius: 22px; background-image: none; }}
+button.nexa-cell {{ min-height: 40px; color: @nexa_text_strong; }}
+button.nexa-cell label {{ font-size: 16px; }}
+button.nexa-cell.sign {{ background-image: linear-gradient(to right, transparent 60px, alpha(@nexa_text_strong, 0.12) 60px); }}
+button.nexa-cell.sign.last {{ background-image: none; }}
+button.nexa-cell:hover {{ background-color: alpha(@nexa_text_strong, 0.10); }}
+button.nexa-cell:active {{ background-color: alpha(@nexa_text_strong, 0.20); color: @nexa_text_strong; }}
+button.nexa-cell:active label {{ color: @nexa_text_strong; }}
+
 /* Lists: every row a finger tall */
 list, list > row, #sidebar, #nav {{ background-color: transparent; background-image: none; }}
 list > row {{ min-height: 48px; border-radius: 16px; border: none; padding: 2px 8px; }}
 list > row:selected {{ background-color: alpha(@nexa_text_strong, 0.12); color: @nexa_text_strong; }}
 treeview.view {{ min-height: 44px; font-size: 14.5px; }}
-#navbtn, #notebtn, #menuitem {{ min-height: 52px; border-radius: 18px; padding: 0 16px; background-color: alpha(@nexa_text_strong, 0.07);
+#menuitem {{ min-height: 52px; border-radius: 18px; padding: 0 16px; background-color: alpha(@nexa_text_strong, 0.07);
     color: @nexa_text_strong; }}
-#navbtn label, #notebtn label {{ font-size: 16px; font-weight: 600; }}
 menu menuitem, .menu menuitem {{ min-height: 40px; padding: 2px 16px; }}
 menu, .menu, popover.background, popover > contents {{ border-radius: 20px; }}
 
 /* Fields */
-entry {{ min-height: 44px; border-radius: 22px; padding: 0 16px; border: none; background-color: alpha(@nexa_text_strong, 0.10); font-size: 15px; }}
+entry {{ min-height: 42px; border-radius: 14px; padding: 0 14px; border: none; background-color: alpha(@nexa_text_strong, 0.10); font-size: 15px; }}
 entry:focus{", entry:focus-within" if GTK4 else ""} {{ outline: none; box-shadow: inset 0 0 0 2px @nexa_accent; }}
 spinbutton, spinbutton entry {{ min-height: 42px; border-radius: 16px; }}
 scale {{ min-height: 40px; }}
@@ -118,6 +134,7 @@ scale slider {{ min-width: 26px; min-height: 26px; margin: -9px; }}
 switch {{ min-width: 26px; min-height: 28px; }}
 switch slider {{ min-width: 24px; min-height: 24px; }}
 check, radio {{ min-width: 22px; min-height: 22px; }}
+notebook > header {{ background-color: transparent; background-image: none; }}
 notebook > header.top > tabs {{ background-color: transparent; padding: 0; }}
 notebook > header tab {{ min-height: 40px; padding: 0 16px; border-radius: 999px; font-size: 15px; }}
 notebook > header tab:checked {{ background-color: @nexa_text_strong; box-shadow: none; }}
@@ -423,28 +440,103 @@ def rail(listbox, holder=None):
     return row
 
 
+def round_square(cr, x, y, size, power=0.4):
+    """The path of an icon's shape, as nexa-hive draws it: a square whose
+    sides run into its corners without a seam."""
+    r = size / 2
+    cr.new_path()
+    for i in range(64):
+        a = i * math.pi / 32
+        c, s = math.cos(a), math.sin(a)
+        cr.line_to(x + r + r * math.copysign(abs(c) ** power, c), y + r + r * math.copysign(abs(s) ** power, s))
+    cr.close_path()
+
+
+def _is_cell(w):
+    """Words and a control side by side."""
+    if w.get_style_context().has_class("nexa-cell"):
+        return True
+    if type(w) is not Gtk.Box or not _horizontal(w):
+        return False
+    inside = _children(w)
+    return len(inside) > 1 and isinstance(inside[0], Gtk.Label) and bool(inside[0].get_text())
+
+
+def cells(box):
+    """The rows in `box` that follow each other become one rounded card with
+    lines between them, now and whenever rows come, go or hide (GTK 3 doesn't
+    say when a row is packed: call it again after filling). What stands
+    between them (headings, explanations) keeps its distance."""
+    if not on() or box is None:
+        return
+    if getattr(box, "_nexa_cells", None):
+        box._nexa_cells["lay"]()
+        return
+    box._nexa_cells = state = {"id": 0, "seen": set()}
+    box.set_spacing(0)
+
+    def lay():
+        state["id"] = 0
+        before, last = None, None  # the kind and the widget above
+        for w in _children(box):
+            if isinstance(w, Gtk.Separator):
+                w.set_visible(False)  # the cards show where a part ends
+                continue
+            if w not in state["seen"]:
+                state["seen"].add(w)
+                w.connect("notify::visible", later)
+            if not w.get_visible():
+                continue
+            if w.get_name() == "nexa-gap":  # a new card, no words between them
+                if last is not None and before == "cell":
+                    _class(last, "last")
+                w.set_margin_top(20)
+                before, last = None, None
+                continue
+            kind = "cell" if _is_cell(w) else "words" if isinstance(w, Gtk.Label) else "other"
+            if last is not None and before == "cell":
+                _class(last, "last", kind != "cell")
+            if kind == "cell":
+                _class(w, "nexa-cell")
+                _class(w, "first", before != "cell")
+            elif kind == "words":
+                w.set_margin_start(16)
+                w.set_margin_end(12)
+            elif isinstance(w, Gtk.Button) and w.get_halign() == Gtk.Align.START:
+                w.set_halign(Gtk.Align.FILL)
+            w.set_margin_top(0 if before is None or before == kind == "cell" else 7 if before == "words" or kind == "words" and w.get_name() != "fieldlabel" else 20)
+            before, last = kind, w
+        if last is not None and before == "cell":
+            _class(last, "last")
+        return False
+
+    def later(*_a):
+        if not state["id"]:
+            state["id"] = GLib.idle_add(lay)
+    state["lay"] = lay
+    if GTK4:
+        state["model"] = box.observe_children()
+        state["model"].connect("items-changed", later)
+    else:
+        box.connect("add", later)
+        box.connect("remove", lambda _b, w: (state["seen"].discard(w), later()))
+    lay()
+
+
 def nav_button(name, sign=None):
-    """A row of the list a phone's app starts with: a hexagon with a sign,
-    the name, an arrow. sign: (icon name, "#rrggbb")."""
+    """A row of the list a phone's app starts with: a sign in its colour,
+    the name, an arrow. sign: (icon name, "#rrggbb"). See cells()."""
     icon, colour = sign or ("go-next-symbolic", "#7a5cff")
     rgb = tuple(int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5))
     b = Gtk.Button()
     row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
     chip = Gtk.Overlay()
     area = Gtk.DrawingArea()
-    area.set_size_request(38, 40)
+    area.set_size_request(30, 30)
 
     def draw(_w, cr, *_a):
-        from . import design
-        pts = design.hex_points(19, 20, 17)
-        cr.set_line_join(1)  # round
-        cr.set_line_width(5)
+        round_square(cr, 0, 0, 30)
         cr.set_source_rgb(*rgb)
-        cr.move_to(*pts[0])
-        for p in pts[1:]:
-            cr.line_to(*p)
-        cr.close_path()
-        cr.stroke_preserve()
         cr.fill()
         return False
     img = Gtk.Image()
@@ -467,6 +559,8 @@ def nav_button(name, sign=None):
     for w, wide in ((chip, False), (label, True), (arrow, False)):
         row.pack_start(w, wide, True, 0)
     _put(b, row)
+    _class(b, "nexa-cell")
+    _class(b, "sign")
     if not GTK4:
         row.show_all()
     return b

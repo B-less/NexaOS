@@ -3,6 +3,7 @@
 playback, media keys (MPRIS), and the queue and position kept for next
 time. Tags, covers, the index and playlists are nexa-musiclib's work."""
 import json
+import math
 import os
 import random
 import threading
@@ -92,7 +93,7 @@ def fmt_time(s):
 
 
 class HexButton(Gtk.Button):
-    """The main action: play/pause in the NexaOS hexagon."""
+    """The main action: play/pause in the NexaOS hexagon (round on a phone)."""
 
     def __init__(self, on_click):
         super().__init__()
@@ -109,8 +110,14 @@ class HexButton(Gtk.Button):
         self.set_tooltip_text("Pause (Space)" if playing else "Play (Space)")
         self.queue_draw()
 
+    @staticmethod
+    def _hexagon(cr, cx, cy, r):
+        for k in range(6):
+            a = math.radians(-90 + 60 * k)
+            cr.line_to(cx + r * math.cos(a), cy + r * math.sin(a))
+        cr.close_path()
+
     def _draw(self, area, cr):
-        import math
         w, h = area.get_allocated_width(), area.get_allocated_height()
         ctx = area.get_style_context()
         ok, accent = ctx.lookup_color("nexa_accent")
@@ -119,11 +126,10 @@ class HexButton(Gtk.Button):
         on = on if ok2 else Gdk.RGBA(0.03, 0.05, 0.12, 1)
         r = min(w, h) / 2 - 1
         cx, cy = w / 2, h / 2
-        cr.move_to(cx + r * math.cos(math.radians(-90)), cy + r * math.sin(math.radians(-90)))
-        for k in range(1, 6):
-            a = math.radians(-90 + 60 * k)
-            cr.line_to(cx + r * math.cos(a), cy + r * math.sin(a))
-        cr.close_path()
+        if phone.on():
+            cr.arc(cx, cy, r, 0, 2 * math.pi)
+        else:
+            self._hexagon(cr, cx, cy, r)
         cr.set_source_rgba(accent.red, accent.green, accent.blue, 1)
         cr.fill()
         cr.set_source_rgba(on.red, on.green, on.blue, 1)
@@ -484,14 +490,14 @@ class MusicWindow(Gtk.Window):
         more.pack_start(self.repeat_btn, True, True, 0)
         bar.set_name("")
         bar.set_border_width(0)
-        player = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        player.set_name("playerbar")
+        player = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        player.get_style_context().add_class("nexa-phone-bottom")
         for row in (bar, times, keys, more):
             row.set_margin_start(16)
             row.set_margin_end(16)
             player.pack_start(row, False, False, 0)
-        bar.set_margin_top(12)
-        more.set_margin_bottom(12)
+        bar.set_margin_top(6)
+        more.set_margin_bottom(6)
         return player
 
     def _pop(self, widget, menu):

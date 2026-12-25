@@ -41,6 +41,14 @@ def _row(title, widget, subtitle=None):
         words.pack_start(_label(subtitle, dim=True), False, False, 0)
     if phone.on():  # controls are taller than a line there
         words.set_valign(Gtk.Align.CENTER)
+        row.get_style_context().add_class("nexa-cell")
+        row.connect("realize", lambda r: phone.cells(r.get_parent()))
+        words.get_first_child().set_line_wrap_mode(Pango.WrapMode.WORD)
+        if isinstance(widget, Gtk.Label):  # a value: beside its name, not a column of its own
+            widget.set_xalign(1)
+            widget.set_width_chars(min(len(widget.get_text()), 20))
+        elif isinstance(widget, Gtk.ComboBoxText):  # what's chosen can be read
+            widget.connect("realize", lambda w: w.set_size_request(min(w.measure(Gtk.Orientation.HORIZONTAL, -1)[1], 170), -1))
     row.pack_start(words, True, True, 0)
     widget.set_valign(Gtk.Align.CENTER)
     row.pack_start(widget, False, False, 0)
@@ -352,7 +360,7 @@ class DisplayPage(_Page):
         times = Gtk.Box(spacing=6)
         self.night_from = Gtk.Entry(text=n["from"], width_chars=6)
         self.night_to = Gtk.Entry(text=n["to"], width_chars=6)
-        for w in (_label("From", wrap=False), self.night_from, _label("to", wrap=False), self.night_to):
+        for w in (_label("" if phone.on() else "From", wrap=False), self.night_from, _label("to", wrap=False), self.night_to):
             times.pack_start(w, False, False, 0)
         self.add(_row("Hours", times))
         save = Gtk.Button(label="Save night light")

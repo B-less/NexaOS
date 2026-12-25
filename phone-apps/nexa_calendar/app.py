@@ -102,7 +102,7 @@ class Calendar(ui.Window):
             if e["start"] and e["minutes"]:
                 at += f" to {(dt.datetime.combine(self.day, dt.time.fromisoformat(e['start'])) + dt.timedelta(minutes=e['minutes'])):%H:%M}"
             sub = at + (f", {e['place']}" if e["place"] else "")
-            icon = ui.hexagon(None, "avatar-default-symbolic" if e.get("contact") else "x-office-calendar-symbolic", 40, ui.colour(e["title"]))
+            icon = ui.face(None, "avatar-default-symbolic" if e.get("contact") else "x-office-calendar-symbolic", 40, ui.colour(e["title"]))
             do = (lambda c=e["contact"]: people.show(self, c, self.fill)) if e.get("contact") else (lambda e=e: self.edit(e))
             self.list.pack_start(ui.row(e["title"], sub, icon, do=do), False, False, 0)
         if not found:

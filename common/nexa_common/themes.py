@@ -413,7 +413,6 @@ def app_palette(t, glass=None, tint=DEFAULT_GLASS_TINT, blurred=False):
         "bg": _mix(bg, surface, 0.35),
         "bg_deep": bg,
         "surface": _mix(bg, surface, 0.7),
-        "phone_top": _mix(bg, surface, 0.75) if t["dark"] else _hex(t["surface"]),  # top of a phone's app (phone.py)
         "surface_hi": _mix(surface, lift, 0.06),
         "hover": _mix(surface, lift, 0.13),
         "field": _mix(bg, surface, 0.55),
@@ -457,6 +456,8 @@ def app_palette(t, glass=None, tint=DEFAULT_GLASS_TINT, blurred=False):
         alpha = design.material_alpha(level, blurred, reduce_transparency=not glass)
         r, g, b = _rgb_of(base)
         pal[f"material_{level}"] = base if alpha >= 1 else f"rgba({r}, {g}, {b}, {alpha:.2f})"
+    if os.environ.get("NEXA_PHONE") == "1":  # one ground, up to the screen's edges, where nexa-hive goes on with it
+        pal["bg"] = pal["bg_deep"]
     return pal
 
 

@@ -16,7 +16,7 @@ class Ring(ui.Window):
         self.alarm, self.noise = alarm, sound.Loop("alarm" if kind == "alarm" else "timer")
         page = ui.column(16, 20)
         page.set_valign(Gtk.Align.CENTER)
-        page.pack_start(ui.hexagon(None, "alarm-symbolic" if kind == "alarm" else "nexa-timer-symbolic", 130, (0.95, 0.44, 0.42)), False, False, 0)
+        page.pack_start(ui.face(None, "alarm-symbolic" if kind == "alarm" else "nexa-timer-symbolic", 130, (0.95, 0.44, 0.42)), False, False, 0)
         page.pack_start(ui.label(time.strftime("%H:%M") if kind == "alarm" else "Time's up", "pk-huge" if kind == "alarm" else "pk-big", x=0.5), False, False, 0)
         if alarm and alarm["label"]:
             page.pack_start(ui.label(alarm["label"], "pk-name", x=0.5, wrap=True), False, False, 0)

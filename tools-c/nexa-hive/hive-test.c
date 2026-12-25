@@ -13,27 +13,29 @@ int main(int argc, char **argv)
 {
     struct grid g;
     double ax, ay, bx, by, x, y;
-    int ok = 1;
     for (int across = 3; across <= 5; across++) {
-        grid_init(&g, 720, across, 2);
-        grid_cell(&g, 0, &ax, &ay);
-        grid_cell(&g, across - 1, &bx, &by);
-        grid_cell(&g, across, &x, &y);
-        ok = ay == by && fabs(ax + bx - 720) < 0.01;
-        CHECK(ok, "a row is level, and as far from the left edge as from the right");
+        grid_init(&g, 720, 88, 1124, across, 2, 2);
+        int first = (g.rows - 2) * across, full = g.rows * across, ok = 1;
+        grid_place(&g, 0, &ax, &ay);
+        grid_place(&g, across - 1, &bx, &by);
+        CHECK(ay == by && fabs(ax + bx - 720) < 0.01, "a row is level, and as far from the left edge as from the right");
+        grid_place(&g, across, &x, &y);
         CHECK(x == ax && y - ay > 2 * g.r + g.name_h, "the next row is straight under it, below the names");
-        ok = 1;
-        for (int i = 0; i < 23; i++) {
-            grid_cell(&g, i, &x, &y);
-            ok &= grid_hit(&g, 23, x, y) == i && grid_hit(&g, 23, x + g.r * 0.8, y) == i && grid_hit(&g, 23, x, y + g.r + g.name_h * 0.6) == i;
-            ok &= x - g.r > 10 && x + g.r < 710;
+        CHECK(fabs(ay - g.r - 88 - 2 * g.step) < 0.01, "the first page keeps two rows free");
+        CHECK(grid_place(&g, first - 1, &x, &y) == 0 && y + g.r + g.name_h <= 1124, "its last row ends above the dock");
+        CHECK(grid_place(&g, first, &x, &y) == 1 && x == ax && y == 88 + g.r, "the next page starts at the top");
+        CHECK(grid_place(&g, first + full, &x, &y) == 2 && grid_pages(&g, first) == 1 && grid_pages(&g, first + 1) == 2 && grid_pages(&g, 0) == 1, "pages fill one after the other");
+        for (int i = 0; i < 40; i++) {
+            grid_place(&g, i, &x, &y);
+            ok &= x - g.r > 10 && x + g.r < 710 && y + g.r + g.name_h < 1130;
         }
-        CHECK(ok, "a tap on an icon or its name finds that app, and none leaves the screen");
+        CHECK(ok, "none leaves the screen");
+        CHECK(grid_over(&g, 0, 0) && grid_over(&g, g.r, g.r + g.name_h * 0.6) && !grid_over(&g, g.cell_w, 0) && !grid_over(&g, 0, g.r + g.name_h + 2), "a tap on an icon or its name is on it, one beside it isn't");
     }
-    grid_init(&g, 720, 9, 2);
+    grid_init(&g, 720, 88, 1124, 9, 2, 2);
     CHECK(g.across == 5, "a size that doesn't exist becomes the nearest one");
-    CHECK(grid_hit(&g, 23, 2, 2) == -1 && grid_hit(&g, 1, 360, g.r) == -1, "a tap beside the icons finds none");
-    CHECK(grid_height(&g, 0) == 0 && grid_height(&g, 6) > grid_height(&g, 5) && grid_height(&g, 5) == grid_height(&g, 1), "height grows by rows");
+    grid_init(&g, 720, 88, 120, 4, 2, 2);
+    CHECK(g.rows == 3 && grid_place(&g, 4, &x, &y) == 1, "a screen with no room still has a row");
 
     char n[64];
     tile_name("nexa-pulse", "Nexa Pulse", n, sizeof n);

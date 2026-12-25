@@ -61,13 +61,13 @@ def fill_list(window, box):
     """The front page: a search, then the pages in groups. Returns {name: button}."""
     search = Gtk.Entry()
     search.set_placeholder_text("Search settings")
-    search.set_margin_bottom(8)
     box.pack_start(search, False, False, 0)
     buttons, words, gaps = {}, {}, []
     for page in PHONE_PAGES:
         if page is None:
             gap = Gtk.Box()
-            gap.set_size_request(-1, 10)
+            gap.set_name("nexa-gap")
+            gap.set_size_request(-1, 1)
             box.pack_start(gap, False, False, 0)
             gaps.append(gap)
             continue
@@ -97,6 +97,9 @@ def fill_list(window, box):
         name = next((n for n, b in buttons.items() if b.get_visible()), None)
         if name and search.get_text().strip():
             window._on_nav(None, name)
+    phone.cells(box)
+    # Not writing until the search is tapped.
+    window.connect("map", lambda w: GLib.idle_add(lambda: w.set_focus(None) and False))
     search.connect("changed", filter_list)
     search.connect("activate", first)
     window.search = search
@@ -149,8 +152,8 @@ class HomeScreenPage(_PhonePage):
         self.colours = _combo(looks, saved, self.set_theme)
         self.add(_row("Colours of apps", self.colours))
         self.add(self.status)
-        self.heading("Apps at the top")
-        self.add(_label("Hold an app on the home screen to keep it at the top, or to take it off again.", dim=True))
+        self.heading("Apps at the front")
+        self.add(_label("Hold an app on the home screen to keep it at the front, or to let it go back to its place.", dim=True))
 
     def reload(self):
         # The home may have changed it meanwhile.

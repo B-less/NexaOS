@@ -3,7 +3,7 @@
 
     phone-tiles     icons in a row on the home: 3, 4 or 5
     phone-sky       auto, dawn, day, dusk or night
-    phone-home      the apps at the top of the home, one id a line
+    phone-home      the apps kept at the front of the home, one id a line
     phone-keyboard  size=s|m|l and layouts=greek,arabic,...
     clock           12h or 24h
 """

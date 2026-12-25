@@ -8,7 +8,7 @@ gi.require_version("GstApp", "1.0")
 import cairo
 from gi.repository import GdkPixbuf, GLib, Gst, GstApp, Gtk  # noqa: F401
 
-from nexa_common import design
+from nexa_common import design, phone
 from nexa_pocket import ui
 
 LIMIT = 1280  # the picture on the screen; photos are as big as the camera gives
@@ -210,6 +210,13 @@ class Camera(ui.Window):
 
     def _draw_shutter(self, _w, cr):
         def shape(r):
+            if phone.on():
+                if self.film and r < 20:  # stop
+                    phone.round_square(cr, 42 - r, 42 - r, 2 * r)
+                    return
+                cr.new_path()
+                cr.arc(42, 42, r, 0, 7)
+                return
             pts = design.hex_points(42, 42, r)
             cr.move_to(*pts[0])
             for p in pts[1:]:

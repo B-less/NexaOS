@@ -160,7 +160,7 @@ class Recorder(ui.Window):
         for e in found:
             st = e.stat()
             on = self.playing == e.path
-            lead = ui.hexagon(None, "media-playback-stop-symbolic" if on else "media-playback-start-symbolic", 42)
+            lead = ui.face(None, "media-playback-stop-symbolic" if on else "media-playback-start-symbolic", 42)
             sub = "Playing" if on else f"{time.strftime('%-d %B, %H:%M', time.localtime(st.st_mtime))}, {max(1, st.st_size // 1024)} KB"
             r = ui.row(e.name[:-4], sub, lead, do=lambda p=e.path: self.play(p))
             more = ui.button("", "view-more-symbolic", lambda p=e.path: self.change(p), "pk-flat", tip=f"Change {e.name[:-4]}")

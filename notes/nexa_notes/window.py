@@ -111,9 +111,12 @@ class NotesWindow(Gtk.Window):
             btn.get_child().set_ellipsize(3)
             btn.connect("clicked", self._on_select, path)
             btn.connect("clicked", lambda _b: self._show_note())
+            if phone.on():
+                btn.get_style_context().add_class("nexa-cell")
             self.list_box.pack_start(btn, False, False, 0)
             self.note_buttons[path] = btn
         self.list_box.show_all()
+        phone.cells(self.list_box)
 
         if names and not self.current_file:
             self._on_select(None, os.path.join(NOTES_DIR, names[0]))

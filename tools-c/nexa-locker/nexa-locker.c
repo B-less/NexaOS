@@ -147,6 +147,7 @@ struct output {
     struct buffer cap;
     uint32_t cap_format, cap_stride, cap_flags;
     int cap_state;            /* 1 waiting, 2 done, -1 failed */
+    struct wl_callback *shown; /* our last frame isn't on the screen yet */
 };
 
 #define LOCK_WAIT_S 20
@@ -552,8 +553,9 @@ static double unit_for(double H) { return clampd(H / 1000.0, 0.85, 3.0); }
             for (double X = _col * sqrt(3) * 30 * (U) + ((_row & 1) ? sqrt(3) * 15 * (U) : 0), \
                         Y = _row * 1.5 * 30 * (U), _once = 1; _once; _once = 0)
 
+static cairo_surface_t *phone_sky(int BW, int BH);  /* phone.h */
 static cairo_surface_t *make_background(int BW, int BH, int scale) {
-    if (A.phone) return nexa_sky(nexa_sky_now(), BW, BH);
+    if (A.phone) return phone_sky(BW, BH);
     cairo_surface_t *out = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, BW, BH);
     cairo_t *cr = cairo_create(out);
     double W = (double)BW / scale, H = (double)BH / scale, U = unit_for(H);
@@ -1382,10 +1384,14 @@ static int make_buffer(struct buffer *b, int w, int h) {
 
 /* The lock screen as it is: background, then the scene. */
 static void paint_lock(cairo_t *cr, struct output *o, cairo_surface_t *bg, int BW, int BH, int s) {
+    cairo_save(cr);
     cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+    /* A phone's sky has no edges to lose: it is drawn small. */
+    if (A.phone) cairo_scale(cr, (double)BW / cairo_image_surface_get_width(bg), (double)BH / cairo_image_surface_get_height(bg));
     cairo_set_source_surface(cr, bg, 0, 0);
+    if (A.phone) cairo_pattern_set_extend(cairo_get_source(cr), CAIRO_EXTEND_PAD);
     cairo_paint(cr);
-    cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+    cairo_restore(cr);
     cairo_save(cr);
     cairo_scale(cr, s, s);
     draw_scene(cr, o, (double)BW / s, (double)BH / s);
@@ -1562,6 +1568,16 @@ static int render_first(struct output *o, int BW, int BH) {
     return 0;
 }
 
+/* The compositor put our last frame on the screen. While the screen is off it
+ * doesn't, and a phone's sky then rests. */
+static void on_shown(void *data, struct wl_callback *cb, uint32_t ms) {
+    wl_callback_destroy(cb);
+    ((struct output *)data)->shown = NULL;
+}
+static const struct wl_callback_listener shown_listener = {.done = on_shown};
+
+static int phone_sky_moved(void);
+static void phone_drew(double took);
 static void render_output(struct output *o) {
     if (!o->configured || !o->width || !o->height) return;
     int s = o->scale > 0 ? o->scale : 1, BW = o->width * s, BH = o->height * s;
@@ -1574,7 +1590,8 @@ static void render_output(struct output *o) {
         if (!o->buf[i].busy) { b = &o->buf[i]; break; }
     if (!b) { A.missed = 1; return; }  /* both on screen still: buffer_release draws */
     if ((b->w != BW || b->h != BH) && make_buffer(b, BW, BH) < 0) return;
-    if (!o->bg || o->bg_w != BW || o->bg_h != BH) {
+    double began = now_s();
+    if (!o->bg || o->bg_w != BW || o->bg_h != BH || (A.phone && phone_sky_moved())) {
         if (o->glass) cairo_surface_destroy(o->glass);
         o->glass = NULL;
         if (o->bg) cairo_surface_destroy(o->bg);
@@ -1589,8 +1606,13 @@ static void render_output(struct output *o) {
     wl_surface_set_buffer_scale(o->surface, s);
     wl_surface_attach(o->surface, b->wl, 0, 0);
     wl_surface_damage_buffer(o->surface, 0, 0, BW, BH);
+    if (A.phone && !o->shown) {
+        o->shown = wl_surface_frame(o->surface);
+        wl_callback_add_listener(o->shown, &shown_listener, o);
+    }
     wl_surface_commit(o->surface);
     b->busy = 1;
+    if (A.phone) phone_drew(now_s() - began);
 }
 
 static void phone_step(void);
@@ -1720,6 +1742,7 @@ static void snapshot_desktop(void) {
 static void destroy_output(struct output *o) {
     if (A.pointer_output == o) A.pointer_output = NULL;
     if (o->lock_surface) ext_session_lock_surface_v1_destroy(o->lock_surface);
+    if (o->shown) wl_callback_destroy(o->shown);
     if (o->surface) wl_surface_destroy(o->surface);
     for (int i = 0; i < 2; i++) free_buffer(&o->buf[i]);
     if (o->bg) cairo_surface_destroy(o->bg);
@@ -2303,6 +2326,8 @@ static void arm_tick(void) {
         long ns = 1000000000L - rt.tv_nsec + 5000000L;
         its.it_value.tv_sec = ns / 1000000000L;
         its.it_value.tv_nsec = ns % 1000000000L;
+        double sky = A.phone ? phone_sky_in() : -1;  /* a phone's sky drifts between the seconds */
+        if (sky >= 0 && sky < ns / 1e9) its.it_value = (struct timespec){0, (long)(sky * 1e9) + 1};
     }
     timerfd_settime(A.timer_fd, 0, &its, NULL);
 }

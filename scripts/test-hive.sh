@@ -7,7 +7,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 version=$(sed -n 's/^ALPINE_VERSION=//p' "$repo/build.conf")
 out=${1:-$repo/dist/hive-test}
 mkdir -p "$out" "$repo/build/test"
-docker run --rm -v "$repo:/src" -e OWNER="$(id -u):$(id -g)" "nexa-rust-apps:${version%.*}" sh -c '
+[ -n "${KEEP_BUILD:-}" ] || docker run --rm -v "$repo:/src" -e OWNER="$(id -u):$(id -g)" "nexa-rust-apps:${version%.*}" sh -c '
 set -e
 cd /src/tools-c/nexa-hive
 make -s test

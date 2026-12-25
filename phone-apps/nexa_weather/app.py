@@ -159,7 +159,7 @@ class Weather(ui.Window):
             box.pack_start(ui.label(why or "Asking…", "pk-sub", wrap=True), False, False, 0)
             return box
         night = not 6 <= time.localtime().tm_hour < 19
-        icon = ui.hexagon(None, sky_icon(got["sky"], night), 74, (0.96, 0.62, 0.22) if sky_icon(got["sky"]) == "display-brightness-symbolic" and not night else (0.33, 0.42, 0.72))
+        icon = ui.face(None, sky_icon(got["sky"], night), 74, (0.96, 0.62, 0.22) if sky_icon(got["sky"]) == "display-brightness-symbolic" and not night else (0.33, 0.42, 0.72))
         facts = ui.column(0)
         facts.pack_start(ui.label(got["sky"], "pk-name", wrap=True, lines=2), False, False, 0)
         facts.pack_start(ui.label(f"Feels like {got['feels']}°", "pk-sub"), False, False, 0)

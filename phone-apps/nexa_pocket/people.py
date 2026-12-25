@@ -51,7 +51,7 @@ class People(Gtk.Box):
 
     def _row(self, c):
         number = next((data.pretty(c[k]) for k, _l in data.PHONES if c[k]), c["email"])
-        return ui.row(c["name"], number, ui.hexagon(c["name"]), do=lambda: self.pick(c))
+        return ui.row(c["name"], number, ui.face(c["name"]), do=lambda: self.pick(c))
 
 
 def show(win, cid, changed=lambda: None):
@@ -66,7 +66,7 @@ def show(win, cid, changed=lambda: None):
         win.back()
         show(win, cid, changed)
 
-    page.pack_start(ui.hexagon(c["name"], size=112), False, False, 4)
+    page.pack_start(ui.face(c["name"], size=112), False, False, 4)
     page.pack_start(ui.label(c["name"], "pk-big", x=0.5, wrap=True, lines=2), False, False, 0)
     first = next((c[k] for k, _l in data.PHONES if c[k]), "")
     acts = Gtk.Box(spacing=8, homogeneous=True)

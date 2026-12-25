@@ -75,7 +75,7 @@ class Messages(ui.Window):
                 dot = ui.style(Gtk.Box(halign=Gtk.Align.END), "pk-dot")
                 dot.add(Gtk.Label(label=str(m["new"])))
                 side.pack_start(dot, False, False, 0)
-            r = ui.row(name, text, ui.hexagon(name if data.who(m["number"]) else None), side, lambda n=m["number"]: self.talk(n))
+            r = ui.row(name, text, ui.face(name if data.who(m["number"]) else None), side, lambda n=m["number"]: self.talk(n))
             self.list.pack_start(r, False, False, 0)
         self.list.show_all()
 
