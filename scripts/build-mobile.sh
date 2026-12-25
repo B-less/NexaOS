@@ -1,0 +1,110 @@
+#!/bin/sh
+# NexaOS for phones (aarch64), as a disk image that starts in QEMU
+# (docs/MOBILE_PLAN.md, phase P0). The programs are compiled in ARM
+# containers: on an ARM computer directly, on a PC through qemu-user
+# (binfmt_misc), slowly. Packages and disks are handled in a container of this
+# computer's own kind, which only runs ARM programs inside the new system.
+#
+#   sh scripts/build-mobile.sh           all steps
+#   sh scripts/build-mobile.sh STEP...   some of: tools packages system image
+#   (packages needs nothing from tools: they can run side by side)
+#
+# Output: dist/mobile/NexaOS-Mobile-<version>.qcow2, a GPT disk that any UEFI
+# firmware for aarch64 starts. scripts/run-mobile.sh starts it.
+set -eu
+repo=$(cd "$(dirname "$0")/.." && pwd)
+cd "$repo"
+NEXA_ARCH=aarch64
+. scripts/arch.sh
+conf() { sed -n "s/^$1=//p" build.conf; }
+version=$(conf PROJECT_VERSION)
+root=$out/rootfs
+steps=${*:-tools packages system image}
+
+if ! docker run --rm "$base" true 2>/dev/null; then
+    echo "This computer can't run aarch64 programs. On Debian/Ubuntu:" >&2
+    echo "  sudo apt-get install qemu-user-static binfmt-support" >&2
+    exit 1
+fi
+
+# A list from build.conf without what phones leave out (MOBILE_PACKAGES_DROP)
+packages() {
+    # word splitting wanted, but no file names: the list has patterns
+    (set -f
+    for p in $(conf "$1" | tr , ' '); do
+        for d in $(conf MOBILE_PACKAGES_DROP | tr , ' '); do
+            # shellcheck disable=SC2254
+            case $p in $d) continue 2 ;; esac
+        done
+        printf '%s ' "$p"
+    done)
+}
+
+run() { docker run --rm -v "$repo:/workspace" -w /workspace -e NEXA_ARCH -e NEXA_OUT="$out" "$@"; }
+
+# This computer's own kind of container, for everything but compiling
+case $(uname -m) in
+    aarch64|arm64) own=linux/arm64 own_base=$base ;;
+    *) own=linux/amd64 own_base=alpine:$alpine ;;
+esac
+builder=nexa-mobile-build:$alpine
+own() {
+    docker image inspect "$builder" >/dev/null 2>&1 ||
+        printf 'FROM %s\nRUN apk add --no-cache bash cpio e2fsprogs dosfstools mtools sfdisk qemu-img findutils rsvg-convert\n' "$own_base" \
+            | docker build -q --platform "$own" -t "$builder" - >/dev/null
+    run --platform "$own" "$builder" "$@"
+}
+
+step_tools() {
+    sh scripts/build-native.sh
+    sh scripts/build-c-tools.sh
+    run "nexa-rust:$images" gcc -Os -Wall -static -o "$out/bootsplash_bin" bootsplash.c -lm
+}
+
+provision() {  # packages|system
+    own bash scripts/provision-rootfs.sh "$root" \
+        "$(packages ALPINE_PACKAGES_CORE) $(conf MOBILE_PACKAGES_ADD | tr , ' ')" "$(packages ALPINE_PACKAGES_WAYLAND)" \
+        "$(packages ALPINE_PACKAGES_SWAY)" "$(packages ALPINE_PACKAGES_TERM)" "$(packages ALPINE_PACKAGES_UTILS)" \
+        "$(conf DNS_PRIMARY)" "$(conf DNS_SECONDARY)" "$1"
+}
+
+step_packages() {
+    own rm -rf "$root"
+    mkdir -p "$root"
+    # Alpine's own base system for this processor
+    id=$(docker create "$base")
+    docker export "$id" | docker run --rm -i --platform "$own" -v "$repo:/workspace" "$builder" tar -x -C "/workspace/$root"
+    docker rm "$id" >/dev/null
+    repo_url=$(conf ALPINE_REPO)
+    own sh -c "printf '%s/main\n%s/community\n' '$repo_url' '$repo_url' > $root/etc/apk/repositories"
+    provision packages
+}
+
+step_system() {
+    [ -d build/icons ] || run "$base" sh scripts/build-icons.sh assets/icons build/icons
+    provision system
+}
+
+step_image() {
+    # GRUB for ARM comes from Alpine's ARM packages.
+    run "$base" sh -euc "
+        apk add -q --no-cache grub grub-efi
+        grub-mkstandalone -O arm64-efi -o $out/BOOTAA64.EFI --locales= --fonts= --themes= \
+            --modules='part_gpt fat search search_fs_file' \
+            --install-modules='part_gpt fat search search_fs_file configfile linux normal echo sleep test reboot halt' \
+            boot/grub/grub.cfg=scripts/mobile/grub-start.cfg"
+    mkdir -p dist/mobile
+    # What the kernel needs before the disk is open; the rest loads by itself.
+    own bash -euc "
+        kver=\$(ls $root/lib/modules)
+        chroot $root /sbin/depmod -a \"\$kver\"
+        INITRAMFS_MODULES='virtio_blk virtio_gpu ext4' bash scripts/build-initramfs.sh $root $out/initramfs.cpio.gz
+        cp $root/boot/vmlinuz-virt $out/vmlinuz
+        NEXA_KERNEL=packaged sh scripts/build-mobile-image.sh $root $out dist/mobile/NexaOS-Mobile-$version.qcow2"
+    (cd dist/mobile && sha256sum "NexaOS-Mobile-$version.qcow2" > SHA256SUMS && ls -lh)
+}
+
+for step in $steps; do
+    echo "== mobile: $step"
+    "step_$step"
+done

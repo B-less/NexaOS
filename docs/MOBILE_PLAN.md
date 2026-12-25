@@ -123,6 +123,30 @@ phone. Encrypted, no cloud, every feature a separate permission.
 | **P5 Apps** | every Nexa app adapted to phone size; Store with aarch64 packages; Camera | the app checklist at 360 px |
 | **P6 Release** | encrypted by default, signed A/B updates, a flashing guide (and a `nexa-flash` tool, Rust, around fastboot) | someone else installs it from the guide |
 
+### P0 as built
+
+`sh scripts/build-mobile.sh` makes `dist/mobile/NexaOS-Mobile-<version>.qcow2`,
+a disk any aarch64 UEFI starts; `sh scripts/run-mobile.sh` starts it in QEMU
+with a phone-shaped screen, and `python3 scripts/test-mobile-boot.py` starts
+it and checks it. GitHub builds and checks it on an ARM runner
+(`.github/workflows/build-mobile.yml`). `scripts/mobile/start-nexaos-mobile.bat`
+starts it on Windows.
+
+- **One set of build scripts.** `NEXA_ARCH=aarch64` (scripts/arch.sh) picks the
+  containers and puts everything in `build/aarch64/`.
+- **Kernel:** Alpine's `linux-virt`, only for QEMU. Phones get
+  postmarketOS's kernel for their model (P1).
+- **Packages:** build.conf's lists, minus `MOBILE_PACKAGES_DROP`.
+- **Security that was only on PCs now works on ARM too:** the filter that
+  keeps apps without the network permission from opening UDP and raw sockets
+  (tools/nexa-sys/src/sandbox.rs). On a processor it wasn't written for, apps
+  now refuse to start instead of running without it.
+- **Not yet:** the Store has no aarch64 packages, so its built-in catalogue is
+  empty; the desktop is still the PC's layout on a phone-shaped screen (P2);
+  the `postmarketos-ui-nexa` package is for P1, when there is a phone.
+- **What QEMU can't show:** calls, camera, battery life, the phone's own
+  graphics. Those need a real phone.
+
 ## 8. What it needs from you
 
 - A **OnePlus 6 or 6T** (used) as the reference phone. It can be fully

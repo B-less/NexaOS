@@ -10,6 +10,7 @@
 set -eu
 
 ROOTFS_DIR=$1
+# NEXA_OUT: where this processor's own programs are (scripts/arch.sh)
 PKG_CORE=$2
 PKG_WAYLAND=$3
 PKG_SWAY=$4
@@ -17,6 +18,11 @@ PKG_TERM=$5
 PKG_UTILS=$6
 DNS_PRIMARY=$7
 DNS_SECONDARY=$8
+# "packages" or "system" does only that half (scripts/build-mobile.sh, where
+# installing can run while the programs are still being compiled).
+PART=${9:-all}
+
+if [ "$PART" != system ]; then
 
 echo "[*] apk update"
 # One fresh package list (~3 MB); the installs below reuse it. (With
@@ -59,6 +65,9 @@ for bin in sway waybar foot wofi seatd dbus-daemon; do
         exit 1
     fi
 done
+
+fi
+[ "$PART" = packages ] && exit 0
 
 echo "[*] rebuilding GTK/gdk-pixbuf caches (--no-scripts skips these triggers)"
 # --no-scripts is what makes apk installs reproducible without host root/chroot
@@ -129,7 +138,7 @@ chown -R 1000:1000 "$ROOTFS_DIR/home/user" 2>/dev/null || true
 
 echo "[*] staging boot splash binary"
 mkdir -p "$ROOTFS_DIR/usr/local/bin"
-cp build/bootsplash_bin "$ROOTFS_DIR/usr/local/bin/bootsplash"
+cp "${NEXA_OUT:-build}/bootsplash_bin" "$ROOTFS_DIR/usr/local/bin/bootsplash"
 chmod +x "$ROOTFS_DIR/usr/local/bin/bootsplash"
 
 echo "[*] staging app icons into the hicolor icon theme"

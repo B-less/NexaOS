@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub const FORMAT: u32 = 2;
-pub const ARCH: &str = "x86_64";
+/// The processor this NexaOS runs on: `x86_64` (PCs) or `aarch64` (phones).
+pub const ARCH: &str = std::env::consts::ARCH;
 pub const ABI: &str = "musl";
 /// What an app may ask for; shown before install, enforced later by the
 /// Privacy Center. Anything else makes the package invalid.

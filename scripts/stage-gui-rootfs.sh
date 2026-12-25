@@ -7,6 +7,8 @@ base=${NEXAOS_BASE:-/home/nexa/NexaOS}
 mkdir -p "$rootfs/apps/gui" "$rootfs/apps/desktop-gui" "$rootfs/Desktop"
 mkdir -p "$rootfs/etc" "$rootfs/data" "$rootfs/usr/local/bin" "$rootfs/usr/share/applications"
 
+# The old framebuffer desktop: PC programs, not on phones.
+if [ "${NEXA_ARCH:-x86_64}" = x86_64 ]; then
 cp "$base/gui/nexa-fbdesktop" "$rootfs/apps/desktop-gui/fbdesktop"
 cp "$base/gui/nexa_wrapper.sh" "$rootfs/apps/desktop-gui/nexa_wrapper.sh"
 cp "$base/gui/build_apps/"* "$rootfs/apps/gui/"
@@ -67,6 +69,8 @@ printf '%s\n' \
     'Categories=System;' \
     'NoDisplay=true' \
     > "$rootfs/usr/share/applications/nexa-fbdesktop.desktop"
+
+fi
 
 ln -sfn . "$rootfs/disk"
 

@@ -14,8 +14,10 @@ trap 'rm -rf "$STAGE"' EXIT
 
 mkdir -p "$STAGE"/{proc,sys,dev/pts,run,tmp,mnt/root,bin,sbin,usr/bin,usr/sbin,lib}
 
-cp -a "$ROOTFS_DIR/lib/ld-musl-x86_64.so.1" "$STAGE/lib/"
-ln -s ld-musl-x86_64.so.1 "$STAGE/lib/libc.musl-x86_64.so.1"
+# x86_64 on PCs, aarch64 on phones
+arch=$(cd "$ROOTFS_DIR/lib" && ls ld-musl-*.so.1); arch=${arch#ld-musl-}; arch=${arch%.so.1}
+cp -a "$ROOTFS_DIR/lib/ld-musl-$arch.so.1" "$STAGE/lib/"
+ln -s "ld-musl-$arch.so.1" "$STAGE/lib/libc.musl-$arch.so.1"
 cp -a "$ROOTFS_DIR/bin/busybox" "$STAGE/bin/busybox"
 ln -sf bin/busybox "$STAGE/sbin/busybox"
 
@@ -50,6 +52,31 @@ for applet in mount umount switch_root mkdir mknod cat grep sed cut ls \
               sleep basename losetup mktemp readlink dirname cp rm stat blkid; do
     ln -sf busybox "$STAGE/bin/$applet"
 done
+
+# Drivers for a kernel that has them as modules (NexaOS's own PC kernel has
+# what it needs built in; phones run Alpine's or postmarketOS's kernel).
+# INITRAMFS_MODULES names them; they go in uncompressed, with everything
+# they need, and are loaded in this order before anything else.
+if [ -n "${INITRAMFS_MODULES:-}" ]; then
+    kver=$(ls "$ROOTFS_DIR/lib/modules" | head -n 1)
+    mkdir -p "$STAGE/lib/early"
+    n=100
+    # $INITRAMFS_MODULES is a list: split it
+    # shellcheck disable=SC2086
+    chroot "$ROOTFS_DIR" /sbin/modprobe -S "$kver" -a --show-depends $INITRAMFS_MODULES \
+        | sed -n 's/^insmod \([^ ]*\).*/\1/p' | awk '!seen[$0]++' | while read -r ko; do
+        name=$(basename "$ko"); name=${name%%.*}
+        case $ko in
+            *.gz) gzip -dc "$ROOTFS_DIR$ko" ;;
+            *.zst) zstd -dcq "$ROOTFS_DIR$ko" ;;
+            *) cat "$ROOTFS_DIR$ko" ;;
+        esac > "$STAGE/lib/early/$n-$name.ko"
+        n=$((n + 1))
+    done
+    ln -sf ../bin/busybox "$STAGE/sbin/insmod"
+    [ -n "$(ls "$STAGE/lib/early")" ] || { echo "ERROR: none of these drivers were found: $INITRAMFS_MODULES" >&2; exit 1; }
+    echo "[*] early drivers: $(ls "$STAGE/lib/early" | wc -l)"
+fi
 
 # No GPU firmware here: the GPU drivers (i915, xe, amdgpu, nouveau) are
 # loadable modules, loaded by nexa-gpu after the system disk is mounted, so
@@ -158,6 +185,10 @@ mount -t devpts devpts /dev/pts 2>/dev/null || true
 if [ -e /proc/sys/kernel/hotplug ]; then
     ( echo /sbin/mdev > /proc/sys/kernel/hotplug ) 2>/dev/null || true
 fi
+# Drivers this kernel has as modules (phones; none on PCs)
+for KO in /lib/early/*.ko; do
+    [ -e "$KO" ] && { /sbin/insmod "$KO" || echo "[INIT] WARN: could not load $KO"; }
+done
 [ -x /sbin/mdev ] && /sbin/mdev -s 2>/dev/null || true
 
 # Boot animation: only with "splash" on the kernel command line (the debug
@@ -495,6 +526,11 @@ chmod +x "$STAGE/init"
 dir=$(dirname "$OUT")
 rm -f "$dir/initramfs-i915.cpio" "$dir/initramfs-amdgpu.cpio"
 ( cd "$STAGE" && find . -print0 | cpio --null -o --format=newc 2>/dev/null | gzip -9 ) > "$dir/initramfs-core.cpio.gz"
+# The kernel skips an uncompressed archive that doesn't start at a multiple of
+# 4 bytes ("invalid magic"): pad the core, or the firmware goes missing
+# whenever its size happens not to be one.
+core=$dir/initramfs-core.cpio.gz
+truncate -s "$(( ($(stat -c %s "$core") + 3) / 4 * 4 ))" "$core"
 for fwdir in iwlwifi sof; do
     mkdir -p "$FW_STAGE/$fwdir"
     ( cd "$FW_STAGE/$fwdir" && find . -print0 | cpio --null -o --format=newc 2>/dev/null ) > "$dir/initramfs-$fwdir.cpio"

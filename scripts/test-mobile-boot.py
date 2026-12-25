@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Start the phone image (scripts/build-mobile.sh) in QEMU as an ARM machine
+and check that NexaOS's desktop comes up; saves screenshots of the screen.
+
+Usage: python3 scripts/test-mobile-boot.py [IMAGE.qcow2] [--shots DIR] [--run 'shell command'] [--keep SECONDS]
+--run also runs that command as root and prints its output; --keep leaves the
+machine running (monitor and serial sockets are printed). Changes made by the
+run are thrown away. Emulated on a PC it takes about ten minutes.
+"""
+import os
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from importlib import import_module  # noqa: E402
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+live = import_module("test-live-boot")
+LIMIT = int(os.environ.get("NEXA_TEST_LIMIT", "1500"))
+
+# name, command, what its output has to match
+CHECKS = [
+    ("processor", "uname -m", r"^aarch64$"),
+    ("desktop", "pgrep -u user -x sway | wc -l", r"^1$"),
+    ("bar", "pgrep -u user -x waybar | wc -l", r"^[1-9]"),
+    ("Orbit", "pgrep -u user -x nexa-orbit | wc -l", r"^[1-9]"),
+    ("notifications", "pgrep -u user -x nexa-signald | wc -l", r"^[1-9]"),
+    ("lock screen", "pgrep -u user -x nexa-locker | wc -l", r"^1$"),
+    ("system broker", "su user -c 'nexa-brokerd call set_timezone \"{\\\"zone\\\":\\\"Africa/Accra\\\"}\"'", r'"ok":\s*true'),
+    ("broker says no to others", "su nexa-mind -s /bin/sh -c 'nexa-brokerd call set_brightness {}'", r"only administrators"),
+    ("app sandbox", "dmesg | grep -ci 'landlock: Up and running'", r"^1$"),
+    ("firewall", "nft list ruleset | grep -c 'policy drop'", r"^[1-9]"),
+    ("network", "ip -4 addr show | grep -c 'inet 10.0.2'", r"^1$"),
+    ("memory swap", "grep -c zram /proc/swaps", r"^1$"),
+    ("failed services", "rc-status --crashed 2>/dev/null | wc -l", r"^0$"),
+]
+
+
+class Machine:
+    def __init__(self, image):
+        self.work = tempfile.mkdtemp(prefix="nexa-mobile-")
+        self.mon_path, self.ser_path = (os.path.join(self.work, n) for n in ("mon.sock", "ser.sock"))
+        self.err = os.path.join(self.work, "qemu.err")
+        self.proc = subprocess.Popen(
+            ["sh", os.path.join(REPO, "scripts", "run-mobile.sh"), image, "-snapshot", "-display", "none",
+             "-serial", f"unix:{self.ser_path},server,nowait", "-monitor", f"unix:{self.mon_path},server,nowait"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=open(self.err, "w"))
+        self.mon, self.ser = self.connect(self.mon_path), self.connect(self.ser_path)
+        self.ser.settimeout(0.5)
+        self.buf = b""
+        self.started = time.time()
+        self.n = 0
+
+    def connect(self, path):
+        for _ in range(100):
+            sock = socket.socket(socket.AF_UNIX)
+            try:
+                sock.connect(path)
+                return sock
+            except OSError:
+                sock.close()
+                if self.proc.poll() is not None:
+                    raise SystemExit("QEMU ended: " + open(self.err).read().strip())
+                time.sleep(0.1)
+        raise SystemExit(f"QEMU never opened {path}")
+
+    def wait(self, pattern, seconds):
+        end = time.time() + seconds
+        while time.time() < end:
+            if re.search(pattern, self.buf):
+                return True
+            try:
+                self.buf += self.ser.recv(65536)
+            except socket.timeout:
+                if self.proc.poll() is not None:
+                    raise SystemExit("QEMU ended: " + open(self.err).read().strip())
+        return False
+
+    def run(self, command, seconds=120):
+        """A root shell command's output (None: it never finished)."""
+        self.n += 1
+        a, b = f"<<{self.n}", f"{self.n}>>"
+        self.buf = b""
+        # The markers are split in what is typed, so the echo can't match.
+        self.ser.sendall(f"echo '<''<{self.n}'; {command}; echo '{self.n}>''>'\n".encode())
+        if not self.wait(re.escape(b).encode() + rb"\r?\n", seconds):
+            return None
+        text = self.buf.decode(errors="replace").replace("\r", "")
+        return text.split(a + "\n", 1)[-1].rsplit(b, 1)[0].strip()
+
+    def shot(self, path):
+        ppm = os.path.join(self.work, "screen.ppm")
+        self.mon.sendall(f"screendump {ppm}\n".encode())
+        time.sleep(2)
+        live.ppm_to_png(ppm, path, half=False)
+
+    def key(self, name):
+        self.mon.sendall(f"sendkey {name}\n".encode())
+
+
+def option(argv, name, default=None):
+    return argv[argv.index(name) + 1] if name in argv else default
+
+
+def main(argv):
+    images = [a for a in argv if a.endswith(".qcow2")]
+    image = images[0] if images else os.path.join(REPO, "dist", "mobile", f"NexaOS-Mobile-{live.project_version()}.qcow2")
+    shots = option(argv, "--shots", os.path.join(REPO, "dist", "mobile"))
+    os.makedirs(shots, exist_ok=True)
+    vm = Machine(image)
+    failed = 0
+    try:
+        print(f"monitor {vm.mon_path}\nserial  {vm.ser_path}", flush=True)
+        if not vm.wait(rb"login:", LIMIT):
+            vm.shot(os.path.join(shots, "failed.png"))
+            print(f"FAIL: no login prompt after {LIMIT} s; the end of the serial port:\n" + vm.buf[-2500:].decode(errors="replace"))
+            return 1
+        print(f"login prompt after {time.time() - vm.started:.0f} s", flush=True)
+        vm.ser.sendall(b"root\n")
+        vm.wait(rb"# $", 60)
+        # The desktop, then its lock screen
+        up = vm.run(f"for i in $(seq {LIMIT // 2}); do pgrep -u user -x nexa-orbit >/dev/null && break; sleep 2; done; "
+                    "sleep 20; cut -d. -f1 /proc/uptime", LIMIT)
+        print(f"desktop after {up} s" if up else "FAIL: no desktop", flush=True)
+        vm.shot(os.path.join(shots, "lock.png"))
+        for name, command, want in CHECKS:
+            got = vm.run(command)
+            ok = got is not None and re.search(want, got, re.M)
+            failed += not ok
+            print(f"{'ok  ' if ok else 'FAIL'} {name}" + ("" if ok else f": {got!r}, wanted {want}"), flush=True)
+        # The demo account has no password: Enter unlocks.
+        vm.key("ret")
+        left = vm.run("for i in $(seq 60); do pgrep -x nexa-locker >/dev/null || break; sleep 1; done; pgrep -x nexa-locker | wc -l", 200)
+        ok = left == "0"
+        failed += not ok
+        print(f"{'ok  ' if ok else 'FAIL'} Enter unlocks the screen", flush=True)
+        time.sleep(15)
+        vm.shot(os.path.join(shots, "desktop.png"))
+        print(f"screenshots: {shots}/lock.png, desktop.png")
+        extra = option(argv, "--run")
+        if extra:
+            print("--- --run output\n" + str(vm.run(extra, 600)), flush=True)
+        if "--keep" in argv:
+            time.sleep(int(option(argv, "--keep")))
+        print("all checks passed" if not failed else f"{failed} failed")
+        return 1 if failed else 0
+    finally:
+        vm.proc.terminate()
+        vm.proc.wait()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

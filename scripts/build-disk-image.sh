@@ -17,6 +17,7 @@ apk info -e e2fsprogs >/dev/null || apk add --no-cache e2fsprogs >/dev/null  # i
 # mounted CD) has no copy of its own boot files anywhere on disk, and the
 # installer (nexa-setup) has nothing to copy onto the target machine's /boot.
 DIST_DIR=$(dirname "$IMG")
+if [ "${NEXA_KERNEL:-own}" = own ]; then
 mkdir -p "$ROOTFS_DIR/boot"
 cp "$DIST_DIR/bzImage" "$ROOTFS_DIR/boot/vmlinuz"
 cp "$DIST_DIR/initramfs.cpio.gz" "$ROOTFS_DIR/boot/initramfs.cpio.gz"
@@ -36,6 +37,7 @@ mkdir -p "$ROOTFS_DIR/lib/modules"
 cp -a "$DIST_DIR/modules/lib/modules/$kver" "$ROOTFS_DIR/lib/modules/"
 chroot "$ROOTFS_DIR" /sbin/depmod -a "$kver"
 echo "[OK] kernel modules: $kver, $(find "$ROOTFS_DIR/lib/modules/$kver" -name '*.ko*' | wc -l) modules"
+fi  # else a packaged kernel, already in the rootfs (scripts/build-mobile.sh)
 
 # rootfs/ is extracted and staged mostly by the host user, so most of it shows
 # up here as uid/gid 1000 -- the same ids as the desktop "user" account, and

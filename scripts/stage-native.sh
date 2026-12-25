@@ -6,14 +6,15 @@
 set -eu
 rootfs=${1:-rootfs}
 base=${NEXAOS_BASE:-/home/nexa/NexaOS}
-for bin in "$base"/build/native/*; do
+out=${NEXA_OUT:-build}  # scripts/arch.sh
+for bin in "$base/$out"/native/*; do
     [ -f "$bin" ] || continue
     install -D -m 0755 "$bin" "$rootfs/usr/local/bin/$(basename "$bin")"
     echo "staged $(basename "$bin")"
 done
 # Shared libraries: the Hyprland plugin (tools-cpp/nexa-hypr), loaded by
 # nexa-hypr-plugin once Hyprland is up.
-for lib in "$base"/build/native-lib/*.so; do
+for lib in "$base/$out"/native-lib/*.so; do
     [ -f "$lib" ] || continue
     install -D -m 0644 "$lib" "$rootfs/usr/local/lib/nexa/$(basename "$lib")"
     echo "staged $(basename "$lib")"

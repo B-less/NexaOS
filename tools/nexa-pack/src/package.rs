@@ -197,7 +197,8 @@ pub fn extract(v: &Verified, dest: &Path) -> Result<(), String> {
 }
 
 const fn libc_o_nofollow() -> i32 {
-    0o400000 // O_NOFOLLOW on Linux x86_64
+    // O_NOFOLLOW isn't the same number on every processor
+    if cfg!(target_arch = "aarch64") { 0o100000 } else { 0o400000 }
 }
 
 #[cfg(test)]

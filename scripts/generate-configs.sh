@@ -863,6 +863,8 @@ depend() {
 
 start() {
     ebegin "Enabling zram swap"
+    # A module in packaged kernels (phones), built into NexaOS's own
+    [ -e /sys/block/zram0 ] || modprobe -q zram num_devices=1 2>/dev/null
     if [ ! -e /sys/block/zram0 ]; then
         eend 1 "no zram device"
         return 1
@@ -1133,6 +1135,8 @@ BOOTSPLASH_EOF
 tty2::respawn:/sbin/getty 38400 tty2
 ttyS0::respawn:/sbin/getty -L ttyS0 115200 vt100
 INITTAB_EOF
+    # ARM's first serial port has another name.
+    if [ "${NEXA_ARCH:-x86_64}" = aarch64 ]; then sed -i "s/ttyS0/ttyAMA0/g" "$MNT_DIR/etc/inittab"; fi
 
     echo "[*] Generating Sway configuration..."
     mkdir -p "$MNT_DIR/etc/sway" "$MNT_DIR/home/user/.config/sway/config.d"

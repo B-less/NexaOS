@@ -96,11 +96,15 @@ fn handled_fs(abi: i64) -> u64 {
 /// (Wayland/D-Bus/PipeWire) and TCP-socket creation alone, so it only ever
 /// stops datagram/raw INET sockets. `no_new_privs` (set in `restrict` before
 /// this runs) is required for an unprivileged seccomp filter.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 fn block_inet_datagram_sockets() -> io::Result<()> {
     use libc::{sock_filter, sock_fprog};
-    const AUDIT_ARCH_X86_64: u32 = 0xC000_003E;
-    const NR_SOCKET: u32 = 41; // __NR_socket on x86_64
+    // The processor as the kernel names it, and its number for socket().
+    #[cfg(target_arch = "x86_64")]
+    const AUDIT_ARCH: u32 = 0xC000_003E;
+    #[cfg(target_arch = "aarch64")]
+    const AUDIT_ARCH: u32 = 0xC000_00B7;
+    const NR_SOCKET: u32 = libc::SYS_socket as u32;
     const SECCOMP_MODE_FILTER: libc::c_ulong = 2;
     const RET_ALLOW: u32 = 0x7fff_0000;
     const RET_ERRNO_EACCES: u32 = 0x0005_0000 | (libc::EACCES as u32 & 0xffff);
@@ -116,7 +120,9 @@ fn block_inet_datagram_sockets() -> io::Result<()> {
     // Jump targets: instruction 11 = ALLOW, 12 = DENY (offsets are relative).
     let prog = [
         /* 0 */ ld(OFF_ARCH),
-        /* 1 */ jeq(AUDIT_ARCH_X86_64, 0, 9), // other arch -> ALLOW
+        // Another processor mode (32-bit programs, where the kernel runs them;
+        // phones' kernels do) has other numbers: refuse, or it's a way around.
+        /* 1 */ jeq(AUDIT_ARCH, 0, 10), // other arch -> DENY
         /* 2 */ ld(OFF_NR),
         /* 3 */ jeq(NR_SOCKET, 0, 7), // not socket() -> ALLOW
         /* 4 */ ld(OFF_DOMAIN),
@@ -140,10 +146,10 @@ fn block_inet_datagram_sockets() -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(not(target_arch = "x86_64"))]
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
 fn block_inet_datagram_sockets() -> io::Result<()> {
-    // The BPF program above is x86_64-specific; NexaOS ships x86_64 only.
-    Ok(())
+    // Never let an app run without this rule because nobody ported it.
+    Err(io::Error::new(io::ErrorKind::Unsupported, "no network filter for this processor"))
 }
 
 /// Apply the rules to this process and its future children. Returns the

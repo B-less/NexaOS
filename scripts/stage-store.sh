@@ -23,8 +23,8 @@ printf '%s\n' \
 chmod +x "$rootfs/usr/local/bin/nexa-store-app"
 
 rm -rf "$rootfs/usr/share/nexa-store/repo"
-if [ -f "$base/build/store-repo/index.json" ]; then
-    cp -a "$base/build/store-repo" "$rootfs/usr/share/nexa-store/repo"
+if [ -f "$base/${NEXA_OUT:-build}/store-repo/index.json" ]; then
+    cp -a "$base/${NEXA_OUT:-build}/store-repo" "$rootfs/usr/share/nexa-store/repo"
     chmod -R a+rX "$rootfs/usr/share/nexa-store/repo"
 else
     echo "warning: no build/store-repo (run make nexa-apps): the Store starts empty"

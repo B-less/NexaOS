@@ -1,0 +1,65 @@
+name: Build phone image
+
+# NexaOS for phones (aarch64) as a disk image for QEMU: docs/MOBILE_PLAN.md,
+# phase P0. Built on GitHub's ARM runners, so nothing is emulated; then it is
+# started in QEMU and checked, with screenshots in the artifact.
+
+on:
+  push:
+    branches: [claude/gpu-drivers-9a1hjs]
+    paths:
+      - '.github/workflows/build-mobile.yml'
+      - 'scripts/build-mobile*.sh'
+      - 'scripts/mobile/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-mobile-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    name: Phone image (aarch64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free up disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost || true
+          df -h /
+
+      - name: Cache cargo downloads
+        uses: actions/cache@v4
+        with:
+          path: /var/tmp/nexa-cargo
+          key: mobile-cargo-${{ hashFiles('tools/Cargo.lock') }}
+          restore-keys: mobile-cargo-
+
+      - name: Build
+        run: sudo sh scripts/build-mobile.sh
+
+      - name: Start it in QEMU and check it
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends qemu-system-arm qemu-efi-aarch64 ipxe-qemu
+          sudo python3 scripts/test-mobile-boot.py
+
+      - name: Collect
+        if: always()
+        run: |
+          sudo chown -R "$(id -u)" dist/mobile || true
+          cp scripts/mobile/start-nexaos-mobile.bat dist/mobile/ || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: NexaOS-Mobile
+          path: dist/mobile/
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
