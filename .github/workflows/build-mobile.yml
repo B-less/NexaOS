@@ -21,13 +21,25 @@ on:
       - 'tools-c/nexa-locker/phone.h'
       - 'common/nexa_common/phone*.py'
       - 'settings-app/nexa_settings/phone_pages.py'
+      - 'scripts/mobile-disk.sh'
+      - 'tools/nexa-update/**'
   workflow_dispatch:
+  # "Build ISO" with the phone chosen (docs/UPDATES.md)
+  workflow_call:
+    inputs:
+      publish:
+        type: boolean
+        default: false
+      notes:
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 concurrency:
-  group: build-mobile-${{ github.ref }}
+  # A push never stops an update that is being published.
+  group: build-mobile-${{ github.ref }}${{ inputs.publish && '-publish' || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -49,6 +61,37 @@ jobs:
           path: /var/tmp/nexa-cargo
           key: mobile-cargo-${{ hashFiles('tools/Cargo.lock') }}
           restore-keys: mobile-cargo-
+
+      # As for the PC (build-iso.yml). The number is the time, so that builds
+      # started by a push and by "Build ISO" are in one order.
+      - name: Build number and update key
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -eu
+          mkdir -p build/update
+          version=$(sed -n 's/^PROJECT_VERSION=//p' build.conf)
+          printf '{"version": "%s", "build": %s, "commit": "%s"}\n' "$version" "$(date -u +%y%m%d%H%M)" "$GITHUB_SHA" \
+            > build/update/build.json
+          cat build/update/build.json
+          if [ -n "$UPDATE_SIGNING_KEY" ]; then
+            umask 077
+            key=$(mktemp)
+            printf '%s\n' "$UPDATE_SIGNING_KEY" | tr -d '\r' > "$key"
+            ssh-keygen -y -P "" -f "$key" > build/update/update-key.pub
+            rm -f "$key"
+            chmod 644 build/update/update-key.pub
+            if [ -f assets/update-key.pub ] && \
+               [ "$(cut -d' ' -f1,2 assets/update-key.pub)" != "$(cut -d' ' -f1,2 build/update/update-key.pub)" ]; then
+              echo "::error::UPDATE_SIGNING_KEY doesn't match assets/update-key.pub"; exit 1
+            fi
+            echo "This image installs updates signed with the key."
+          elif [ "$PUBLISH" = true ]; then
+            echo "::error::Publishing needs the UPDATE_SIGNING_KEY secret (docs/UPDATES.md)"; exit 1
+          else
+            echo "::warning::No UPDATE_SIGNING_KEY secret: this image can't update itself"
+          fi
 
       - name: Build
         run: sudo sh scripts/build-mobile.sh
@@ -73,3 +116,73 @@ jobs:
           compression-level: 0
           retention-days: 14
           if-no-files-found: error
+
+      - name: Describe the update
+        if: inputs.publish
+        env:
+          NOTES: ${{ inputs.notes }}
+        run: |
+          set -eu
+          sudo chown -R "$(id -u)" build/aarch64/NexaOS-Mobile.iso
+          version=$(sed -n 's/^PROJECT_VERSION=//p' build.conf)
+          build=$(sed -n 's/.*"build": *\([0-9]*\).*/\1/p' build/update/build.json)
+          mkdir -p release
+          xz -T0 -6 -c build/aarch64/NexaOS-Mobile.iso > "release/NexaOS-Mobile-$version.iso.xz"
+          build/aarch64/native/nexa-update release --for phone --version "$version" --build "$build" \
+            --date "$(date -u +%F)" --tag "phone-v$version-build.$build" --notes "$NOTES" \
+            --iso build/aarch64/NexaOS-Mobile.iso --xz "release/NexaOS-Mobile-$version.iso.xz" > release/manifest.json
+          cat release/manifest.json
+
+      - uses: actions/upload-artifact@v4
+        if: inputs.publish
+        with:
+          name: phone-update
+          path: release/
+          compression-level: 0
+          retention-days: 3
+
+  publish:
+    name: Sign and publish the phone update
+    needs: image
+    if: inputs.publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: phone-update
+          path: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: NexaOS-Mobile
+          path: image
+
+      # The release itself, then its description where installed phones look:
+      # the release named "phone". Neither becomes the repository's "latest":
+      # that is the PC's.
+      - name: Sign and release
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          set -eu
+          umask 077
+          key=$(mktemp)
+          printf '%s\n' "$UPDATE_SIGNING_KEY" | tr -d '\r' > "$key"
+          ssh-keygen -q -Y sign -f "$key" -n nexaos-update release/manifest.json
+          # Check it the way NexaOS will before anything is published.
+          printf 'nexaos-update namespaces="nexaos-update" %s\n' "$(ssh-keygen -y -P "" -f "$key" | cut -d' ' -f1,2)" > signers
+          rm -f "$key"
+          ssh-keygen -Y verify -f signers -I nexaos-update -n nexaos-update \
+            -s release/manifest.json.sig < release/manifest.json
+          tag=$(python3 -c 'import json; print(json.load(open("release/manifest.json"))["tag"])')
+          (cd image && zip -0 -q -r "../NexaOS-Mobile.zip" NexaOS-Mobile-*.qcow2 SHA256SUMS start-nexaos-mobile.bat run-mobile.sh README.txt)
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+            --title "NexaOS for phones ${tag#phone-v}" --notes "${NOTES:-NexaOS update}" \
+            release/*.iso.xz release/manifest.json release/manifest.json.sig NexaOS-Mobile.zip
+          gh release view phone --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create phone --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false --prerelease \
+              --title "Newest NexaOS for phones" --notes "Phones look here for updates. Don't delete it."
+          gh release upload phone --repo "$GITHUB_REPOSITORY" --clobber release/manifest.json release/manifest.json.sig

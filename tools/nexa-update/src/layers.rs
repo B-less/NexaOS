@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 /// Settings people change, copied from the old layer if they changed them.
 pub const CARRY: &[&str] = &[
     "etc/hostname", "etc/hosts", "etc/timezone", "etc/localtime", "etc/adjtime", "etc/conf.d/hwclock",
-    "etc/nexa-ai", "etc/nexa/keys", "etc/wireguard", "var/lib/iwd", "var/lib/bluetooth", "root",
+    "etc/nexa-ai", "etc/nexa/keys", "etc/nexa/login-required", "etc/wireguard", "var/lib/iwd", "var/lib/bluetooth", "root",
 ];
 
 /// Choose (and make) the layer for image `id`; returns its folder.

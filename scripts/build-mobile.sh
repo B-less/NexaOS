@@ -10,7 +10,8 @@
 #   (packages needs nothing from tools: they can run side by side)
 #
 # Output: dist/mobile/NexaOS-Mobile-<version>.qcow2, a GPT disk that any UEFI
-# firmware for aarch64 starts. scripts/run-mobile.sh starts it.
+# firmware for aarch64 starts (scripts/run-mobile.sh starts it), and
+# build/aarch64/NexaOS-Mobile.iso, the system in it, as updates carry it.
 set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo"
@@ -47,10 +48,10 @@ case $(uname -m) in
     aarch64|arm64) own=linux/arm64 own_base=$base ;;
     *) own=linux/amd64 own_base=alpine:$alpine ;;
 esac
-builder=nexa-mobile-build:$alpine
+builder=nexa-mobile-disk:$alpine
 own() {
     docker image inspect "$builder" >/dev/null 2>&1 ||
-        printf 'FROM %s\nRUN apk add --no-cache bash coreutils cpio e2fsprogs dosfstools mtools sfdisk qemu-img findutils rsvg-convert\n' "$own_base" \
+        printf 'FROM %s\nRUN apk add --no-cache bash coreutils cpio e2fsprogs dosfstools mtools sfdisk xorriso qemu-img findutils rsvg-convert\n' "$own_base" \
             | docker build -q --platform "$own" -t "$builder" - >/dev/null
     run --platform "$own" "$builder" "$@"
 }
@@ -92,16 +93,20 @@ step_image() {
     # GRUB for ARM comes from Alpine's ARM packages.
     run "$base" sh -euc "
         apk add -q --no-cache grub grub-efi
+        # The file systems it may look for: without this list it complains about
+        # every one that isn't in it.
+        printf '%s\n' ext2 fat iso9660 > /tmp/fs.lst
+        cp /tmp/fs.lst /usr/lib/grub/arm64-efi/fs.lst
         grub-mkstandalone -O arm64-efi -o $out/BOOTAA64.EFI --locales= --fonts= --themes= \
-            --modules='part_gpt fat search search_fs_file' \
-            --install-modules='part_gpt fat search search_fs_file configfile linux normal echo sleep test reboot halt' \
+            --modules='part_gpt fat iso9660 search search_fs_file' \
+            --install-modules='part_gpt fat iso9660 ext2 loopback regexp loadenv search search_fs_file configfile linux normal echo sleep test reboot halt' \
             boot/grub/grub.cfg=scripts/mobile/grub-start.cfg"
     mkdir -p dist/mobile
     # What the kernel needs before the disk is open; the rest loads by itself.
     own bash -euc "
         kver=\$(ls $root/lib/modules)
         chroot $root /sbin/depmod -a \"\$kver\"
-        INITRAMFS_MODULES='virtio_blk virtio_gpu ext4' bash scripts/build-initramfs.sh $root $out/initramfs.cpio.gz
+        INITRAMFS_MODULES='virtio_blk virtio_gpu ext4 isofs loop overlay' bash scripts/build-initramfs.sh $root $out/initramfs.cpio.gz
         cp $root/boot/vmlinuz-virt $out/vmlinuz
         NEXA_KERNEL=packaged sh scripts/build-mobile-image.sh $root $out dist/mobile/NexaOS-Mobile-$version.qcow2"
     (cd dist/mobile && sha256sum "NexaOS-Mobile-$version.qcow2" > SHA256SUMS && ls -lh)

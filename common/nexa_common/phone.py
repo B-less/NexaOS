@@ -812,11 +812,16 @@ def _writing(win):
     """What a phone does around its text fields, for one window."""
     if getattr(win, "_nexa_writing", None):
         return
-    win._nexa_writing = state = {"high": 0, "seen": set(), "opened": False}
+    win._nexa_writing = state = {"high": 0, "seen": set(), "used": False}
 
     def focused(*_a):
         w = _field(win)
         if w is None:
+            return
+        # An app opens to be looked at: its first field waits for a tap (or
+        # for somebody typing on a real keyboard).
+        if not state["used"] and not win.get_modal() and not win.get_transient_for():
+            GLib.idle_add(lambda: not state["used"] and stop_writing(win) and False)
             return
         GLib.idle_add(_show_field, win)
         if w not in state["seen"]:
@@ -840,23 +845,26 @@ def _writing(win):
             GLib.idle_add(_show_field, win)
         state["high"] = high
 
-    def opened(*_a):
-        # An app opens to be looked at: its first field waits for a tap.
-        if not state["opened"] and not win.get_modal() and not win.get_transient_for():
-            GLib.idle_add(stop_writing, win)
-        state["opened"] = True
+    def used(*_a):
+        state["used"] = True
+        return False
     if GTK4:
         g = Gtk.GestureClick()
         win.add_controller(g)
+        k = Gtk.EventControllerKey()
+        k.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        k.connect("key-pressed", used)
+        win.add_controller(k)
         win.connect("notify::focus-widget", focused)
         win.connect("realize", lambda w: w.get_surface().connect("layout", lambda _s, _w, h: lower(h)))
     else:
         g = win._nexa_tap = Gtk.GestureMultiPress.new(win)
+        win.connect("key-press-event", used)
         win.connect_after("set-focus", focused)
         win.connect("size-allocate", lambda _w, a: lower(a.height))
     g.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+    g.connect("pressed", used)
     g.connect("released", tapped)
-    win.connect("map", opened)
 
 
 # ---- making room --------------------------------------------------------------

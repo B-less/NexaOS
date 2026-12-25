@@ -164,6 +164,11 @@ starts it on Windows.
 - **Kernel:** Alpine's `linux-virt`, only for QEMU. Phones get
   postmarketOS's kernel for their model (P1).
 - **Packages:** build.conf's lists, minus `MOBILE_PACKAGES_DROP`.
+- **The disk** (`scripts/mobile-disk.sh`) is GRUB, a NexaOS that is never
+  written to, and a partition for files and settings, which grows to 10 GB.
+  The same as a PC started from the installer's disk, so updates work the same
+  way: a signed download, kept beside the one that works, and back to that by
+  itself when it doesn't start (docs/UPDATES.md, "Phones").
 - **Security that was only on PCs now works on ARM too:** the filter that
   keeps apps without the network permission from opening UDP and raw sockets
   (tools/nexa-sys/src/sandbox.rs). On a processor it wasn't written for, apps

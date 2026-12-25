@@ -132,6 +132,7 @@ static struct {
     int typing, typing_id;               /* a text field of an app has the cursor (typing.c) */
     GPid kbd_pid;
     int kbd_starts;
+    guint kbd_again, kbd_said;
     guint anim_id;
     double anim_at;
     int ev_fd;
@@ -536,11 +537,30 @@ static int empty_workspace(void)
     return free_workspace(used, V.nwin);
 }
 
+/* Show and hide are two signals, and when wvkbd is slow to look, both are
+ * waiting: the kernel then hands over "hide" first whatever came first, and
+ * the keyboard stays. So say it again a little later (it ignores what it has
+ * already done). */
+static void keyboard_say(void)
+{
+    if (V.kbd_pid > 0) kill(V.kbd_pid, V.keyboard ? SIGUSR2 : SIGUSR1);  /* show, hide */
+}
+static gboolean keyboard_again(gpointer d)
+{
+    static const guint after[] = {700, 2000, 5000};
+    keyboard_say();
+    V.kbd_said++;
+    V.kbd_again = V.kbd_said < G_N_ELEMENTS(after) ? g_timeout_add(after[V.kbd_said], keyboard_again, NULL) : 0;
+    return G_SOURCE_REMOVE;
+}
 static void keyboard(int on)
 {
     if (on == V.keyboard) return;
     V.keyboard = on;
-    if (V.kbd_pid > 0) kill(V.kbd_pid, on ? SIGUSR2 : SIGUSR1);  /* show, hide */
+    keyboard_say();
+    if (V.kbd_again) g_source_remove(V.kbd_again);
+    V.kbd_said = 0;
+    V.kbd_again = g_timeout_add(250, keyboard_again, NULL);
     write_state();
 }
 

@@ -37,6 +37,8 @@ CHECKS = [
     ("app sandbox", "dmesg | grep -ci 'landlock: Up and running'", r"^1$"),
     ("firewall", "nft list ruleset | grep -c 'policy drop'", r"^[1-9]"),
     ("network", "ip -4 addr show | grep -c 'inet 10.0.2'", r"^1$"),
+    ("files are saved", "grep -c ' /mnt/nexa-persist ext4 rw' /proc/mounts", r"^1$"),
+    ("updates can be installed", "nexa-update check", r'"blocked":\s*null'),
     ("memory swap", "grep -c zram /proc/swaps", r"^1$"),
     # Bluetooth can't run here: Alpine's kernel for virtual machines has none.
     ("failed services", "rc-status --crashed 2>/dev/null | grep -vc bluetooth", r"^0$"),

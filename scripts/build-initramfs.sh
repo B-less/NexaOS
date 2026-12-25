@@ -382,9 +382,14 @@ if [ -n "$LIVE_DEV" ] && [ -f /mnt/cdrom/nexa.img ]; then
     # stick (made by Settings > System, see nexa_common/persist.py) keeps
     # changes instead of RAM, and NexaOS updates (tools/nexa-update).
     PERSIST_DEV=
+    # The disk of the medium, which may itself be one of its partitions (a
+    # phone's; a stick made in ISO mode).
+    LIVE_DISK=$LIVE_DEV
+    [ -e "/sys/class/block/$LIVE_DEV/partition" ] && \
+        LIVE_DISK=$(basename "$(dirname "$(readlink -f "/sys/class/block/$LIVE_DEV")")")
     for P in /sys/class/block/*; do
         [ -e "$P/partition" ] || continue
-        [ "$(basename "$(dirname "$(readlink -f "$P")")")" = "$LIVE_DEV" ] || continue
+        [ "$(basename "$(dirname "$(readlink -f "$P")")")" = "$LIVE_DISK" ] || continue
         N=$(basename "$P")
         ensure_block_node "$N"
         if /bin/busybox blkid "/dev/$N" 2>/dev/null | grep -q 'LABEL="NEXA_PERSIST"'; then

@@ -43,16 +43,30 @@ struct Places {
     run: PathBuf,
     cmdline: PathBuf,
     efi: PathBuf,
+    /// Whose releases this system takes: "pc" or "phone".
+    device: &'static str,
     installed: PathBuf,
     reinstall: PathBuf,
+}
+
+/// Where the newest release's description is. GitHub's "latest" is the PC's;
+/// the phone's is kept in a release of its own, named "phone".
+const PC_URL: &str = "https://github.com/B-less/NexaOS/releases/latest/download/";
+const PHONE_URL: &str = "https://github.com/B-less/NexaOS/releases/download/phone/";
+
+/// The folder with the release `tag` itself, next to that of its description.
+fn release_url(url: &str, tag: &str) -> String {
+    let there = format!("/releases/download/{tag}/");
+    url.replace("/releases/latest/download/", &there).replace("/releases/download/phone/", &there)
 }
 
 impl Places {
     fn new() -> Places {
         let p = |var: &str, or: &str| PathBuf::from(std::env::var(var).unwrap_or_else(|_| or.into()));
+        let phone = p("NEXA_UPDATE_PHONE", "/etc/nexa/phone").exists();
         Places {
-            url: std::env::var("NEXA_UPDATE_URL")
-                .unwrap_or_else(|_| "https://github.com/B-less/NexaOS/releases/latest/download/".into()),
+            url: std::env::var("NEXA_UPDATE_URL").unwrap_or_else(|_| if phone { PHONE_URL } else { PC_URL }.into()),
+            device: if phone { "phone" } else { "pc" },
             keys: p("NEXA_UPDATE_KEYS", "/usr/share/nexaos/update-keys/allowed_signers"),
             build: p("NEXA_UPDATE_BUILD", "/etc/nexaos-build"),
             persist: p("NEXA_UPDATE_PERSIST", "/mnt/nexa-persist"),
@@ -118,10 +132,14 @@ struct Manifest {
     xz_sha: String,
 }
 
-fn parse_manifest(data: &[u8]) -> Result<Manifest, String> {
+fn parse_manifest(data: &[u8], device: &str) -> Result<Manifest, String> {
     let v: Value = serde_json::from_slice(data).map_err(|_| "the release's description is damaged".to_string())?;
     if v["format"].as_u64() != Some(1) {
         return Err("this release needs a newer updater; write it with the NexaOS installer".into());
+    }
+    // Phones and PCs trust the same key: never start the other one's system.
+    if v["for"].as_str().unwrap_or("pc") != device {
+        return Err("this release is for another kind of device, so it was not used".into());
     }
     let text = |x: &Value| x.as_str().unwrap_or("").to_string();
     let sha = |x: &Value| Some(text(x)).filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()));
@@ -196,7 +214,7 @@ fn latest(places: &Places) -> Result<Manifest, String> {
         }
         let data = fs::read(&manifest).map_err(|e| e.to_string())?;
         verify(&places.keys, &data, &sig)?;
-        parse_manifest(&data)
+        parse_manifest(&data, places.device)
     })();
     let _ = fs::remove_dir_all(&tmp);
     result
@@ -385,7 +403,7 @@ fn download(places: &Places) -> Result<Value, String> {
         return Err(format!("Not enough room: the update needs {:.1} GB and {:.1} GB is free.", gb(need), gb(free)));
     }
 
-    let base = places.url.replace("/releases/latest/download/", &format!("/releases/download/{}/", m.tag));
+    let base = release_url(&places.url, &m.tag);
     if have < m.xz_size {
         // Resumes a part already there; gives up after two silent minutes.
         let get = curl(&format!("{base}{}", m.xz_name), &part, &["-C", "-", "--speed-limit", "1", "--speed-time", "120"]);
@@ -477,8 +495,10 @@ fn release(args: &[String]) -> Result<Value, String> {
     let (iso, xz) = (PathBuf::from(get("--iso")?), PathBuf::from(get("--xz")?));
     let (iso_size, iso_sha) = hash_file(&iso)?;
     let (xz_size, xz_sha) = hash_file(&xz)?;
+    let device = get("--for").unwrap_or_else(|_| "pc".into());
     let v = json!({
         "format": 1,
+        "for": device,
         "version": get("--version")?,
         "build": get("--build")?.parse::<u64>().map_err(|_| "--build must be a number")?,
         "date": get("--date")?,
@@ -488,7 +508,7 @@ fn release(args: &[String]) -> Result<Value, String> {
         "xz": {"name": xz.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
                "size": xz_size, "sha256": xz_sha},
     });
-    parse_manifest(v.to_string().as_bytes())?;
+    parse_manifest(v.to_string().as_bytes(), &device)?;
     Ok(v)
 }
 
@@ -524,5 +544,28 @@ fn main() {
             eprintln!("{e}");
             std::process::exit(1);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_kind_of_device_takes_only_its_own_releases() {
+        let sha = "a".repeat(64);
+        let m = |kind: &str| format!(
+            "{{\"format\":1{kind},\"version\":\"3.2.0\",\"build\":7,\"tag\":\"t\",\"iso\":{{\"size\":5,\"sha256\":\"{sha}\"}},\
+             \"xz\":{{\"name\":\"a.xz\",\"size\":3,\"sha256\":\"{sha}\"}}}}");
+        let ok = |kind: &str, device: &str| parse_manifest(m(kind).as_bytes(), device).is_ok();
+        assert!(ok("", "pc") && ok(",\"for\":\"pc\"", "pc") && ok(",\"for\":\"phone\"", "phone"));
+        assert!(!ok("", "phone") && !ok(",\"for\":\"pc\"", "phone") && !ok(",\"for\":\"phone\"", "pc"));
+    }
+
+    #[test]
+    fn the_download_is_in_the_release_the_description_names() {
+        assert_eq!(release_url(PC_URL, "v1"), "https://github.com/B-less/NexaOS/releases/download/v1/");
+        assert_eq!(release_url(PHONE_URL, "phone-v1"), "https://github.com/B-less/NexaOS/releases/download/phone-v1/");
+        assert_eq!(release_url("file:///r/", "v1"), "file:///r/");
     }
 }

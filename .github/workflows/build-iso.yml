@@ -21,6 +21,11 @@ on:
     paths: ['.github/workflows/build-iso.yml']
   workflow_dispatch:
     inputs:
+      device:
+        description: "NexaOS for"
+        type: choice
+        options: [pc, phone]
+        default: pc
       publish:
         description: "Publish as an update for installed NexaOS systems"
         type: boolean
@@ -42,8 +47,20 @@ env:
   KERNEL_SHA256: "069b19f9032c4dac8149ae4b6520c35debca0f42a9f6d52ee55ba6ca9b818013"
 
 jobs:
+  phone:
+    name: Phone
+    if: inputs.device == 'phone'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/build-mobile.yml
+    with:
+      publish: ${{ inputs.publish }}
+      notes: ${{ inputs.notes }}
+    secrets: inherit
+
   iso:
     name: Full ISO (kernel + rootfs + disk + iso)
+    if: inputs.device != 'phone'
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
@@ -163,7 +180,7 @@ jobs:
   publish:
     name: Sign and publish the update
     needs: iso
-    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && inputs.device != 'phone'
     runs-on: ubuntu-24.04
     permissions:
       contents: write

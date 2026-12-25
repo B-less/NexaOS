@@ -1,6 +1,6 @@
 #!/bin/sh
-# NexaOS updating itself, for real, in a virtual machine (UEFI, or BIOS with
-# MODE=bios): the real
+# NexaOS updating itself, for real, in a virtual machine (UEFI, BIOS with
+# MODE=bios, or an ARM phone with MODE=phone): the real
 # kernel, initramfs (scripts/build-initramfs.sh), boot menu
 # (scripts/build-iso.sh) and nexa-update, around a tiny stand-in system
 # whose init runs one step per boot:
@@ -12,16 +12,26 @@
 #   6  build 2 stays
 #   7  "start without saving": nothing saved is used
 #   8  a freshly written disk (no saved files): starts, and says what's needed
-# Usage: [MODE=bios] sh scripts/test-update-boot.sh [workdir]
-# Needs dist/bzImage, build/native/nexa-{update,brokerd}, docker, QEMU and OVMF.
+# Usage: [MODE=bios|phone] sh scripts/test-update-boot.sh [workdir]
+# Needs dist/bzImage, build/native/nexa-{update,brokerd}, docker, QEMU and OVMF;
+# for the phone what scripts/build-mobile.sh leaves in build/aarch64.
 set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd)
 W=${1:-$repo/dist/update-boot-test}
 version=$(sed -n 's/^ALPINE_VERSION=//p' "$repo/build.conf")
 image=nexa-build:${version%.*}
 ovmf=${OVMF:-/usr/share/OVMF}
+mode=${MODE:-uefi}
+if [ "$mode" = phone ]; then
+    A=$repo/build/aarch64
+    [ -f "$A/vmlinuz" ] && [ -f "$A/BOOTAA64.EFI" ] && [ -x "$A/native/nexa-update" ] || {
+        echo "needs build/aarch64: sh scripts/build-mobile.sh"; exit 1; }
+    serial=ttyAMA0 steps="1 2 3 4 5 6 7"
+else
+serial=ttyS0 steps="1 2 3 4 5 6 7 8"
 [ -f "$repo/dist/bzImage" ] && [ -x "$repo/build/native/nexa-update" ] || {
     echo "needs dist/bzImage (make kernel) and build/native/nexa-update (sh scripts/build-native.sh)"; exit 1; }
+fi
 rm -rf "$W"; mkdir -p "$W"; W=$(cd "$W" && pwd)
 
 cat > "$W/init" <<'INIT'
@@ -32,14 +42,18 @@ mount -t tmpfs tmpfs /run; mount -t tmpfs tmpfs /tmp
 chmod 666 /dev/null /dev/zero /dev/urandom  # as a device manager would
 mkdir -p /tmp/scn
 mount -o ro /dev/vdb /tmp/scn
-sh /tmp/scn/run.sh > /dev/ttyS0 2>&1
+sh /tmp/scn/run.sh > /dev/SERIAL 2>&1
 sync
 mount -o remount,ro /mnt/nexa-persist 2>/dev/null
 sync
 poweroff -f
 INIT
+sed -i "s/SERIAL/$serial/" "$W/init"
 
 echo "[1/3] two tiny NexaOS images (build 1 and 2) and a signed release..."
+if [ "$mode" = phone ]; then
+    sh "$repo/scripts/test-update-boot-phone.sh" "$W" "$version"
+else
 docker run --rm -v "$repo:/src:ro" -v "$W:/w" "$image" sh -c '
 set -e
 apk add -q bash openssh-keygen xz e2fsprogs >/dev/null
@@ -86,6 +100,7 @@ subprocess.run(["sfdisk", "-q", "-N", "3", "--no-reread", "--no-tell-kernel", di
 subprocess.run(["mke2fs", "-q", "-F", "-t", "ext4", "-L", "NEXA_PERSIST", "-E", f"offset={start * 512}",
                 disk, f"{size // 2}k"], check=True)
 PY
+fi
 
 cat > "$W/common.sh" <<'RUN'
 echo   # the firmware's screen codes share the first line
@@ -94,6 +109,7 @@ echo "R build=$(sed -n 's/.*"build": *\([0-9]*\).*/\1/p' /etc/nexaos-build)"
 echo "R update=$(tr ' ' '\n' </proc/cmdline | sed -n 's/^nexa.update=//p')"
 echo "R hostname=$(cat /etc/hostname)"
 echo "R saved=$(grep -c ' /mnt/nexa-persist ' /proc/mounts)"
+echo "R asks=$(ls /etc/nexa/login-required 2>/dev/null | wc -l)"
 echo "R roothash=$(grep '^root:' /etc/shadow | cut -d: -f2)"
 echo "R state=$(sed -n 's/^nexa_state=//p' /mnt/nexa-persist/nexaos/updates/grubenv 2>/dev/null)"
 echo "R status=$(nexa-update status)"
@@ -101,6 +117,7 @@ RUN
 cat > "$W/step1.sh" <<'RUN'
 echo kofis-pc > /etc/hostname
 sed -i 's|^root:[^:]*:|root:TESTHASH:|' /etc/shadow
+mkdir -p /etc/nexa; : > /etc/nexa/login-required
 echo "R check=$(nexa-update check)"
 echo "R usercheck=$(su kofi -c 'nexa-update check' 2>&1)"
 NEXA_UPDATE_URL=file:///tmp/scn/forged/ nexa-update install 2>&1 | sed 's/^/R forged=/'
@@ -132,17 +149,16 @@ RUN
 echo 'echo "R again=$(nexa-update install 2>&1)"' > "$W/step6.sh"
 
 echo 'echo "R check=$(nexa-update check)"' > "$W/step8.sh"; echo ':' > "$W/step7.sh"
-cp "$W/iso1.iso" "$W/fresh.img"; truncate -s 2G "$W/fresh.img"
+[ "$mode" = phone ] || { cp "$W/iso1.iso" "$W/fresh.img"; truncate -s 2G "$W/fresh.img"; }
 
-mode=${MODE:-uefi}
-echo "[3/3] booting it eight times in $mode mode (no KVM: a few minutes)..."
+echo "[3/3] booting it $(echo "$steps" | wc -w) times in $mode mode (no KVM: a few minutes)..."
 kvm=""; [ -w /dev/kvm ] && kvm="-enable-kvm -cpu host"
 firmware=
 if [ "$mode" = uefi ]; then
     cp "$ovmf/OVMF_VARS_4M.fd" "$W/vars.fd"
     firmware="-drive if=pflash,format=raw,readonly=on,file=$ovmf/OVMF_CODE_4M.fd -drive if=pflash,format=raw,file=$W/vars.fd"
 fi
-for n in ${BOOTS:-1 2 3 4 5 6 7 8}; do
+for n in ${BOOTS:-$steps}; do
     disk=$W/disk.img; direct=
     [ $n = 8 ] && disk=$W/fresh.img
     # The menu's "without saving" entry, started directly.
@@ -151,6 +167,15 @@ for n in ${BOOTS:-1 2 3 4 5 6 7 8}; do
     cp -r "$W/release" "$W/forged" "$W/allowed_signers" "$W/scn/"
     cat "$W/common.sh" "$W/step$n.sh" > "$W/scn/run.sh"
     mke2fs -q -t ext4 -d "$W/scn" "$W/scn.img" 256M
+    if [ "$mode" = phone ]; then
+        timeout 900 qemu-system-aarch64 -M virt -accel tcg,thread=multi -cpu cortex-a76 -m 1024 -smp 2 -display none \
+            -monitor none -no-reboot -serial "file:$W/boot$n.log" -bios "${ARM_UEFI:-/usr/share/qemu-efi-aarch64/QEMU_EFI.fd}" \
+            -drive file="$disk",format=raw,if=none,id=d -device virtio-blk-pci,drive=d \
+            -drive file="$W/scn.img",format=raw,if=none,id=s -device virtio-blk-pci,drive=s -nic none \
+            ${direct:+-kernel "$A/vmlinuz" -initrd "$W/dist1/initramfs.cpio.gz"} \
+            ${direct:+-append "nexa.live nexa.nopersist console=ttyAMA0 quiet"} \
+            >/dev/null 2>&1 || echo "boot $n: qemu ended with $?"
+    else
     timeout 900 qemu-system-x86_64 $kvm -m 2048 -smp 2 -display none -monitor none -no-reboot \
         -serial "file:$W/boot$n.log" \
         $firmware \
@@ -158,12 +183,13 @@ for n in ${BOOTS:-1 2 3 4 5 6 7 8}; do
         ${direct:+-kernel "$W/dist1/bzImage" -initrd "$W/dist1/initramfs.cpio.gz"} \
         ${direct:+-append "nexa.live nexa.nopersist console=ttyS0 quiet"} \
         >/dev/null 2>&1 || echo "boot $n: qemu ended with $?"
+    fi
     grep -a '^R ' "$W/boot$n.log" | tr -d '\r' > "$W/r$n" || true
     echo "  boot $n: $(grep -E '^R (build|update|state)=' "$W/r$n" | sed 's/^R //' | tr '\n' ' ')"
 done
 
 fails=0
-check() { if grep -aqE "$2" "$W/r$1"; then echo "PASS $3"; else echo "FAIL $3"; fails=$((fails + 1)); fi; }
+check() { case " $steps " in *" $1 "*) ;; *) return 0 ;; esac; if grep -aqE "$2" "$W/r$1"; then echo "PASS $3"; else echo "FAIL $3"; fails=$((fails + 1)); fi; }
 check 1 '^R build=1$' "boots the installed NexaOS (build 1)"
 check 1 '^R check=.*"available":true.*"blocked":null' "finds the newer release, nothing in the way"
 check 1 '^R usercheck=.*"available":true.*"blocked":null' "...also when asked as the person at the desktop"
@@ -174,6 +200,7 @@ check 2 '^R build=2$' "the boot menu starts build 2 from inside the update"
 check 2 '^R update=NexaOS-2.iso$' "...with the update's own kernel and system"
 check 2 '^R hostname=kofis-pc$' "the computer's name came along"
 check 2 '^R roothash=TESTHASH$' "the password came along"
+check 2 '^R asks=1$' "...and that the lock screen has to ask for it"
 check 2 '^R state=try1$' "the menu counts the first try"
 check 3 '^R state=try2$' "not confirmed: a second try"
 check 3 '^R build=2$' "...still build 2"

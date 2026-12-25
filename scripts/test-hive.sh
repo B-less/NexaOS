@@ -2,6 +2,7 @@
 # nexa-hive, the phone's home (tools-c/nexa-hive): unit tests, then a
 # 720x1440 headless Sway with a pointer as the finger. Screenshots: OUT_DIR.
 # Usage: sh scripts/test-hive.sh [OUT_DIR]   (default dist/hive-test)
+# PARTS="headless_opening.py" runs one part, SLOW=0.4 gives it 0.4 processors.
 set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd)
 version=$(sed -n 's/^ALPINE_VERSION=//p' "$repo/build.conf")
@@ -26,7 +27,7 @@ mkdir -p "$root/usr/share/applications"
 cp "$repo"/rootfs/usr/share/applications/*.desktop "$root/usr/share/applications/"
 NEXAOS_BASE="$repo" NEXA_ARCH=aarch64 sh "$repo/scripts/stage-phone-apps.sh" "$root" >/dev/null
 part() {
-docker run --rm --cap-add SYS_NICE -v "$repo:/src:ro" -v "$root/usr/share/applications:/desktop:ro" -v "$(cd "$out" && pwd):/out" -e OUT=/out -e T="$1" "nexa-apptest:${version%.*}" sh -c '
+docker run --rm --cap-add SYS_NICE -v "$repo:/src:ro" -v "$root/usr/share/applications:/desktop:ro" -v "$(cd "$out" && pwd):/out" -e OUT=/out -e T="$1" -e ONLY ${SLOW:+--cpus "$SLOW"} "nexa-apptest:${version%.*}" sh -c '
 apk info -e wtype wvkbd | grep -q wvkbd || apk add --no-cache -q wtype wvkbd >/dev/null
 export XDG_RUNTIME_DIR=/tmp/xdg WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 HOME=/root
 mkdir -p $XDG_RUNTIME_DIR /tmp/bin && chmod 700 $XDG_RUNTIME_DIR
@@ -45,10 +46,10 @@ python3 /src/tools-c/nexa-hive/tests/$T
 }
 # Each part in a container of its own, at the same time.
 pids=
-for t in ${PARTS:-headless_hive.py headless_typing.py}; do
+for t in ${PARTS:-headless_hive.py headless_typing.py headless_opening.py}; do
     part "$t" > "$out/$t.log" 2>&1 & pids="$pids $!"
 done
 bad=0
 for p in $pids; do wait "$p" || bad=1; done
-for t in ${PARTS:-headless_hive.py headless_typing.py}; do echo "== $t"; grep -vE "dbus-|SpiRegistry" "$out/$t.log"; done
+for t in ${PARTS:-headless_hive.py headless_typing.py headless_opening.py}; do echo "== $t"; grep -vE "dbus-|SpiRegistry" "$out/$t.log"; done
 exit $bad

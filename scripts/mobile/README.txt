@@ -32,6 +32,7 @@ away. Your PC's own keyboard works too.
 In an app, pull down from the top edge for quick settings.
 
 What you change is kept in the .qcow2 file; to start fresh, unzip it again.
+Settings > Updates installs a newer NexaOS and keeps your files.
 
 In an app: drag anywhere to scroll, drag a row of buttons sideways to see
 the rest, and use the arrow at the top left to go back.

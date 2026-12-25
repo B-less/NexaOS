@@ -31,9 +31,10 @@ Optionally commit the public half (`nexaos-update.pub`) as
 
 ## Publishing an update
 
-GitHub > Actions > Build ISO > Run workflow: pick the branch, tick **Publish
-as an update**, write what's new, Run. About an hour later the release is up
-and installed systems offer it.
+GitHub > Actions > Build ISO > Run workflow: pick the branch and **pc** or
+**phone**, tick **Publish as an update**, write what's new, Run. About an hour
+later (20 minutes for the phone) the release is up and installed systems offer
+it.
 
 ## The first install
 
@@ -48,6 +49,22 @@ It works whether the computer starts NexaOS in UEFI mode or in the old BIOS
 mode, on a disk written with an ISO whose start menu is GRUB in both (it has
 `boot/grub/bios.img`). A stick that Rufus made in ISO mode starts through
 isolinux on BIOS computers, which can't start updates; Settings says so.
+
+## Phones
+
+The same, with these differences:
+
+- The phone image has its saved-files partition from the start: there is
+  nothing to turn on. The first image that can update itself is the first one
+  built after `UPDATE_SIGNING_KEY` was set; use its `.qcow2` once in place of
+  the old one (what was saved in the old one stays in the old one).
+- A phone release is `NexaOS-Mobile-*.iso.xz` in a release of its own, with
+  `"for": "phone"` in its description. Phones and PCs refuse each other's.
+  GitHub's "latest" release is always the PC's, so phones look for the newest
+  description in the release named `phone`, which the workflow keeps up to
+  date.
+- The start menu is `scripts/mobile/grub.cfg`; the disk is made by
+  `scripts/mobile-disk.sh`.
 
 ## How it works
 
@@ -77,6 +94,6 @@ the update before the current one.
 ## Testing
 
 `sh scripts/test-update-boot.sh` boots a UEFI virtual machine (BIOS
-with `MODE=bios`) eight times
+with `MODE=bios`; an ARM phone, seven times, with `MODE=phone`) eight times
 through install, rollback, confirm and starting without saved files, with the real kernel, initramfs, boot
 menu and updater around a tiny stand-in system.
