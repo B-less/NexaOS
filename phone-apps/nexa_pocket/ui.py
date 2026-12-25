@@ -181,7 +181,7 @@ def initials(name):
 
 def face(name=None, icon=None, size=42, rgb=None):
     """A face: the initials, or an icon. On a phone people are round and
-    things are the shape of an app's icon; on a PC both are hexagons."""
+    things are hexagons, as the apps' icons; on a PC both are."""
     text = initials(name) if name else ""
     over = Gtk.Overlay(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
     area = Gtk.DrawingArea()
@@ -193,7 +193,7 @@ def face(name=None, icon=None, size=42, rgb=None):
             if name or icon in (None, "avatar-default-symbolic"):
                 cr.arc(size / 2, size / 2, size / 2, 0, 7)
             else:
-                phone.round_square(cr, 0, 0, size)
+                phone.hexagon(cr, 0, 0, size)
             cr.set_source_rgb(*fill)
             cr.fill()
             return False

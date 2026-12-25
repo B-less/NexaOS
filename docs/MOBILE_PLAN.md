@@ -57,7 +57,7 @@ drives layer already are). On top:
 - **Phone or PC?** An upright, tall screen means a phone. The phone image says
   so itself (`/etc/nexa/phone`), whatever the screen; in a virtual machine,
   whose screen follows the window, it also sets its own 720x1440.
-- **Home.** Pages of rounded icons, four across, each with its name under it;
+- **Home.** Pages of hexagon icons, four across, each with its name under it;
   a clock and a date widget on the first page; the four apps used most in a
   glass dock. In the dock's middle is the **Nexa Core**, NexaOS's mark (the
   hexagon with a ring and a dot, as at start-up): tap it to search, hold it

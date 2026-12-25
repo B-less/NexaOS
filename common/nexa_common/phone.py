@@ -108,7 +108,7 @@ button.nexa-phone-tab:checked label {{ color: @nexa_bg_deep; }}
 .nexa-cell.last {{ border-bottom-left-radius: 22px; border-bottom-right-radius: 22px; background-image: none; }}
 button.nexa-cell {{ min-height: 40px; color: @nexa_text_strong; }}
 button.nexa-cell label {{ font-size: 16px; }}
-button.nexa-cell.sign {{ background-image: linear-gradient(to right, transparent 60px, alpha(@nexa_text_strong, 0.12) 60px); }}
+button.nexa-cell.sign {{ background-image: linear-gradient(to right, transparent 64px, alpha(@nexa_text_strong, 0.12) 64px); }}
 button.nexa-cell.sign.last {{ background-image: none; }}
 button.nexa-cell:hover {{ background-color: alpha(@nexa_text_strong, 0.10); }}
 button.nexa-cell:active {{ background-color: alpha(@nexa_text_strong, 0.20); color: @nexa_text_strong; }}
@@ -440,9 +440,21 @@ def rail(listbox, holder=None):
     return row
 
 
+def hexagon(cr, x, y, size):
+    """The path of an icon's shape, as nexa-hive draws it: NexaOS's hexagon, a
+    point up, its corners rounded, as tall as size."""
+    r = size / 2
+    corner = 0.29 * r
+    d = r - corner  # its points are the corners' arcs
+    cr.new_path()
+    for i in range(6):
+        a = (i * 2 - 3) * math.pi / 6
+        cr.arc(x + r + d * math.cos(a), y + r + d * math.sin(a), corner, a - math.pi / 6, a + math.pi / 6)
+    cr.close_path()
+
+
 def round_square(cr, x, y, size, power=0.4):
-    """The path of an icon's shape, as nexa-hive draws it: a square whose
-    sides run into its corners without a seam."""
+    """A square whose sides run into its corners without a seam."""
     r = size / 2
     cr.new_path()
     for i in range(64):
@@ -532,16 +544,16 @@ def nav_button(name, sign=None):
     row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
     chip = Gtk.Overlay()
     area = Gtk.DrawingArea()
-    area.set_size_request(30, 30)
+    area.set_size_request(34, 34)
 
     def draw(_w, cr, *_a):
-        round_square(cr, 0, 0, 30)
+        hexagon(cr, 0, 0, 34)
         cr.set_source_rgb(*rgb)
         cr.fill()
         return False
     img = Gtk.Image()
     img.set_from_icon_name(icon) if GTK4 else img.set_from_icon_name(icon, Gtk.IconSize.BUTTON)
-    img.set_pixel_size(18)
+    img.set_pixel_size(17)
     if GTK4:
         area.set_draw_func(draw)
         chip.set_child(area)

@@ -169,14 +169,15 @@ static void spawn(const char *const *argv)
 
 /* ---------- drawing ---------- */
 
-/* An icon's shape: a square whose sides run into its corners without a
- * seam (a superellipse). r is half its side. */
+/* An icon's shape: NexaOS's hexagon, a point up, its corners rounded. About
+ * as wide as a square of side 2 r, a little taller. */
 static void tile_path(cairo_t *cr, double cx, double cy, double r)
 {
+    double round = 0.32 * r, d = 1.13 * r - round / cos(G_PI / 6);
     cairo_new_path(cr);
-    for (int i = 0; i < 96; i++) {
-        double a = i * G_PI / 48, c = cos(a), n = sin(a);
-        cairo_line_to(cr, cx + r * copysign(pow(fabs(c), 0.4), c), cy + r * copysign(pow(fabs(n), 0.4), n));
+    for (int i = 0; i < 6; i++) {
+        double a = (i * 2 - 3) * G_PI / 6;
+        cairo_arc(cr, cx + d * cos(a), cy + d * sin(a), round, a - G_PI / 6, a + G_PI / 6);
     }
     cairo_close_path(cr);
 }
@@ -885,7 +886,8 @@ static void draw_start(cairo_t *cr)
     const struct app *a = &V.app[V.start_app];
     double k = clamp(V.start_grow.value, 0, 1), U = V.U, t = now_s() - V.start_at, r = V.grid.r;
     double cx = V.start_x + (V.W / 2 - V.start_x) * k, cy = V.start_y + (V.H / 2 - V.start_y) * k;
-    double w = 2 * r + (V.W - 2 * r) * k, h = 2 * r + (V.H - 2 * r) * k;
+    /* It starts behind the hexagon, inside its sides. */
+    double w = 1.2 * r + (V.W - 1.2 * r) * k, h = 1.2 * r + (V.H - 1.2 * r) * k;
     pill(cr, cx - w / 2, cy - h / 2, w, h, (0.45 * r + (30 * U - 0.45 * r) * k) * (k < 1));
     ink(cr, mix(a->bottom, V.band, fmin(1, k * 1.6)), 1);
     cairo_fill(cr);
