@@ -50,7 +50,7 @@ esac
 builder=nexa-mobile-build:$alpine
 own() {
     docker image inspect "$builder" >/dev/null 2>&1 ||
-        printf 'FROM %s\nRUN apk add --no-cache bash cpio e2fsprogs dosfstools mtools sfdisk qemu-img findutils rsvg-convert\n' "$own_base" \
+        printf 'FROM %s\nRUN apk add --no-cache bash coreutils cpio e2fsprogs dosfstools mtools sfdisk qemu-img findutils rsvg-convert\n' "$own_base" \
             | docker build -q --platform "$own" -t "$builder" - >/dev/null
     run --platform "$own" "$builder" "$@"
 }

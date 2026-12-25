@@ -29,6 +29,7 @@ label: gpt
 start=1MiB, size=${esp_mb}MiB, type=U, name=nexaboot
 start=$((esp_mb + 1))MiB, size=${size}MiB, type=L, name=nexaos
 PARTS
+# coreutils dd (BusyBox has no "sparse"): the empty space is never written
 dd if="$work/esp.img" of="$raw" bs=1M seek=1 conv=notrunc,sparse status=none
 dd if="$work/system.img" of="$raw" bs=1M seek=$((esp_mb + 1)) conv=notrunc,sparse status=none
 rm -f "$work/esp.img" "$work/system.img"
