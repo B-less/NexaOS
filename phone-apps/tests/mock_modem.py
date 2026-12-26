@@ -1,6 +1,7 @@
 """A pretend ModemManager on the session bus. Files in $MOCK_DIR steer it:
 `ring` (a number calls), `text` (number|words arrives), `pickup`, `drop`
-(the other side answers, hangs up); what it was asked is added to `log`."""
+(the other side answers, hangs up); what it was asked is added to `log`.
+$MOCK_STATE: the modem's state (2: the SIM is locked)."""
 import os
 
 from gi.repository import Gio, GLib
@@ -59,7 +60,7 @@ def state(path, new):
 def asked(path, _iface, method, args, inv):
     a = args.unpack()
     if method == "GetManagedObjects":
-        inv.return_value(GLib.Variant("(a{oa{sa{sv}}})", ({M: {BUS + ".Modem": {"State": GLib.Variant("i", 8)}, BUS + ".Modem.Voice": {}, BUS + ".Modem.Messaging": {}}},)))
+        inv.return_value(GLib.Variant("(a{oa{sa{sv}}})", ({M: {BUS + ".Modem": {"State": GLib.Variant("i", int(os.environ.get("MOCK_STATE", "8")))}, BUS + ".Modem.Voice": {}, BUS + ".Modem.Messaging": {}}},)))
         return
     if method == "CreateCall":
         p = put("Call", calls, BUS + ".Call", {"State": 0, "Direction": 2, "Number": a[0]["number"]})

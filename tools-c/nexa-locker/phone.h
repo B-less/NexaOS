@@ -4,17 +4,21 @@
  * cards by the thumb. Drag up to open. An
  * account with a password gets a pad there: hexagon keys as on the Phone, or
  * letters. The locker draws the pad itself, since nothing else may show
- * above a locked screen. */
+ * above a locked screen. For the same reason calls and alarms are shown,
+ * answered and stopped here (desk.h), and emergency numbers called. */
 
-enum { K_CHAR, K_DEL, K_OK, K_LETTERS, K_DIGITS, K_SHIFT, K_SYMBOLS, K_SPACE };
-struct key { double x, y, w, h; int kind, round; char label[8]; };
+enum { K_CHAR, K_DEL, K_OK, K_LETTERS, K_DIGITS, K_SHIFT, K_SYMBOLS, K_SPACE, K_SOS, K_DIAL, K_SOS_BACK, K_SOS_DEL, K_SOS_CALL };
+struct key { double x, y, w, h; int kind, round; char label[12]; };
 
 static struct {
     nexa_spring lift;              /* 0 the clock, 1 the pad (or opening) */
     double at;                     /* the spring's last step */
     int down, moved, key;          /* the finger; the key under it */
     double x0, y0, from, y, vy, t;
-    int page;                      /* 0 digits, 1 letters, 2 capitals, 3 symbols */
+    int page;                      /* 0 digits, 1 letters, 2 capitals, 3 symbols, 4 emergency call */
+    char dial[16];                 /* the emergency number */
+    struct { struct rect r; const char *cmd; } act[2];  /* answer, end, stop, snooze */
+    int nact, hit;                 /* hit: the one under the finger, or -1 */
     struct key keys[48];
     int nkeys;
     struct rect power;
@@ -25,7 +29,7 @@ static struct {
     /* the sky */
     double sky_t, drift;           /* how far along its lights are; 0 at rest .. 1 drifting */
     double sky_at, cost;           /* when it last moved; what a frame costs */
-} P = {.key = -1};
+} P = {.key = -1, .hit = -1};
 
 #define BOOT_S 1.8   /* the end of the boot animation (phone_boot) */
 
@@ -40,12 +44,13 @@ static void phone_boot_over(void) { if (P.booting == 1) P.booting = 2; }
 /* A real keyboard's key: the pad comes up. */
 static void phone_type(void) {
     phone_boot_over();
+    if (P.page == 4) P.page = 0;
     if (!A.live) P.lift.target = 1;
 }
 
 static void phone_cancel(void) {
     P.down = 0;
-    P.key = -1;
+    P.key = P.hit = -1;
     P.lift.target = P.lift.value > 0.5;
     A.redraw = 1;
 }
@@ -158,9 +163,21 @@ static void phone_keys(double W, double H) {
         static const char *const pad[12] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "abc", "0", "Delete"};
         for (int i = 0; i < 12; i++)
             add_key(W / 2 + (i % 3 - 1) * across, top + i / 3 * down, r, 0, 1, i == 9 ? K_LETTERS : i == 11 ? K_DEL : K_CHAR, pad[i]);
-        add_key(W / 2 - 134 * U, H - 62 * U, 268 * U, 44 * U, 0, K_OK, "Open");
+        add_key(W / 2 - 134 * U, H - 62 * U, 104 * U, 44 * U, 0, K_SOS, "Emergency");
+        add_key(W / 2 - 22 * U, H - 62 * U, 156 * U, 44 * U, 0, K_OK, "Open");
         return;
     }
+    if (P.page == 4) {
+        double r = 36 * U, across = 98 * U, down = 82 * U, top = H - 360 * U;
+        static const char *const pad[12] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"};
+        for (int i = 0; i < 12; i++)
+            add_key(W / 2 + (i % 3 - 1) * across, top + i / 3 * down, r, 0, 1, K_DIAL, pad[i]);
+        add_key(W / 2 - 134 * U, H - 62 * U, 84 * U, 44 * U, 0, K_SOS_BACK, "Cancel");
+        add_key(W / 2 - 42 * U, H - 62 * U, 84 * U, 44 * U, 0, K_SOS_CALL, "Call");
+        add_key(W / 2 + 50 * U, H - 62 * U, 84 * U, 44 * U, 0, K_SOS_DEL, "Delete");
+        return;
+    }
+    add_key(W - 104 * U, 28 * U, 92 * U, 32 * U, 0, K_SOS, "Emergency");
     static const char *const rows[3][4] = {{"1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"},
                                            {"1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"},
                                            {"!\"#$%&'()*", "+,-./:;<=>", "?@[\\]^_`{", "|}~"}};
@@ -195,7 +212,7 @@ static int phone_key_at(double x, double y) {
     return -1;
 }
 
-static const rgb P_WHITE = {1, 1, 1}, P_INK = {0.09, 0.06, 0.16}, P_CORAL = {0.93, 0.27, 0.48};
+static const rgb P_WHITE = {1, 1, 1}, P_INK = {0.09, 0.06, 0.16}, P_CORAL = {0.93, 0.27, 0.48}, P_GREEN = {0.27, 0.84, 0.55};
 
 static void dot(cairo_t *cr, double x, double y, double r) {
     cairo_new_path(cr);
@@ -227,6 +244,138 @@ static void phone_cards(cairo_t *cr, double W, double y, double U, double alpha)
         text_fit(cr, "Inter Semi-Bold", 14 * U, head, 46 * U, y + slide + (a->summary[0] ? 19 * U : h / 2), W - 78 * U, P_WHITE, alpha);
         if (a->summary[0]) text_fit(cr, "Inter", 13.5 * U, a->summary, 30 * U, y + slide + 39 * U, W - 62 * U, P_WHITE, 0.9 * alpha);
         y += h + 8 * U;
+    }
+}
+
+/* The Phone's own icons (assets/iconset), as one line: call and hang up. */
+static void draw_handset(cairo_t *cr, int end, double cx, double cy, double s, rgb c, double a) {
+    static const float call[][2] = {{5.2f, 3.2f}, {8.6f, 3.2f}, {10.1f, 7.9f}, {7.9f, 9.7f}, {10.6f, 13.6f}, {14.3f, 16.1f}, {16.1f, 13.9f},
+                                    {20.8f, 15.4f}, {20.8f, 18.8f}, {18.55f, 20.8f}, {11.6f, 18.6f}, {5.4f, 12.4f}, {3.2f, 5.4f}},
+                       stop[][2] = {{23, 13.7f}, {20.6f, 16.1f}, {16.2f, 13.9f}, {16.5f, 11}, {11.9f, 10.2f}, {7.5f, 11}, {7.8f, 13.9f},
+                                    {3.4f, 16.1f}, {1, 13.7f}, {1.1f, 10.8f}, {7.6f, 7.4f}, {16.4f, 7.4f}, {22.9f, 10.8f}};
+    cairo_new_path(cr);
+    for (int i = 0; i < 13; i++) {
+        const float *p = end ? stop[i] : call[i];
+        cairo_line_to(cr, cx + (p[0] - 12) * s / 24, cy + (p[1] - 12) * s / 24);
+    }
+    cairo_close_path(cr);
+    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+    cairo_set_line_width(cr, 2 * s / 24);
+    set_rgb(cr, c, a);
+    cairo_stroke(cr);
+}
+
+/* One line in the middle, as large as it fits. */
+static void text_mid(cairo_t *cr, const char *font, double px, const char *s, double W, double y, double room, double a) {
+    double w = text(cr, font, px, 0, s, 0, y, 0, P_WHITE, 0);  /* only to measure it */
+    if (w > room && room / w >= 0.6) px *= room / w * 0.99, w = room;
+    if (w > room) text_fit(cr, font, px * 0.6, s, (W - room) / 2, y, room, P_WHITE, a);
+    else text(cr, font, px, 0, s, W / 2, y, 1, P_WHITE, a);
+}
+
+static void phone_act(double x, double y, double w, double h, const char *cmd) {
+    P.act[P.nact].r = (struct rect){x, y, w, h};
+    P.act[P.nact++].cmd = cmd;
+}
+
+/* A hexagon to tap, its word under it. */
+static void draw_call_key(cairo_t *cr, double x, double y, double U, const char *cmd, const char *word, int end, double a) {
+    int hot = P.down && P.hit == P.nact;
+    phone_act(x - 44 * U, y - 42 * U, 88 * U, 100 * U, cmd);
+    nexa_hexagon(cr, x, y, (hot ? 34 : 38) * U);
+    set_rgb(cr, end ? P_CORAL : P_GREEN, a);
+    cairo_fill(cr);
+    draw_handset(cr, end, x, y, 32 * U, end ? P_WHITE : (rgb){0.03, 0.19, 0.11}, a);
+    text(cr, "Inter Medium", 13 * U, 0, word, x, y + 52 * U, 1, P_WHITE, 0.95 * a);
+}
+
+/* A call, in place of the time. */
+static void draw_phone_call(cairo_t *cr, double W, double H, double y, double U, double a) {
+    const struct desk *d = &A.desk;
+    char buf[64];
+    if (d->number[0]) draw_avatar(cr, d->name, d->name, W / 2, y + 170 * U, 50 * U, a);
+    else {
+        nexa_hexagon(cr, W / 2, y + 170 * U, 50 * U);
+        nexa_pane(cr, y + 120 * U, 100 * U, U, 0.2, a);
+        draw_handset(cr, 0, W / 2, y + 170 * U, 40 * U, P_WHITE, a);
+    }
+    text_mid(cr, "Inter Display Semi-Bold", 32 * U, d->name, W, y + 258 * U, W - 40 * U, a);
+    if (d->number[0]) text(cr, "Inter Medium", 16 * U, 0, d->number, W / 2, y + 290 * U, 1, P_WHITE, 0.85 * a);
+    long s = d->from ? (long)(time(NULL) - d->from) : 0;
+    if (s < 0) s = 0;
+    if (d->call == CALL_IN) snprintf(buf, sizeof buf, "is calling you");
+    else if (d->call == CALL_OUT) snprintf(buf, sizeof buf, "Calling...");
+    else if (s >= 3600) snprintf(buf, sizeof buf, "%ld:%02ld:%02ld", s / 3600, s / 60 % 60, s % 60);
+    else snprintf(buf, sizeof buf, "%ld:%02ld", s / 60, s % 60);
+    text(cr, "Inter Medium", 17 * U, 0, buf, W / 2, y + (d->number[0] ? 318 : 292) * U, 1, P_WHITE, 0.95 * a);
+    double by = H - 158 * U + y;
+    if (d->call == CALL_IN) {
+        draw_call_key(cr, W / 2 - 88 * U, by, U, "end", "Decline", 1, a);
+        draw_call_key(cr, W / 2 + 88 * U, by, U, "answer", "Answer", 0, a);
+    } else draw_call_key(cr, W / 2, by, U, "end", "Hang up", 1, a);
+}
+
+/* An alarm or the timer, under the time. */
+static void draw_phone_ring(cairo_t *cr, double W, double H, double y, double U, double a) {
+    const struct desk *d = &A.desk;
+    int alarm = d->ring == RING_ALARM;
+    text(cr, "Inter Display Semi-Bold", 28 * U, 0, alarm ? "Alarm" : "Time's up", W / 2, y + 250 * U, 1, P_WHITE, a);
+    if (d->label[0]) text_mid(cr, "Inter Medium", 18 * U, d->label, W, y + 284 * U, W - 40 * U, 0.95 * a);
+    double x = W / 2 - 134 * U, w = 268 * U, by = H - (alarm ? 226 : 162) * U + y;
+    rounded_rect(cr, x, by, w, 60 * U, 30 * U);
+    set_rgb(cr, P_CORAL, (P.down && P.hit == P.nact ? 0.8 : 1) * a);
+    cairo_fill(cr);
+    phone_act(x, by, w, 60 * U, "stop");
+    text(cr, "Inter Semi-Bold", 19 * U, 0, "Stop", W / 2, by + 30 * U, 1, P_WHITE, a);
+    if (!alarm) return;
+    by += 72 * U;
+    rounded_rect(cr, x, by, w, 52 * U, 26 * U);
+    nexa_pane(cr, by, 52 * U, U, P.down && P.hit == P.nact ? 0.4 : 0.2, a);
+    phone_act(x, by, w, 52 * U, "snooze");
+    text(cr, "Inter Medium", 16 * U, 0, "9 more minutes", W / 2, by + 26 * U, 1, P_WHITE, a);
+}
+
+/* nexa-remind said something: a call or an alarm comes to the front, also
+ * over a half typed PIN. */
+static void phone_heard(int call, int ring) {
+    if ((A.desk.call && !call) || (A.desk.ring && !ring)) {
+        phone_boot_over();
+        phone_cancel();
+        wipe_password();
+        P.lift.target = 0;
+        P.lift.velocity = 0;
+        P.page = 0;
+        P.dial[0] = 0;
+    } else if (A.desk.call != call || A.desk.ring != ring) P.hit = -1;  /* the button under the finger is another now */
+    A.redraw = 1;
+}
+
+/* An emergency number, without the PIN: nexa-remind checks it and calls. It
+ * may not be there yet just after a start. */
+static void phone_sos(void) {
+    struct desk *d = &A.desk;
+    if (!P.dial[0]) return;
+    snprintf(d->ask, sizeof d->ask, "sos %s", P.dial);
+    d->ask_at = now_s();
+    if (d->fd >= 0) {
+        if (!desk_send(d, d->ask)) snprintf(d->note, sizeof d->note, "The phone isn't answering. Try again.");
+        else snprintf(d->note, sizeof d->note, "Calling %s", P.dial);
+        d->note_at = now_s();
+        d->ask[0] = 0;
+        return;
+    }
+    snprintf(d->note, sizeof d->note, "Calling %s", P.dial);
+    d->note_at = now_s();
+    if (fork() == 0) {
+        sigset_t none;
+        sigemptyset(&none);
+        sigprocmask(SIG_SETMASK, &none, NULL);
+        signal(SIGPIPE, SIG_DFL);
+        signal(SIGINT, SIG_DFL);
+        signal(SIGHUP, SIG_DFL);
+        setsid();
+        execlp("nexa-remind", "nexa-remind", (char *)NULL);
+        _exit(127);
     }
 }
 
@@ -263,7 +412,7 @@ static void draw_phone_boot(cairo_t *cr, double W, double H, double U) {
 
 static void draw_phone(cairo_t *cr, struct output *o, double W, double H) {
     double U = W / 360, t = now_s();
-    char buf[96], hh[4], mm[4];
+    char buf[192], hh[4], mm[4];
     P.W = W;
     P.H = H;
     double lift = P.lift.value, gone = 0;
@@ -290,20 +439,28 @@ static void draw_phone(cairo_t *cr, struct output *o, double W, double H) {
     nexa_clock(&tmv, hh, mm);
     /* The date over the time. */
     double y = -(up * 120 + gone * 260) * U;
-    if (a > 0) {
+    P.nact = 0;
+    if (a > 0 && A.desk.call) draw_phone_call(cr, W, H, y, U, a);
+    else if (a > 0) {
         if (begun >= 1) nexa_core(cr, W / 2, y + SCENE_LOCK_Y * U, (SCENE_LOCK_R + 10 * gone) * U, core_drawn(), -1, a);
         strftime(buf, sizeof buf, "%A, %e %B", &tmv);
         for (char *q = buf; *q; q++) if (q[0] == ' ' && q[1] == ' ') memmove(q, q + 1, strlen(q));
         text(cr, "Inter Display Semi-Bold", 20 * U, 0, buf, W / 2, y + 74 * U, 1, P_WHITE, 0.95 * a);
         snprintf(buf, sizeof buf, "%s:%s", hh, mm);
         text(cr, "Inter Display Semi-Bold", 106 * U, 0, buf, W / 2, y + 138 * U, 1, P_WHITE, a);
-        phone_cards(cr, W, H - 108 * U + y, U, a);
+        if (A.desk.ring) draw_phone_ring(cr, W, H, y, U, a);
+        else phone_cards(cr, W, H - 108 * U + y, U, a);
+    }
+    if (a > 0) {
         /* The bar the finger lifts. */
         double by = H - 13 * U - up * 160 * U, bw = (134 + 20 * up) * U;
         rounded_rect(cr, W / 2 - bw / 2, by, bw, 5 * U, 2.5 * U);
         set_rgb(cr, P_WHITE, 0.95 * a);
         cairo_fill(cr);
         text(cr, "Inter Medium", 14 * U, 0, "Slide up to open", W / 2, H - 34 * U, 1, P_WHITE, 0.9 * a);
+    }
+    P.power = (struct rect){0};
+    if (a > 0 && !A.desk.call && !A.desk.ring) {
         /* Turning the phone off never needs the password. */
         int armed = A.armed == P_OFF && t - A.armed_at < 4;
         double qx = W - 44 * U, qy = H - 62 * U;
@@ -322,23 +479,27 @@ static void draw_phone(cairo_t *cr, struct output *o, double W, double H) {
     if (pa <= 0 || A.live) return;
     set_rgb(cr, P_INK, 0.28 * pa);  /* the sky steps back */
     cairo_paint(cr);
-    double off = (1 - up) * 90 * U - gone * 60 * U, top = P.page ? H - 420 * U : H - 540 * U;
+    int sos = P.page == 4;
+    double off = (1 - up) * 90 * U - gone * 60 * U, top = P.page && !sos ? H - 420 * U : H - 540 * U;
     cairo_save(cr);
     cairo_translate(cr, 0, off);
     snprintf(buf, sizeof buf, "%s:%s", hh, mm);
     text(cr, "Inter Semi-Bold", 14 * U, 0, buf, W / 2, 40 * U - off, 1, P_WHITE, pa);
     nexa_core(cr, W / 2, top - 46 * U, 17 * U, 1, A.checking && !reduce_motion() ? t * 5 : -1, pa);
-    text(cr, "Inter Display Semi-Bold", 24 * U, 0, A.display_name, W / 2, top, 1, P_WHITE, pa);
+    text(cr, "Inter Display Semi-Bold", 24 * U, 0, sos ? "Emergency call" : A.display_name, W / 2, top, 1, P_WHITE, pa);
     rgb sc = P_WHITE;
-    if (A.unlock_at > 0) snprintf(buf, sizeof buf, "Open");
+    if (sos) snprintf(buf, sizeof buf, "%s", t - A.desk.note_at < 8 ? A.desk.note : "112 works in most countries");
+    else if (A.unlock_at > 0) snprintf(buf, sizeof buf, "Open");
     else if (A.checking) snprintf(buf, sizeof buf, "Checking...");
     else if (A.cooldown_until > t) snprintf(buf, sizeof buf, "Too many tries. Wait %d s", (int)ceil(A.cooldown_until - t));
     else if (t - A.wrong_at < 4) snprintf(buf, sizeof buf, "That's not it. Try again");
     else snprintf(buf, sizeof buf, P.page ? "Enter your password" : "Enter your PIN, or tap abc");
-    text(cr, "Inter Medium", 14 * U, 0, buf, W / 2, top + 30 * U, 1, sc, 0.92 * pa);
+    if (sos) text_mid(cr, "Inter Medium", 14 * U, buf, W, top + 30 * U, W - 32 * U, 0.92 * pa);
+    else text(cr, "Inter Medium", 14 * U, 0, buf, W / 2, top + 30 * U, 1, sc, 0.92 * pa);
     int shown = A.pw_chars > 14 ? 14 : A.pw_chars;
     double dots = top + 66 * U, st = 22 * U;
-    if (A.checking) {
+    if (sos) text(cr, "Inter Display Semi-Bold", 34 * U, 0, P.dial, W / 2, dots + 6 * U, 1, P_WHITE, pa);
+    else if (A.checking) {
         for (int i = 0; i < 3; i++) {
             double ph = 0.5 + 0.5 * sin(t * 7 - i * 0.9);
             dot(cr, W / 2 + (i - 1) * 24 * U, dots, (5 + 2 * ph) * U);
@@ -359,18 +520,19 @@ static void draw_phone(cairo_t *cr, struct output *o, double W, double H) {
     phone_keys(W, H);
     for (int i = 0; i < P.nkeys; i++) {
         const struct key *k = &P.keys[i];
-        int hot = P.down && P.key == i, main_ = k->kind == K_OK, on = k->kind == K_SHIFT && P.page == 2;
+        int hot = P.down && P.key == i, digit = k->kind == K_CHAR || k->kind == K_DIAL, main_ = k->kind == K_OK || k->kind == K_SOS_CALL, on = k->kind == K_SHIFT && P.page == 2;
         double kx = k->round ? k->x : k->x + k->w / 2, ky = k->round ? k->y : k->y + k->h / 2;
         if (k->round) nexa_hexagon(cr, kx, ky, k->w * (hot ? 0.92 : 0.98));
         else rounded_rect(cr, k->x, k->y, k->w, k->h, k->kind == K_CHAR ? 9 * U : 14 * U);
-        if (main_ && A.pw_len) set_rgb(cr, P_CORAL, (hot ? 0.8 : 1) * pa);  /* something to open with */
+        if (main_ && (sos ? P.dial[0] != 0 : A.pw_len > 0)) set_rgb(cr, sos ? P_GREEN : P_CORAL, (hot ? 0.8 : 1) * pa);  /* something to open with */
         else if (on || (hot && !main_)) set_rgb(cr, P_WHITE, (on ? 0.9 : 0.5) * pa);
-        else set_rgb(cr, P_WHITE, (k->kind == K_CHAR ? 0.2 : k->round ? 0 : 0.14) * pa);
+        else set_rgb(cr, P_WHITE, (digit ? 0.2 : k->round ? 0 : 0.14) * pa);
         cairo_fill(cr);
-        double size = k->round && k->kind == K_CHAR ? 32 * U : k->kind == K_CHAR ? 20 * U : k->w < 60 * U ? 12 * U : 14 * U;
+        double size = k->round && digit ? 32 * U : k->kind == K_CHAR ? 20 * U : k->w < 60 * U ? 12 * U : 14 * U;
         static const char *const under[10] = {"", "", "A B C", "D E F", "G H I", "J K L", "M N O", "P Q R S", "T U V", "W X Y Z"};
-        const char *sub = k->round && k->kind == K_CHAR ? under[k->label[0] - '0'] : "";
-        text(cr, k->round && k->kind == K_CHAR ? "Inter Display Medium" : "Inter Medium", size, 0, k->label, kx, ky - (*sub ? 6 * U : 0), 1, on ? P_INK : P_WHITE, pa);
+        const char *sub = k->round && k->label[0] >= '0' && k->label[0] <= '9' ? under[k->label[0] - '0'] : "";
+        text(cr, k->round && digit ? "Inter Display Medium" : "Inter Medium", size, 0, k->label, kx, ky - (*sub ? 6 * U : 0), 1,
+             on || (k->kind == K_SOS_CALL && P.dial[0]) ? P_INK : P_WHITE, pa);
         if (*sub) text(cr, "Inter Semi-Bold", 9 * U, 0, sub, kx, ky + 16 * U, 1, P_WHITE, 0.85 * pa);
     }
     cairo_restore(cr);
@@ -389,6 +551,11 @@ static void phone_down(double x, double y) {
     P.vy = 0;
     P.from = P.lift.value;
     P.key = !A.live && P.lift.target > 0.5 ? phone_key_at(x, y) : -1;
+    P.hit = -1;
+    for (int i = 0; P.lift.target < 0.5 && i < P.nact; i++) {
+        struct rect r = P.act[i].r;
+        if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) P.hit = i;
+    }
     A.redraw = 1;
 }
 
@@ -398,7 +565,10 @@ static void phone_move(double x, double y) {
     P.vy = 0.6 * P.vy + 0.4 * (y - P.y) / fmax(t - P.t, 0.004);
     P.y = y;
     P.t = t;
-    if (!P.moved && fabs(y - P.y0) > 10 * U && P.key < 0) P.moved = 1;
+    if (!P.moved && fabs(y - P.y0) > 10 * U && P.key < 0) {
+        P.moved = 1;
+        P.hit = -1;
+    }
     if (P.key >= 0) P.key = phone_key_at(x, y);  /* it slides from key to key */
     if (P.moved) {
         P.lift.value = clampd(P.from + (P.y0 - y) / (P.H * 0.4), -0.08, 1.05);
@@ -417,6 +587,11 @@ static void phone_press(const struct key *k) {
     case K_LETTERS: P.page = 1; break;
     case K_DIGITS: P.page = 0; break;
     case K_SHIFT: P.page = P.page == 2 ? 1 : 2; break;
+    case K_SOS: wipe_password(); P.page = 4; P.dial[0] = 0; A.desk.note_at = -100; break;
+    case K_DIAL: if (strlen(P.dial) < sizeof P.dial - 1) strcat(P.dial, k->label); break;
+    case K_SOS_DEL: if (P.dial[0]) P.dial[strlen(P.dial) - 1] = 0; break;
+    case K_SOS_BACK: P.page = 0; break;
+    case K_SOS_CALL: phone_sos(); break;
     case K_SYMBOLS: P.page = P.page == 3 ? 1 : 3; break;
     }
 }
@@ -431,6 +606,11 @@ static void phone_up(double x, double y) {
         struct key k = P.keys[P.key];
         P.key = -1;
         phone_press(&k);
+        return;
+    }
+    if (P.hit >= 0) {
+        if (P.hit < P.nact) desk_send(&A.desk, P.act[P.hit].cmd);
+        P.hit = -1;
         return;
     }
     if (!P.moved) {
@@ -449,6 +629,6 @@ static void phone_up(double x, double y) {
     int open = P.vy < -250 * U || (P.lift.value > 0.4 && P.vy < 250 * U);
     P.lift.velocity = clampd(-P.vy / (P.H * 0.4), -8, 8);
     P.lift.target = open;
-    if (!open) wipe_password();
+    if (!open) { wipe_password(); P.page = 0; }
     else if (A.live) submit();  /* no password to ask for */
 }

@@ -14,6 +14,11 @@ CALL, SMS = BUS + ".Call", BUS + ".Sms"
 PROPS = "org.freedesktop.DBus.Properties"
 CALL_STATES = {0: "starting", 1: "calling", 2: "ringing", 3: "incoming", 4: "active", 5: "held", 6: "incoming", 7: "ended"}
 RECEIVED = 3
+# May be called without unlocking. The network sends 112 and 911 to the right
+# place almost everywhere; the rest are the numbers people know at home.
+EMERGENCY = {"112", "911", "999", "000", "08", "110", "111", "118", "119", "100", "101", "102", "108", "122", "123",
+             "15", "17", "18", "115", "117", "190", "191", "192", "193", "194", "197", "198", "199", "995", "997", "998",
+             "10111", "10177"}
 NO_MODEM = "This device has no modem for calls and texts."
 
 
@@ -84,8 +89,19 @@ class Line:
 
     # -- calls
 
-    def call(self, number):
-        if self.problem:
+    def emergency(self, number):
+        """One of the numbers above, or one the SIM names."""
+        if number in EMERGENCY:
+            return True
+        try:
+            sim = self._ask(self.modem, PROPS, "Get", GLib.Variant("(ss)", (MODEM, "Sim")))[0] if self.modem else "/"
+            return sim != "/" and number in self._all(sim, BUS + ".Sim").get("EmergencyNumbers", [])
+        except LineError:
+            return False
+
+    def call(self, number, sos=False):
+        """sos: tried even with a locked SIM; networks take emergency calls without one."""
+        if self.problem and not (sos and self.modem):
             raise LineError(self.problem)
         path = self._ask(self.modem, VOICE, "CreateCall", GLib.Variant("(a{sv})", ({"number": GLib.Variant("s", number)},)))[0]
         self._ask(path, CALL, "Start", wait=30000)

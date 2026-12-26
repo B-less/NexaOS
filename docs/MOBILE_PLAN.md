@@ -124,8 +124,15 @@ drives layer already are). On top:
   it rings alarms and the timer, shows reminders, takes texts and calls and
   keeps the call list. A ring sounds while the phone is locked, but it is
   stopped after unlocking. Tests: `scripts/test-pocket-apps.sh`.
-  Still to come: calls answered from the lock screen (emergency calls too),
-  waking a suspended phone for an alarm, picture messages.
+  Calls and alarms also show on the **lock screen**, which draws them itself
+  and talks to nexa-remind over a socket (`nexa_pocket/desk.py`,
+  `tools-c/nexa-locker/desk.h`): answer, decline, hang up, stop, 9 more
+  minutes, all without unlocking. **Emergency** on the PIN pad calls 112 and
+  the other numbers in `telephony.EMERGENCY` (and those the SIM names), and
+  no others. Tested by `scripts/test-phone-calls.sh` with the pretend modem;
+  a real network, and a SIM that is locked, must be tried on the first real
+  phone.
+  Still to come: waking a suspended phone for an alarm, picture messages.
 - The Terminal isn't on the phone's home or in its search.
 - The `.nexa` format already has the architecture (`ARCH`): packages get an
   `aarch64` build; the Store shows what runs on this device. nexa-pack and

@@ -81,6 +81,7 @@
 #include "sky.h"           /* the phone's (../nexa-hive) */
 #include "thick-glass.h"
 #include "waiting.h"
+#include "desk.h"
 
 #define MAX_PW 256
 #define LOG_LINES 5
@@ -219,7 +220,8 @@ static struct app {
     /* what arrived while locked */
     struct waiting waiting;
     time_t since;
-} A = {.waiting = {.fd = -1}, .ready_fd = -1, .watch_fd = -1, .pam_fd = -1, .hover = -1, .armed = -1, .timer_fd = -1, .repeat_fd = -1,
+    struct desk desk;           /* a phone's calls and alarms */
+} A = {.desk = {.fd = -1, .say = -1, .note_at = -100}, .waiting = {.fd = -1}, .ready_fd = -1, .watch_fd = -1, .pam_fd = -1, .hover = -1, .armed = -1, .timer_fd = -1, .repeat_fd = -1,
        .focus = -1, .sw_fd = -1, .sig_fd = -1, .touch_id = -1};
 
 /* ---------- small helpers ---------- */
@@ -2309,6 +2311,21 @@ static int preview(int argc, char **argv) {
         if (!strncmp(state, "boot:", 5)) { P.booting = 1; P.boot_t = atof(state + 5); }
         if (!strcmp(state, "pin") || !strcmp(state, "letters") || !strcmp(state, "wrong")) nexa_spring_init(&P.lift, NEXA_SPRING_SNAPPY, 1);
         if (!strcmp(state, "letters")) P.page = 1;
+        if (!strncmp(state, "call-", 5)) {
+            A.desk.call = !strcmp(state, "call-in") ? CALL_IN : CALL_ON;
+            A.desk.from = time(NULL) - 65;
+            snprintf(A.desk.name, sizeof A.desk.name, "Ama Mensah");
+            snprintf(A.desk.number, sizeof A.desk.number, "024 123 4567");
+        }
+        if (!strcmp(state, "alarm") || !strcmp(state, "timer")) {
+            A.desk.ring = !strcmp(state, "alarm") ? RING_ALARM : RING_TIMER;
+            if (A.desk.ring == RING_ALARM) snprintf(A.desk.label, sizeof A.desk.label, "Wake up");
+        }
+        if (!strcmp(state, "sos")) {
+            nexa_spring_init(&P.lift, NEXA_SPRING_SNAPPY, 1);
+            P.page = 4;
+            snprintf(P.dial, sizeof P.dial, "112");
+        }
         if (!strcmp(state, "pin") || !strcmp(state, "letters")) A.pw_chars = 4;
     }
     if (!strcmp(state, "intro")) A.start_at = 999.6;
@@ -2435,7 +2452,7 @@ static int run_locker(void) {
         while (wl_display_prepare_read(A.display) != 0) wl_display_dispatch_pending(A.display);
         wl_display_flush(A.display);
         arm_tick();
-        struct pollfd fds[7] = {
+        struct pollfd fds[8] = {
             {.fd = wl_display_get_fd(A.display), .events = POLLIN},
             {.fd = A.timer_fd, .events = POLLIN},
             {.fd = A.repeat_fd, .events = POLLIN},
@@ -2443,8 +2460,9 @@ static int run_locker(void) {
             {.fd = A.sw_fd, .events = POLLIN},
             {.fd = A.pam_fd, .events = POLLIN},
             {.fd = A.waiting.fd, .events = POLLIN},
+            {.fd = A.desk.fd, .events = POLLIN},
         };
-        int n = poll(fds, 7, A.redraw ? 0 : -1);  /* fds of -1 are skipped */
+        int n = poll(fds, 8, A.redraw ? 0 : -1);  /* fds of -1 are skipped */
         if (n < 0 && errno != EINTR) { wl_display_cancel_read(A.display); break; }
         if (n > 0 && (fds[0].revents & POLLIN)) {
             if (wl_display_read_events(A.display) < 0) break;
@@ -2472,6 +2490,10 @@ static int run_locker(void) {
         if (n > 0 && A.sw_fd >= 0 && (fds[4].revents & (POLLIN | POLLHUP))) switch_done();
         if (n > 0 && A.waiting.fd >= 0 && (fds[6].revents & (POLLIN | POLLHUP)) &&
             waiting_read(&A.waiting, now_s())) A.redraw = 1;
+        if (n > 0 && A.desk.fd >= 0 && (fds[7].revents & (POLLIN | POLLHUP))) {
+            int call = A.desk.call, ring = A.desk.ring;
+            if (desk_read(&A.desk, now_s())) phone_heard(call, ring);
+        }
         if (A.tr == TR_DEPART && now_s() - A.tr_at >= DEPART_S && A.sw_pid <= 0) {
             render_all();
             send_switch();
@@ -2497,6 +2519,7 @@ static int run_locker(void) {
             /* every other second, unless the last question is still open
              * (one that never answers is dropped) */
             if (A.waiting.fd >= 0 && now_s() - A.waiting.asked_at > 3) waiting_close(&A.waiting);
+            if (A.locked && A.phone) desk_connect(&A.desk, now_s());
             if (A.locked && (s & 1) == 0) waiting_ask(&A.waiting, A.since, now_s());
         }
         if (A.unlock_at > 0 && now_s() >= A.unlock_at) {

@@ -1,5 +1,6 @@
 """What rings: nexa-remind starts this for an alarm or the timer. Sound
 until it is stopped (or put off), at most RINGS seconds."""
+import signal
 import sys
 import time
 
@@ -26,8 +27,15 @@ class Ring(ui.Window):
         self.home(page)
         self.connect("delete-event", lambda *_a: self.end(False))
         self.noise.start()
+        # Stopped from the lock screen: nexa-remind has seen to the alarm.
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, self.hush)
         # Nobody there: it rings again later rather than all day.
         GLib.timeout_add_seconds(RINGS, lambda: self.end(bool(alarm)) or False)
+
+    def hush(self):
+        self.noise.stop()
+        Gtk.main_quit()
+        return False
 
     def end(self, snooze):
         self.noise.stop()
