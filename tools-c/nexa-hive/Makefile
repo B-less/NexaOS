@@ -10,7 +10,7 @@ CFLAGS += -std=gnu11 -Wall -Wextra -Wno-unused-parameter -D_FORTIFY_SOURCE=2 -fs
 LDFLAGS += -pie -Wl,-z,relro,-z,now
 SRC = nexa-hive.c model.c typing.c ../nexa-orbit/wm.c ../nexa-living/json.c ../nexa-constellation/thumbs.c ../nexa-deck/model.c
 
-nexa-hive: $(SRC) $(GEN)/$(PROTO).c typing.h model.h sky.h ../nexa-frost/glass.h ../nexa-orbit/wm.h ../nexa-constellation/thumbs.h ../nexa-deck/model.h
+nexa-hive: $(SRC) $(GEN)/$(PROTO).c typing.h model.h sky.h scene.h ../nexa-frost/glass.h ../nexa-orbit/wm.h ../nexa-constellation/thumbs.h ../nexa-deck/model.h
 	$(CC) $(CFLAGS) $(shell pkg-config --cflags $(PKGS)) -o $@ $(SRC) $(GEN)/$(PROTO).c $(LDFLAGS) $(shell pkg-config --libs $(PKGS)) -lm
 
 $(GEN)/$(PROTO).c: $(PROTO).xml

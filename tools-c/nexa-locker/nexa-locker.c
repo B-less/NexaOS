@@ -135,6 +135,7 @@ struct output {
     struct ext_session_lock_surface_v1 *lock_surface;
     int width, height, configured;
     int first;                /* the plain first frame is up */
+    int mode_w, mode_h, early; /* the screen's pixels; that frame is drawn already (boot_ready) */
     struct buffer buf[2];
     cairo_surface_t *bg;
     int bg_w, bg_h;
@@ -1545,19 +1546,43 @@ static void render_frame(cairo_t *cr, struct output *o, cairo_surface_t *bg, cai
  * lock of a client that takes some seconds to draw, and then stays locked
  * with nothing on screen; the wallpaper and the glass can take that long on
  * a slow or busy computer. */
+static int boot_picture(struct output *o, int BW, int BH) {
+    struct buffer *b = &o->buf[0];
+    if ((b->w != BW || b->h != BH) && make_buffer(b, BW, BH) < 0) return -1;
+    int s = o->scale > 0 ? o->scale : 1;
+    cairo_surface_t *bg = make_background(BW, BH, s);
+    cairo_t *cr = cairo_create(b->cs);
+    render_frame(cr, o, bg, &o->scene, NULL, BW, BH, s);
+    cairo_destroy(cr);
+    cairo_surface_destroy(bg);
+    return 0;
+}
+/* On a phone that has just started the first frame is what its boot animation
+ * ended with. It's drawn before asking for the lock: from then on the
+ * compositor shows black until it has a frame. */
+static void boot_ready(void) {
+    struct output *o;
+    wl_list_for_each(o, &A.outputs, link)
+        if (o->mode_w > 0 && o->mode_h > 0) o->early = boot_picture(o, o->mode_w, o->mode_h) == 0;
+}
 static int render_first(struct output *o, int BW, int BH) {
     struct buffer *b = &o->buf[0];
     if (b->busy || ((b->w != BW || b->h != BH) && make_buffer(b, BW, BH) < 0)) return -1;
-    cairo_t *cr = cairo_create(b->cs);
-    cairo_set_source_rgb(cr, A.th.bg.r, A.th.bg.g, A.th.bg.b);
-    cairo_paint(cr);
-    if (o->snap) {
+    cairo_t *cr = NULL;
+    if (A.phone && A.boot) {
+        if (!(o->early && b->w == o->mode_w && b->h == o->mode_h)) boot_picture(o, BW, BH);
+    } else {
+        cr = cairo_create(b->cs);
+        cairo_set_source_rgb(cr, A.th.bg.r, A.th.bg.g, A.th.bg.b);
+        cairo_paint(cr);
+    }
+    if (cr && o->snap) {
         cairo_scale(cr, (double)BW / cairo_image_surface_get_width(o->snap),
                     (double)BH / cairo_image_surface_get_height(o->snap));
         cairo_set_source_surface(cr, o->snap, 0, 0);
         cairo_paint(cr);
     }
-    cairo_destroy(cr);
+    if (cr) cairo_destroy(cr);
     cairo_surface_flush(b->cs);
     wl_surface_set_buffer_scale(o->surface, o->scale > 0 ? o->scale : 1);
     wl_surface_attach(o->surface, b->wl, 0, 0);
@@ -1760,7 +1785,10 @@ static void destroy_output(struct output *o) {
 
 static void out_geometry(void *d, struct wl_output *w, int32_t x, int32_t y, int32_t pw, int32_t ph, int32_t sp,
                          const char *mk, const char *md, int32_t tr) {}
-static void out_mode(void *d, struct wl_output *w, uint32_t f, int32_t wd, int32_t ht, int32_t r) {}
+static void out_mode(void *d, struct wl_output *w, uint32_t f, int32_t wd, int32_t ht, int32_t r) {
+    struct output *o = d;
+    if (f & WL_OUTPUT_MODE_CURRENT) { o->mode_w = wd; o->mode_h = ht; }
+}
 static void out_done(void *d, struct wl_output *w) {}
 static void out_scale(void *data, struct wl_output *w, int32_t factor) {
     struct output *o = data;
@@ -2208,7 +2236,7 @@ static void lock_locked(void *d, struct ext_session_lock_v1 *l) {
     waiting_ask(&A.waiting, A.since, now_s());
     add_log(A.boot ? "session started, locked" : "session locked (ext-session-lock-v1)");
     if (A.switch_to[0]) A.tr_at = now_s();     /* the hand-over starts now */
-    else if (A.boot) start_arrival(0);
+    else if (A.boot && !A.phone) start_arrival(0);
     char c = 'L';
     if (A.ready_fd >= 0) { if (write(A.ready_fd, &c, 1) < 0) {} close(A.ready_fd); A.ready_fd = -1; }
     if (A.watch_fd >= 0) { if (write(A.watch_fd, &c, 1) < 0) {} close(A.watch_fd); A.watch_fd = -1; }
@@ -2278,6 +2306,7 @@ static int preview(int argc, char **argv) {
     if (!strcmp(state, "caps")) A.caps = 1;
     if (A.phone) {  /* "pin", "letters": the pad, some typed */
         phone_init();
+        if (!strncmp(state, "boot:", 5)) { P.booting = 1; P.boot_t = atof(state + 5); }
         if (!strcmp(state, "pin") || !strcmp(state, "letters") || !strcmp(state, "wrong")) nexa_spring_init(&P.lift, NEXA_SPRING_SNAPPY, 1);
         if (!strcmp(state, "letters")) P.page = 1;
         if (!strcmp(state, "pin") || !strcmp(state, "letters")) A.pw_chars = 4;
@@ -2383,10 +2412,12 @@ static int run_locker(void) {
         for (int i = 0; i < A.npeople; i++) if (!strcmp(A.people[i].name, A.switch_to)) display = A.people[i].display;
         begin_departure(A.switch_to, display);
         A.tr_at = 1e12;  /* held on the snapshot until the lock is confirmed */
-    } else if (A.boot) {
+    } else if (A.boot && !A.phone) {  /* a phone carries on from its boot animation */
         A.tr = TR_AWAY;  /* dark until locked, then the arrival */
     }
 
+    if (A.phone) phone_init();
+    if (A.phone && A.boot) boot_ready();
     A.lock = ext_session_lock_manager_v1_lock(A.lock_manager);
     ext_session_lock_v1_add_listener(A.lock, &lock_listener, NULL);
     wl_list_for_each(o, &A.outputs, link) create_lock_surface(o);
@@ -2394,7 +2425,6 @@ static int run_locker(void) {
     A.timer_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
     A.repeat_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
     A.start_at = now_s();
-    if (A.phone) phone_init();
     A.wrong_at = A.typed_at = A.armed_at = -100;
     read_telemetry();
     A.running = 1;

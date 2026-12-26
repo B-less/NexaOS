@@ -18,11 +18,13 @@ on:
       - 'tools-c/nexa-hive/**'
       - 'phone-apps/**'
       - 'scripts/stage-phone-apps.sh'
-      - 'tools-c/nexa-locker/phone.h'
+      - 'tools-c/nexa-locker/**'
+      - 'tools-c/nexa-bootframe/**'
       - 'common/nexa_common/phone*.py'
       - 'settings-app/nexa_settings/phone_pages.py'
       - 'scripts/mobile-disk.sh'
       - 'tools/nexa-update/**'
+      - 'bootsplash*'
   workflow_dispatch:
   # "Build ISO" with the phone chosen (docs/UPDATES.md)
   workflow_call:

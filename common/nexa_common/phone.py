@@ -820,8 +820,11 @@ def _writing(win):
             return
         # An app opens to be looked at: its first field waits for a tap (or
         # for somebody typing on a real keyboard).
-        if not state["used"] and not win.get_modal() and not win.get_transient_for():
-            GLib.idle_add(lambda: not state["used"] and stop_writing(win) and False)
+        if waits():
+            if GTK4 and not win.is_active():
+                state["late"] = True  # when it is (active): GTK forgets to tell the keyboard otherwise
+            else:
+                GLib.idle_add(lambda: not state["used"] and stop_writing(win) and False)
             return
         GLib.idle_add(_show_field, win)
         if w not in state["seen"]:
@@ -848,7 +851,31 @@ def _writing(win):
     def used(*_a):
         state["used"] = True
         return False
+
+    def waits():
+        return not state["used"] and not win.get_modal() and not win.get_transient_for()
+
+    def mapped(_w):
+        # GTK 4 is about to give the first field the cursor: the page has it.
+        page = win.get_child()
+        if waits() and page is not None and win.get_focus() is None:
+            page.set_focusable(True)
+            win.set_focus(page)
+            # GTK tells the compositor about text fields from the first one on
+            # that gets the cursor, and that has to be before the window is
+            # active: this stands in for it.
+            win._nexa_im = im = Gtk.IMMulticontext()
+            im.set_client_widget(win)
+            im.focus_in()
+            win.get_display().sync()  # it ignores the end of what isn't set up yet
+            im.focus_out()
+
+    def active(*_a):
+        if win.is_active() and state.pop("late", False) and waits():
+            GLib.idle_add(stop_writing, win)
     if GTK4:
+        win.connect("map", mapped)
+        win.connect("notify::is-active", active)
         g = Gtk.GestureClick()
         win.add_controller(g)
         k = Gtk.EventControllerKey()

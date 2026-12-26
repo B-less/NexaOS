@@ -11,6 +11,7 @@
 #include <time.h>
 
 #include "model.h"
+#include "scene.h"
 
 /* A choice made in Settings: the first word of ~/.config/nexa/NAME. */
 static inline const char *nexa_pref(const char *name, char *buf, size_t n)
@@ -55,18 +56,12 @@ static inline int nexa_sky_now(void)
  * may go, 0 (the home: they rest) to 1 (the lock screen). */
 static inline cairo_surface_t *nexa_sky(int kind, int w, int h, double t, double drift)
 {
-    static const unsigned ground[4][2] = {{0x3b2a6b, 0x7a3b62}, {0x123a5c, 0x1f6b74}, {0x3a1d5e, 0x8c3350}, {0x140f2e, 0x2b1747}};
-    static const struct { double x, y, r, a; unsigned c; } light[4][4] = {
-        {{0.9, 0.05, 0.75, 0.75, 0xff9a62}, {0.05, 0.45, 0.7, 0.55, 0xd0508a}, {0.95, 0.75, 0.6, 0.5, 0x5a62d8}, {0.2, 1.0, 0.6, 0.55, 0xff7f6b}},
-        {{0.1, 0.0, 0.8, 0.7, 0x2f9fd0}, {1.0, 0.35, 0.7, 0.5, 0x2bb39a}, {0.0, 0.8, 0.6, 0.5, 0x3a68c8}, {0.9, 1.0, 0.6, 0.45, 0xc79a4a}},
-        {{0.95, 0.1, 0.8, 0.7, 0xf0683f}, {0.0, 0.3, 0.7, 0.6, 0x8a35a8}, {0.9, 0.8, 0.65, 0.6, 0xc42f6d}, {0.1, 1.0, 0.6, 0.6, 0x3d3bb0}},
-        {{0.85, 0.0, 0.75, 0.6, 0x5b2fa0}, {0.0, 0.35, 0.65, 0.5, 0x24408f}, {1.0, 0.7, 0.6, 0.5, 0x8c2c6a}, {0.15, 1.0, 0.55, 0.5, 0x1d5c78}}};
     if (kind < 0 || kind > 3) kind = 3;
     cairo_surface_t *out = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h);
     cairo_t *c = cairo_create(out);
     double sw = w, sh = h;
     cairo_pattern_t *g = cairo_pattern_create_linear(0, 0, sw * 0.4, sh);
-    unsigned a = ground[kind][0], b = ground[kind][1];
+    unsigned a = scene_ground[kind][0], b = scene_ground[kind][1];
     cairo_pattern_add_color_stop_rgb(g, 0, (a >> 16) / 255.0, (a >> 8 & 255) / 255.0, (a & 255) / 255.0);
     cairo_pattern_add_color_stop_rgb(g, 1, (b >> 16) / 255.0, (b >> 8 & 255) / 255.0, (b & 255) / 255.0);
     cairo_set_source(c, g);
@@ -75,14 +70,14 @@ static inline cairo_surface_t *nexa_sky(int kind, int w, int h, double t, double
     for (int i = 0; i < 4; i++) {
         /* Each on its own slow round, in periods that never line up. */
         static const double turn[4][2] = {{0.26, 0.18}, {0.20, 0.27}, {0.23, 0.15}, {0.17, 0.22}};
-        double x = (light[kind][i].x + drift * 0.42 * sin(t * turn[i][0] + i * 1.7) * (light[kind][i].x > 0.5 ? -1 : 1)) * sw;
-        double y = (light[kind][i].y + drift * 0.20 * sin(t * turn[i][1] + i * 2.3)) * sh;
-        double r = light[kind][i].r * sw * (1.3 + drift * 0.16 * sin(t * 0.21 + i));
-        unsigned l = light[kind][i].c;
+        double x = (scene_light[kind][i].x + drift * 0.42 * sin(t * turn[i][0] + i * 1.7) * (scene_light[kind][i].x > 0.5 ? -1 : 1)) * sw;
+        double y = (scene_light[kind][i].y + drift * 0.20 * sin(t * turn[i][1] + i * 2.3)) * sh;
+        double r = scene_light[kind][i].r * sw * (1.3 + drift * 0.16 * sin(t * 0.21 + i));
+        unsigned l = scene_light[kind][i].c;
         g = cairo_pattern_create_radial(x, y, 0, x, y, r);
         for (int k = 0; k <= 8; k++) {  /* a smooth fall-off, no visible rim */
             double u = k / 8.0, f = (1 - u * u) * (1 - u * u);
-            cairo_pattern_add_color_stop_rgba(g, u, (l >> 16) / 255.0, (l >> 8 & 255) / 255.0, (l & 255) / 255.0, light[kind][i].a * 0.8 * f);
+            cairo_pattern_add_color_stop_rgba(g, u, (l >> 16) / 255.0, (l >> 8 & 255) / 255.0, (l & 255) / 255.0, scene_light[kind][i].a * 0.8 * f);
         }
         cairo_set_source(c, g);
         cairo_paint(c);
@@ -93,15 +88,36 @@ static inline cairo_surface_t *nexa_sky(int kind, int w, int h, double t, double
 }
 
 /* The Nexa Core, NexaOS's mark: the pointy-top hexagon with a ring and a dot
- * in it, as the boot animation draws it (bootsplash.c: the same proportions).
+ * in it, as the phone's boot animation draws it (scene.h).
  * drawn: how much of it is there, 0 to 1 (the hexagon draws itself, then the
  * core appears). turn: < 0 at rest; else the ring is a third, turned so far:
  * something is being waited for. */
 static inline void nexa_core_path(cairo_t *cr, double x, double y, double r)
 {
+    double round = CORE_ROUND * r, d = r - round / cos(M_PI / 6), up = -M_PI / 2;
     cairo_new_path(cr);
-    for (int k = 0; k < 6; k++) cairo_line_to(cr, x + r * sin(k * M_PI / 3), y - r * cos(k * M_PI / 3));
+    cairo_arc(cr, x, y - d, round, up, up + M_PI / 6);  /* from the middle of the top */
+    for (int k = 1; k < 6; k++) {
+        double a = up + k * M_PI / 3;
+        cairo_arc(cr, x + d * cos(a), y + d * sin(a), round, a - M_PI / 6, a + M_PI / 6);
+    }
+    cairo_arc(cr, x, y - d, round, up - M_PI / 6, up);
     cairo_close_path(cr);
+}
+/* full: how much of the ring is bright; the rest is faint. */
+static inline void nexa_core_ring(cairo_t *cr, double x, double y, double r, double from, double full, double alpha)
+{
+    cairo_set_line_width(cr, CORE_RING_LINE * r);
+    if (full < 1) {
+        cairo_new_path(cr);
+        cairo_arc(cr, x, y, CORE_RING * r, 0, 2 * M_PI);
+        cairo_set_source_rgba(cr, 1, 1, 1, 0.22 * alpha);
+        cairo_stroke(cr);
+        cairo_set_source_rgba(cr, 1, 1, 1, alpha);
+    }
+    cairo_new_path(cr);
+    cairo_arc(cr, x, y, CORE_RING * r, from, from + full * 2 * M_PI);
+    cairo_stroke(cr);
 }
 static inline void nexa_core(cairo_t *cr, double x, double y, double r, double drawn, double turn, double alpha)
 {
@@ -113,17 +129,15 @@ static inline void nexa_core(cairo_t *cr, double x, double y, double r, double d
     cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
     cairo_set_source_rgba(cr, 1, 1, 1, alpha);
     nexa_core_path(cr, x, y, r);
-    cairo_set_line_width(cr, 0.13 * r);
+    cairo_set_line_width(cr, CORE_LINE * r);
     if (hex < 1) cairo_set_dash(cr, (double[]){len, 12 * r}, 2, 0);
     cairo_stroke(cr);
     cairo_set_dash(cr, NULL, 0, 0);
     if (core > 0) {
-        double from = turn < 0 ? -M_PI / 2 : turn;
+        if (turn < 0) nexa_core_ring(cr, x, y, r * core, 0, 1, alpha);
+        else nexa_core_ring(cr, x, y, r * core, turn, 0.35, alpha);
         cairo_new_path(cr);
-        cairo_arc(cr, x, y, 0.5 * r * core, from, from + (turn < 0 ? 2 : 0.7) * M_PI);
-        cairo_set_line_width(cr, 0.1 * r);
-        cairo_stroke(cr);
-        cairo_arc(cr, x, y, 0.24 * r * core, 0, 2 * M_PI);
+        cairo_arc(cr, x, y, CORE_DOT * r * core, 0, 2 * M_PI);
         cairo_fill(cr);
     }
     cairo_restore(cr);

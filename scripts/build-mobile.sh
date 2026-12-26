@@ -59,7 +59,7 @@ own() {
 step_tools() {
     sh scripts/build-native.sh
     sh scripts/build-c-tools.sh
-    run "nexa-rust:$images" gcc -Os -Wall -static -o "$out/bootsplash_bin" bootsplash.c -lm
+    run "nexa-rust:$images" gcc -O2 -Wall -static -DNEXA_PHONE -o "$out/bootsplash_bin" bootsplash.c -lm
 }
 
 provision() {  # packages|system

@@ -21,11 +21,19 @@
  *   bootsplash --preview W H T PCT FILE.ppm [status]
  *                                    render the frame at T seconds (testing)
  *
- * The sequence: the hexagon draws itself, the core ring and dot pop in, a
+ *   bootsplash --sky ROOT            phones: which sky the system in ROOT has
+ *                                    (its Settings, its time zone)
+ *
+ * A phone has an animation of its own (bootsplash-phone.h, with NEXA_PHONE).
+ * The PC's sequence: the hexagon draws itself, the core ring and dot pop in, a
  * beam from the core writes N-E-X-A, then the hexagon shrinks into the
  * loader under the wordmark -- a comet chases its edges while the ring
  * fills with boot progress.
  */
+#ifdef NEXA_PHONE  /* some of this draws only the PC's */
+#pragma GCC diagnostic ignored "-Wunused-function"
+#pragma GCC diagnostic ignored "-Wunused-const-variable"
+#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/fb.h>
@@ -80,6 +88,7 @@ typedef struct {
 } Canvas;
 
 static inline float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
+static inline float sq(float v) { return v * v; }
 static inline float mixf(float a, float b, float t) { return a + (b - a) * t; }
 static inline RGB mixc(RGB a, RGB b, float t) { return (RGB){mixf(a.r, b.r, t), mixf(a.g, b.g, t), mixf(a.b, b.b, t)}; }
 static inline float ease_out(float t) { t = clampf(t, 0, 1); return 1 - (1 - t) * (1 - t) * (1 - t); }
@@ -253,6 +262,18 @@ static void draw_text(Canvas *c, int x, int y, const char *s, int scale, RGB col
 
 /* ---- scene ----------------------------------------------------------- */
 
+typedef struct {
+    float progress, progress_shown;
+    char status[96], prev_status[96];
+    float status_at;
+    float quit_at;          /* <0: not quitting; else time the fade-out starts */
+} State;
+
+#ifdef NEXA_PHONE
+static int client_send(const char *msg, int want_reply, int timeout_ms);
+#include "bootsplash-phone.h"
+#else
+#define T_READY (T_MOVE_1 + .45f)
 /* Background: the wallpaper's dark gradient with a soft blue glow. */
 static void make_background(Canvas *c) {
     const RGB a = {26, 27, 30}, b = {33, 35, 40};
@@ -318,12 +339,6 @@ static const LetterStroke WORD[] = {
 #define WORD_STROKES ((int)(sizeof(WORD) / sizeof(WORD[0])))
 #define WORD_W 3.82f
 
-typedef struct {
-    float progress, progress_shown;
-    char status[96], prev_status[96];
-    float status_at;
-    float quit_at;          /* <0: not quitting; else time the fade-out starts */
-} State;
 
 static void hexagon(Poly *p, float cx, float cy, float r) {
     p->n = 0;
@@ -471,6 +486,7 @@ static void render(Canvas *c, float t, State *st) {
         for (size_t i = 0; i < n; i++) c->px[i] = (uint8_t)((c->px[i] * m) >> 8);
     }
 }
+#endif
 
 /* ---- framebuffer ----------------------------------------------------- */
 
@@ -672,6 +688,9 @@ static int run_daemon(void) {
         while ((n = recvfrom(sock, buf, sizeof(buf) - 1, MSG_DONTWAIT, (struct sockaddr *)&from, &fl)) > 0) {
             buf[n] = 0;
             if (buf[0] == 'P') st.progress = clampf(atoi(buf + 1) / 100.0f, 0, 1);
+#ifdef NEXA_PHONE
+            else if (buf[0] == 'K' && sky_at < 0) sky_kind = (buf[1] ? atoi(buf + 1) : 3) & 3;
+#endif
             else if (buf[0] == 'S') set_status(&st, buf + 2 <= buf + n ? buf + 2 : "", (float)t);
             else if (buf[0] == '?') sendto(sock, "OK", 2, 0, (struct sockaddr *)&from, fl);
             else if (buf[0] == 'H') {
@@ -683,7 +702,7 @@ static int run_daemon(void) {
                 if (st.quit_at < 0) {
                     st.progress = 1;
                     /* Let the intro finish and the ring close before fading. */
-                    float earliest = T_MOVE_1 + .45f;
+                    float earliest = T_READY;
                     st.quit_at = (float)(t > earliest ? t + .3 : earliest);
                 }
             }
@@ -716,6 +735,11 @@ static int run_daemon(void) {
 
         double next = t0 + (frame + 1) / 30.0;
         int wait = (int)((next - now()) * 1000);
+#ifdef NEXA_PHONE
+        /* A slow phone (or QEMU) keeps most of its time for starting. */
+        double cost = now() - t0 - t;
+        wait = (int)(fmax(1 / 30.0 - cost, 2 * cost) * 1000);
+#endif
         struct pollfd p = {.fd = sock, .events = POLLIN};
         poll(&p, 1, wait > 0 ? wait : 0);
     }
@@ -740,6 +764,10 @@ static int run_preview(int argc, char **argv) {
     st.progress_shown = st.progress;
     snprintf(st.status, sizeof(st.status), "%s", argc > 7 ? argv[7] : "");
     st.status_at = -10;
+#ifdef NEXA_PHONE
+    sky_kind = argc > 7 ? atoi(argv[7]) & 3 : 2;
+    if (t > P_HEX_1) sky_at = P_HEX_1;
+#endif
     render(&c, t, &st);
     FILE *f = fopen(argv[6], "wb");
     if (!f) return 1;
@@ -758,6 +786,9 @@ int main(int argc, char **argv) {
         client_send("Q", 1, 10000);
         return 0;
     }
+#ifdef NEXA_PHONE
+    if (argc > 2 && strcmp(argv[1], "--sky") == 0) return say_sky(argv[2]);
+#endif
     if (argc > 1 && strcmp(argv[1], "--handover") == 0) {
         client_send("H", 1, 2000);
         return 0;

@@ -22,6 +22,7 @@ from importlib import import_module  # noqa: E402
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 live = import_module("test-live-boot")
 LIMIT = int(os.environ.get("NEXA_TEST_LIMIT", "1500"))
+DARK = 8  # pictures (0.5 s each): Sway taking the screen, on an imitated processor
 
 # name, command, what its output has to match
 CHECKS = [
@@ -112,6 +113,22 @@ class Machine:
         time.sleep(2)
         live.ppm_to_png(ppm, path, half=False)
 
+    def light(self, path):
+        """How bright the middle of the screen is, 0 to 255; its picture is kept."""
+        ppm = os.path.join(self.work, "light.ppm")
+        self.mon.sendall(f"screendump {ppm}\n".encode())
+        time.sleep(0.5)
+        try:
+            with open(ppm, "rb") as f:
+                w, h = map(int, re.match(rb"P6\s+(\d+)\s+(\d+)\s+255\s", f.read(32)).groups())
+                f.seek(-w * h * 3, 2)
+                px = f.read()
+        except (OSError, AttributeError, ValueError):
+            return 0
+        live.ppm_to_png(ppm, path)
+        some = [px[(y * w + x) * 3 + c] for y in range(h * 3 // 5, h, 16) for x in range(w // 3, w * 2 // 3, 8) for c in range(3)]
+        return sum(some) // max(len(some), 1)
+
     def finger(self, x, y, down):
         """The QEMU tablet's pointer, over QMP (positions are 0-32767)."""
         ev = [{"type": "abs", "data": {"axis": a, "value": int(v * 32767 / n)}} for a, v, n in (("x", x, 720), ("y", y, 1440))]
@@ -173,7 +190,12 @@ def main(argv):
     failed = 0
     try:
         print(f"monitor {vm.mon_path}\nserial  {vm.ser_path}", flush=True)
-        if not vm.wait(rb"login:", LIMIT):
+        # The boot animation: its sky comes up, and nothing dark after it.
+        seen, ready = [], False
+        while not ready and time.time() - vm.started < LIMIT:
+            ready = vm.wait(rb"login:", 1.5)
+            seen.append(vm.light(os.path.join(shots, f"boot-{len(seen):03d}.png")))
+        if not ready:
             vm.shot(os.path.join(shots, "failed.png"))
             print(f"FAIL: no login prompt after {LIMIT} s; the end of the serial port:\n" + vm.buf[-2500:].decode(errors="replace"))
             return 1
@@ -181,9 +203,22 @@ def main(argv):
         vm.ser.sendall(b"root\n")
         vm.wait(rb"# $", 60)
         # The desktop, then its lock screen
+        # On through Sway taking the screen, to the lock screen and a bit more.
+        end = time.time() + LIMIT
+        while time.time() < end:
+            for _ in range(4):
+                seen.append(vm.light(os.path.join(shots, f"boot-{len(seen):03d}.png")))
+            if end - time.time() > 12 and vm.run("pgrep -x nexa-locker | wc -l") not in (None, "", "0"):
+                end = time.time() + 12
         up = vm.run(f"for i in $(seq {LIMIT // 2}); do pgrep -u user -x nexa-hive >/dev/null && break; sleep 2; done; "
-                    "sleep 20; cut -d. -f1 /proc/uptime", LIMIT)
+                    "sleep 10; cut -d. -f1 /proc/uptime", LIMIT)
         print(f"desktop after {up} s" if up else "FAIL: no desktop", flush=True)
+        up = next((i for i, v in enumerate(seen) if v > 40), None)
+        dark = [i for i, v in enumerate(seen) if up is not None and i > up and v < 15]
+        ok = up is not None and len(dark) <= DARK
+        failed += not ok
+        print(f"{'ok  ' if ok else 'FAIL'} the boot animation leads to the lock screen; {len(dark)} of "
+              f"{len(seen) - (up or 0)} pictures on the way were dark {dark}", flush=True)
         vm.shot(os.path.join(shots, "lock.png"))
         for name, command, want in CHECKS:
             got = vm.run(command)

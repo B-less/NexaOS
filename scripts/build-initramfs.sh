@@ -479,6 +479,8 @@ if [ -n "$LIVE_DEV" ] && [ -f /mnt/cdrom/nexa.img ]; then
                 mount -o move /mnt/persist /mnt/root/mnt/nexa-persist \
                     || echo "[INIT] WARN: could not move the persistence mount"
             fi
+            # A phone's boot animation has the sky of its lock screen.
+            [ -e /mnt/root/etc/nexa/phone ] && splash --sky /mnt/root
             # The update's ISO (and, with nexa.nopersist, the partition it's
             # on) stays in view while the system runs from it.
             if [ "$IMG_FROM" = /mnt/update ]; then

@@ -1686,8 +1686,10 @@ screen_conf() {
             echo '# No tab bar for a single window.'
             echo 'hide_edge_borders --i3 none'
             echo 'default_border none'
-            echo '# nexa-hive covers the screen; no wallpaper behind it.'
-            echo 'set $behind #1b1030 solid_color'
+            echo '# nexa-hive covers the screen; behind it is what the boot animation'
+            echo '# ended with, until the lock screen carries on from there.'
+            echo 'swaybg_command -'
+            echo 'exec nexa-bootframe'
         fi
     } > "$HOME/.config/sway/screen.conf"
 }

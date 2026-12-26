@@ -65,6 +65,10 @@ drives layer already are). On top:
   while an app opens (`nexa_core()` in `tools-c/nexa-hive/sky.h`). Swipe sideways for the next page, down
   for quick settings. Hold an icon to keep its app at the front, close it, or
   change the icons' size.
+- **Boot animation.** A light; the Nexa Core draws itself round it; the sky of
+  the hour comes up with a honeycomb of colours; the Core's ring fills while
+  the phone starts, without words; then the comb fades and the Core goes up to
+  its place on the lock screen. The PC keeps its own animation.
 - **Lock screen.** The date over a large clock, notifications as glass cards
   by the thumb, and the sky's lights drifting slowly behind them (still with
   Reduce motion, on the last 20 % of the battery and while the screen is off).
@@ -199,6 +203,13 @@ starts it on Windows.
   open the page that took over (`nexa-settings power`: Battery). What is chosen
   goes to `~/.config/nexa` (common/nexa_common/phoneconf.py); nexa-hive watches
   that folder and follows at once.
+- **The boot animation** is bootsplash built with `NEXA_PHONE`
+  (`bootsplash-phone.h`), from the initramfs until Sway has the screen;
+  nexa-bootframe then holds its last picture until nexa-locker plays the end
+  of it (`draw_phone_boot` in phone.h). All three draw from
+  `tools-c/nexa-hive/scene.h`, so they match. See it without a phone:
+  `bootsplash --preview 720 1440 SECONDS PERCENT FILE.ppm 0-3` (dawn, day,
+  dusk, night) and `NEXA_PHONE=1 nexa-locker --preview 720 1440 FILE.png boot:0.6`.
 - **The lock screen** is nexa-locker with a phone layout (phone.h): slide up
   to open; an account with a password gets hexagon PIN keys or letters.
 - **The session:** `nexa-desktop` sees a phone's screen, sets `NEXA_PHONE=1`

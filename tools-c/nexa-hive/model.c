@@ -1,4 +1,5 @@
 #include "model.h"
+#include "scene.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -139,5 +140,5 @@ int search_score(const char *name, const char *typed)
 
 int sky_of_hour(int h)
 {
-    return h >= 5 && h < 9 ? 0 : h >= 9 && h < 17 ? 1 : h >= 17 && h < 21 ? 2 : 3;
+    return scene_hour(h);
 }

@@ -3,8 +3,10 @@
 # headless Sway, used with a pointer as the finger: a slide opens a phone
 # without a password; with one, the slide brings the pad: a wrong PIN stays
 # locked, the right one opens, and letters, capitals and symbols can be typed.
-# The sky behind it drifts, but not with the screen off or with Reduce motion.
+# After a start it carries on from the boot animation (bootsplash-phone.h),
+# with no black in between. The sky behind it drifts, but not with the screen off or with Reduce motion.
 # Usage: sh scripts/test-phone-lock.sh [OUT_DIR]   (default dist/phone-lock-test)
+#        PARTS="open sky boot": only some of it
 set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd)
 version=$(sed -n 's/^ALPINE_VERSION=//p' "$repo/build.conf")
@@ -78,6 +80,29 @@ nexa-locker --daemonize; sleep 1.2
 printf "\033qW#7\n" | wtype -
 opens && pass "a real keyboard opens it too" || fail "a real keyboard did not open it"
 
+elif [ $PART = boot ]; then
+near() { magick compare -metric MAE $1 $2 null: 2>&1 | sed "s/.*(\(.*\))/\1/" | awk "{printf \"%d\", \$1 * 100000}"; }
+mkdir -p $HOME/.config/nexa; echo dusk > $HOME/.config/nexa/phone-sky; mkdir -p /home/user/.config/nexa; echo dusk > /home/user/.config/nexa/phone-sky
+/src/build/native/nexa-bootframe & sleep 1; grim /tmp/still.png; cp /tmp/still.png /out/boot-0.png
+/src/build/native/nexa-locker --preview 720 1440 /tmp/a.png boot:0; d=$(near /tmp/still.png /tmp/a.png)
+[ "$d" -lt 700 ] && pass "the desktop starts with the last picture of the boot animation ($d)" || fail "the desktop starts with something else ($d)"
+passwd -d root >/dev/null 2>&1
+export NEXA_LOCKER_LIVE=1
+(for i in $(seq 24); do grim -t ppm /tmp/f$(printf %02d $i).ppm; done) & shots=$!
+sleep 0.3; nexa-locker --daemonize --boot; wait $shots
+sleep 2; grim /out/boot-end.png
+dark=0
+for f in /tmp/f*.ppm; do
+    l=$(magick $f -resize 1x1 -colorspace Gray -format "%[fx:int(mean*100000)]" info:)
+    [ "$l" -gt 20000 ] || dark=$((dark + 1))
+done
+# Sway itself draws one black frame when it locks.
+[ $dark -le 1 ] && pass "it stays lit on the way to the lock screen ($dark of 24 pictures dark)" || fail "$dark of 24 pictures on the way to the lock screen were dark"
+magick /tmp/f*.ppm -resize 12.5% +append -depth 8 PNG24:/out/boot-way.png
+magick /out/boot-end.png -crop 200x90+260+30 -colorspace Gray -format "%[fx:maxima]" info: | grep -q "^1" && pass "the mark ends over the date" || fail "no mark over the date"
+slide; opens && pass "and it opens as ever" || fail "it did not open"
+nexa-locker --daemonize --boot; slide; opens && pass "a slide does not wait for the animation" || fail "a slide during the animation did not open it"
+
 else
 # The sky: its lights drift, slowly and cheaply, and rest with Reduce motion.
 sky() { magick compare -metric MAE -extract 720x500+0+500 $1 $2 null: 2>&1 | sed "s/.*(\(.*\))/\1/" | awk "{printf \"%d\", \$1 * 100000}"; }
@@ -103,9 +128,8 @@ fi
 exit $rc
 '
 }
-part open & one=$!
-part sky & two=$!
+pids=
+for p in ${PARTS:-open sky boot}; do part "$p" & pids="$pids $!"; done
 rc=0
-wait $one || rc=1
-wait $two || rc=1
+for p in $pids; do wait "$p" || rc=1; done
 exit $rc

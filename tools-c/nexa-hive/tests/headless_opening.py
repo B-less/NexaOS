@@ -31,6 +31,12 @@ for module, folder in APPS:
         print(f"     (it was there for {flashes / 10:.1f} s)")
     if seen:
         shot(f"opening-{module}.png")
+    if module == "nexa_settings":
+        tap(360, 225)  # its search
+        up = wait(lambda: st().get("keyboard") == 1, 20)
+        time.sleep(1)
+        shot("opening-search.png")
+        check(up, "and a tap in its search opens the keyboard", f"typing {st().get('typing')}")
 for p in running:
     p.kill()
 sys.exit(hivetest.end())

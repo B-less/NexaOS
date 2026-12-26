@@ -20,18 +20,28 @@ static struct {
     struct rect power;
     double W, H;
     double core_at;                /* when the mark began to draw itself; 0: not yet */
+    int booting;                   /* 1: the boot animation's end is played; 2: its last picture is due */
+    double boot_t;                 /* seconds into it */
     /* the sky */
     double sky_t, drift;           /* how far along its lights are; 0 at rest .. 1 drifting */
     double sky_at, cost;           /* when it last moved; what a frame costs */
 } P = {.key = -1};
 
+#define BOOT_S 1.8   /* the end of the boot animation (phone_boot) */
+
 static void phone_init(void) {
     nexa_spring_init(&P.lift, NEXA_SPRING_SNAPPY, 0);
     P.at = now_s();
+    P.booting = A.boot && !A.preview && !reduce_motion();
 }
+/* No waiting for the animation to end. */
+static void phone_boot_over(void) { if (P.booting == 1) P.booting = 2; }
 
 /* A real keyboard's key: the pad comes up. */
-static void phone_type(void) { if (!A.live) P.lift.target = 1; }
+static void phone_type(void) {
+    phone_boot_over();
+    if (!A.live) P.lift.target = 1;
+}
 
 static void phone_cancel(void) {
     P.down = 0;
@@ -40,15 +50,25 @@ static void phone_cancel(void) {
     A.redraw = 1;
 }
 
+/* The phone has just started: the end of the boot animation (bootsplash-
+ * phone.h) is played here, since the desktop has the screen by then. The ring
+ * closes, the comb fades, the Core goes up to its place over the date, and
+ * the time appears. Seconds into it; BOOT_S: over. */
+static double phone_boot(void) {
+    return P.booting == 1 ? fmin(P.boot_t, BOOT_S) : BOOT_S;
+}
+static double boot_part(double from, double to) { return smooth(clampd((phone_boot() - from) / (to - from), 0, 1)); }
+
 /* The Nexa Core over the date draws itself as the phone locks. */
 #define CORE_S 1.1
 static double core_drawn(void) {
-    if (A.preview || reduce_motion()) return 1;
+    if (A.preview || A.boot || reduce_motion()) return 1;
     if (!P.core_at) P.core_at = now_s();
     return clampd((now_s() - P.core_at) / CORE_S, 0, 1);
 }
 
 static int phone_moving(void) {
+    if (P.booting) return 1;
     if (P.core_at && now_s() - P.core_at < CORE_S + 0.1) return 1;
     return P.down || fabs(P.lift.value - P.lift.target) > 0.002 || fabs(P.lift.velocity) > 0.01;
 }
@@ -58,6 +78,21 @@ static int phone_moving(void) {
 #define SKY_FPS 15.0   /* its lights are soft and slow: more can't be seen */
 
 static cairo_surface_t *phone_sky(int BW, int BH) {
+    double risen = SCENE_RISEN + (1 - SCENE_RISEN) * boot_part(0.2, 1.1);
+    if (risen < 1) {  /* still coming up */
+        int w = BW / 8 > 0 ? BW / 8 : 1, h = BH / 8 > 0 ? BH / 8 : 1, kind = nexa_sky_now();
+        cairo_surface_t *out = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h);
+        unsigned char *px = cairo_image_surface_get_data(out);
+        for (int y = 0; px && y < h; y++)
+            for (int x = 0; x < w; x++) {
+                float v[3];
+                scene_sky(kind, (float)risen, (x + 0.5f) / w, (y + 0.5f) / h, (float)h / w, v);
+                ((uint32_t *)(px + y * cairo_image_surface_get_stride(out)))[x] =
+                    (uint32_t)(clampd(v[0], 0, 1) * 255) << 16 | (uint32_t)(clampd(v[1], 0, 1) * 255) << 8 | (uint32_t)(clampd(v[2], 0, 1) * 255);
+            }
+        cairo_surface_mark_dirty(out);
+        return out;
+    }
     /* They go back to their places as the phone opens: the home's rest there. */
     double gone = A.unlock_at > 0 ? smooth((now_s() - (A.unlock_at - UNLOCK_S)) / UNLOCK_S) : 0;
     return nexa_sky(nexa_sky_now(), BW / 8 > 0 ? BW / 8 : 1, BH / 8 > 0 ? BH / 8 : 1, P.sky_t, smooth(P.drift) * (1 - gone));
@@ -65,7 +100,7 @@ static cairo_surface_t *phone_sky(int BW, int BH) {
 
 /* Not with Reduce motion, nor on the last of the battery. */
 static int phone_sky_moves(void) {
-    if (A.preview || !A.locked || A.tr != TR_NONE || reduce_motion()) return 0;
+    if (A.preview || !A.locked || A.tr != TR_NONE || P.booting || reduce_motion()) return 0;
     return !(A.tm.bat >= 0 && A.tm.bat <= 20 && strcmp(A.tm.bat_state, "Charging") && strcmp(A.tm.bat_state, "Full"));
 }
 
@@ -91,10 +126,13 @@ static void phone_sky_step(void) {
     P.sky_t += dt;
     P.drift = clampd(P.drift + dt / 4, 0, 1);
 }
-static int phone_sky_moved(void) { return P.drift > 0; }
+static int phone_sky_moved(void) { return P.drift > 0 || P.booting; }
 
 static void phone_step(void) {
     double t = now_s();
+    /* On a slow phone it takes longer, rather than jumping to the end. */
+    if (P.booting == 2) P.booting = 0;
+    else if (P.booting && A.locked && (P.boot_t += fmin(t - P.at, 0.15)) >= BOOT_S) P.booting = 2;
     phone_sky_step();
     if (!P.down || !P.moved) {
         if (reduce_motion()) nexa_spring_snap(&P.lift);
@@ -192,6 +230,37 @@ static void phone_cards(cairo_t *cr, double W, double y, double U, double alpha)
     }
 }
 
+/* The comb and the Core on their way from the boot animation. */
+static void draw_phone_boot(cairo_t *cr, double W, double H, double U) {
+    double go = boot_part(0.3, 1.3), fade = 1 - boot_part(0.25, 0.95), su = scene_unit((float)W, (float)H);
+    double y = SCENE_CORE_Y * H + (SCENE_LOCK_Y * U - SCENE_CORE_Y * H) * go, r = SCENE_CORE_R * su + (SCENE_LOCK_R * U - SCENE_CORE_R * su) * go;
+    if (fade > 0) {
+        struct scene_tile tile[SCENE_TILES];
+        double grow = su * (1 + 0.15 * (1 - fade)), cy = SCENE_CORE_Y * H + 0.4 * (y - SCENE_CORE_Y * H);
+        int kind = nexa_sky_now();
+        for (int i = 0, n = scene_comb(tile); i < n; i++) {
+            unsigned c = scene_tint[kind][tile[i].tint];
+            nexa_core_path(cr, W / 2 + tile[i].x * grow, cy + tile[i].y * grow, SCENE_TILE_R * grow);
+            cairo_set_source_rgba(cr, (c >> 16) / 255.0, (c >> 8 & 255) / 255.0, (c & 255) / 255.0, SCENE_FILL * tile[i].light * fade);
+            cairo_fill_preserve(cr);
+            cairo_set_source_rgba(cr, 1, 1, 1, SCENE_EDGE * tile[i].light * fade);
+            cairo_set_line_width(cr, su);
+            cairo_stroke(cr);
+        }
+    }
+    cairo_save(cr);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_set_source_rgba(cr, 1, 1, 1, 1);
+    nexa_core_path(cr, W / 2, y, r);
+    cairo_set_line_width(cr, CORE_LINE * r);
+    cairo_stroke(cr);
+    nexa_core_ring(cr, W / 2, y, r, -M_PI / 2, 0.9 + 0.1 * boot_part(0, 0.35), 1);
+    cairo_new_path(cr);
+    cairo_arc(cr, W / 2, y, CORE_DOT * r, 0, 2 * M_PI);
+    cairo_fill(cr);
+    cairo_restore(cr);
+}
+
 static void draw_phone(cairo_t *cr, struct output *o, double W, double H) {
     double U = W / 360, t = now_s();
     char buf[96], hh[4], mm[4];
@@ -202,10 +271,17 @@ static void draw_phone(cairo_t *cr, struct output *o, double W, double H) {
     double up = clampd(lift, -0.1, 1.1), a = clampd(1 - 1.6 * up, 0, 1) * (1 - gone);
     double shake = t - A.wrong_at < 0.6 ? sin((t - A.wrong_at) * 46) * exp(-(t - A.wrong_at) * 6) * 12 * U : 0;
 
+    double begun = boot_part(1.1, BOOT_S);  /* the time comes when the Core is up */
+    if (begun < 1) {
+        draw_phone_boot(cr, W, H, U);
+        a *= begun;
+        if (a <= 0) return;
+    }
+
     /* The status line. */
     if (A.tm.bat >= 0) {
         snprintf(buf, sizeof buf, "%s%d%%", !strcmp(A.tm.bat_state, "Charging") ? "+" : "", A.tm.bat);
-        text(cr, "Inter Semi-Bold", 12 * U, 0, buf, W - 20 * U, 14 * U, 2, P_WHITE, 0.95);
+        text(cr, "Inter Semi-Bold", 12 * U, 0, buf, W - 20 * U, 14 * U, 2, P_WHITE, 0.95 * begun);
     }
 
     time_t wall = time(NULL);
@@ -215,7 +291,7 @@ static void draw_phone(cairo_t *cr, struct output *o, double W, double H) {
     /* The date over the time. */
     double y = -(up * 120 + gone * 260) * U;
     if (a > 0) {
-        nexa_core(cr, W / 2, y + 42 * U, (14 + 10 * gone) * U, core_drawn(), -1, 0.95 * a);
+        if (begun >= 1) nexa_core(cr, W / 2, y + SCENE_LOCK_Y * U, (SCENE_LOCK_R + 10 * gone) * U, core_drawn(), -1, a);
         strftime(buf, sizeof buf, "%A, %e %B", &tmv);
         for (char *q = buf; *q; q++) if (q[0] == ' ' && q[1] == ' ') memmove(q, q + 1, strlen(q));
         text(cr, "Inter Display Semi-Bold", 20 * U, 0, buf, W / 2, y + 74 * U, 1, P_WHITE, 0.95 * a);
@@ -304,6 +380,7 @@ static void draw_phone(cairo_t *cr, struct output *o, double W, double H) {
 
 static void phone_down(double x, double y) {
     if (A.tr != TR_NONE || A.unlock_at > 0 || !P.W) return;
+    phone_boot_over();
     P.down = 1;
     P.moved = 0;
     P.x0 = x;
