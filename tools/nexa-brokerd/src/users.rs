@@ -59,6 +59,31 @@ pub fn change_password(etc: &Path, user: &str, new_password: &str) -> Result<Val
     Ok(json!({"done": "Your password was changed"}))
 }
 
+/// The name people see (the lock screen, the greeting): one field of the
+/// caller's own line in /etc/passwd.
+pub fn set_full_name(etc: &Path, user: &str, full: &str) -> Result<Value, String> {
+    let file = etc.join("passwd");
+    let old = fs::read_to_string(&file).map_err(|e| format!("couldn't read the accounts: {e}"))?;
+    let mut found = false;
+    let new: String = old.lines().map(|l| {
+        let mut f: Vec<&str> = l.split(':').collect();
+        if f.len() == 7 && f[0] == user {
+            found = true;
+            f[4] = full;
+        }
+        f.join(":") + "\n"
+    }).collect();
+    if !found {
+        return Err(format!("there is no account called {user}"));
+    }
+    let tmp = etc.join("passwd.nexa-new");
+    fs::write(&tmp, new)
+        .and_then(|_| fs::set_permissions(&tmp, fs::metadata(&file)?.permissions()))
+        .and_then(|_| fs::rename(&tmp, &file))
+        .map_err(|e| format!("couldn't save the name: {e}"))?;
+    Ok(json!({"done": format!("Hello, {full}")}))
+}
+
 pub fn add(etc: &Path, name: &str, full_name: &str, password: &str, admin: bool) -> Result<Value, String> {
     if users(etc).iter().any(|(n, _)| n == name) {
         return Err(format!("there is already an account called {name}"));
@@ -118,6 +143,10 @@ mod tests {
         assert!(remove(&d, "ama", "user").unwrap_err().contains("last administrator"));
         assert!(remove(&d, "user", "root").unwrap_err().contains("system account"));
         assert!(remove(&d, "user", "zed").unwrap_err().contains("no account"));
+        set_full_name(&d, "ama", "Ama Mensah").unwrap();
+        assert_eq!(fs::read_to_string(d.join("passwd")).unwrap(),
+                   "root:x:0:0::/root:/bin/sh\nuser:x:1000:1000::/home/user:/bin/sh\nama:x:1001:1001:Ama Mensah:/home/ama:/bin/sh\n");
+        assert!(set_full_name(&d, "zed", "Z").is_err());
         login_required(&d, "ama").unwrap();
         assert!(!d.join("nexa/login-required").exists(), "only the first account opens without a password");
         login_required(&d, "user").unwrap();

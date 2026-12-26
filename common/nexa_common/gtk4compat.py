@@ -209,6 +209,11 @@ def _connect(self, signal, handler, *args):
             return text
         self.set_format_value_func(fmt)
         return 0
+    if signal == "destroy" and isinstance(self, Gtk.Window):
+        # GTK 4 says "destroy" once nobody holds the window any more, and the
+        # program that waits for it (Gtk.main_quit) does. A closed window is
+        # unrealized, a hidden one isn't.
+        return GObject.Object.connect(self, "unrealize", lambda w: handler(w, *args))
     if signal == "map-event":
         return GObject.Object.connect(self, "map", lambda w: handler(w, None, *args))
     return GObject.Object.connect(self, signal, handler, *args)

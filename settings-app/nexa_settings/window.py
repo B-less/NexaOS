@@ -1066,7 +1066,11 @@ def _security_info():
 
 def main():
     Gtk.init()
-    win = SettingsWindow()
+    if phone.on() and "--hello" in sys.argv[1:]:
+        from .phone_setup import Hello
+        win = Hello()
+    else:
+        win = SettingsWindow()
     win.connect("destroy", Gtk.main_quit)
     win.show_all()
     # `nexa-settings bluetooth` (or vpn, power, ...) opens that page.

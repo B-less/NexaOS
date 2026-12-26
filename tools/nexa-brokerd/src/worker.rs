@@ -342,6 +342,7 @@ pub fn perform(a: &Action, root: &Path, caller: &Caller) -> Result<Value, String
             r
         }
         Action::ChangePassword { new_password } => users::change_password(&root.join("etc"), &caller.user, new_password),
+        Action::SetFullName(n) => users::set_full_name(&root.join("etc"), &caller.user, n),
         Action::AddUser { name, full_name, password, admin } => users::add(&root.join("etc"), name, full_name, password, *admin),
         Action::RemoveUser(name) => users::remove(&root.join("etc"), &caller.user, name),
         Action::InstallPackages(list) => {

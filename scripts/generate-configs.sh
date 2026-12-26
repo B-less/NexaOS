@@ -1246,6 +1246,8 @@ exec nexa-on pc nexa-living
 # status line, quick settings, open apps, notifications). It starts the
 # on-screen keyboard (wvkbd) too.
 exec nexa-on phone nexa-hive
+# A new phone: city, Wi-Fi, name and PIN, until that is done or put off.
+exec nexa-on phone nexa-hello
 exec nexa-idle
 # Background services, once the lock screen, bar and Dock have drawn:
 # nexa-boottime save adds this boot's timings to the history Nexa Pulse shows.

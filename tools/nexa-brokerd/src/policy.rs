@@ -66,6 +66,7 @@ pub enum Action {
     EjectDrive(String),
     // people
     ChangePassword { new_password: String },
+    SetFullName(String),
     AddUser { name: String, full_name: String, password: String, admin: bool },
     RemoveUser(String),
 }
@@ -337,13 +338,20 @@ pub fn parse(action: &str, args: &Value, root: &Path) -> Result<Action, String> 
             check_new_password(p)?;
             Action::ChangePassword { new_password: p.into() }
         }
+        "set_full_name" => {
+            let full = str_arg(args, "full_name")?.trim();
+            if full.is_empty() || !valid_full_name(full) {
+                return Err("that name is too long or has characters that aren't allowed".into());
+            }
+            Action::SetFullName(full.into())
+        }
         "add_user" => {
             let name = str_arg(args, "name")?;
             if !valid_username(name) {
                 return Err("user names start with a lowercase letter and use a-z, 0-9, - and _ (up to 31)".into());
             }
             let full = args.get("full_name").and_then(Value::as_str).unwrap_or("");
-            if full.len() > 64 || full.contains([':', '\n', '\0', ',']) {
+            if !valid_full_name(full) {
                 return Err("that full name has characters that aren't allowed".into());
             }
             let password = str_arg(args, "password")?;
@@ -360,6 +368,11 @@ pub fn parse(action: &str, args: &Value, root: &Path) -> Result<Action, String> 
         }
         other => return Err(format!("'{other}' isn't something the system broker does")),
     })
+}
+
+/// What goes into /etc/passwd's name field.
+fn valid_full_name(n: &str) -> bool {
+    n.len() <= 64 && !n.contains([':', ',']) && !n.chars().any(char::is_control)
 }
 
 impl Action {
@@ -408,6 +421,7 @@ impl Action {
             VpnImport { .. } | VpnUp(_) | VpnDown(_) | VpnRemove(_) => a(true, vec!["/etc", "/run"], true, vec![], 45),
             // Unconfined: Landlock forbids mount(2).
             ListDrives | MountDrive(_) | UnmountDrive(_) | EjectDrive(_) => a(false, vec![], true, vec![], 60),
+            SetFullName(_) => a(true, vec!["/etc"], false, vec![], 10),
             ChangePassword { .. } | AddUser { .. } | RemoveUser(_) => a(true, vec!["/etc", "/home"], true, vec![], 60),
         }
     }
@@ -449,6 +463,7 @@ impl Action {
             UnmountDrive(n) => format!("Close the drive {n}"),
             EjectDrive(n) => format!("Eject the drive {n}"),
             ChangePassword { .. } => "Change your password".into(),
+            SetFullName(n) => format!("Call you {n}"),
             AddUser { name, admin, .. } => format!("Add the {} {name}", if *admin { "administrator" } else { "user" }),
             RemoveUser(n) => format!("Remove the user {n}"),
         }
@@ -572,6 +587,10 @@ mod tests {
         assert!(parse("add_user", &json!({"name": "ama", "password": "x"}), &r).is_err());
         assert!(parse("add_user", &json!({"name": "ama", "full_name": "A:B", "password": "longenough"}), &r).is_err());
         assert!(parse("change_password", &json!({"new_password": "line\nbreak"}), &r).is_err());
+        assert_eq!(parse("set_full_name", &json!({"full_name": " Ama Mensah "}), &r).unwrap(), Action::SetFullName("Ama Mensah".into()));
+        for n in ["", "  ", "a:b", "a\nroot::0:0::/:/bin/sh", "a,b", "\u{1b}[31m"] {
+            assert!(parse("set_full_name", &json!({"full_name": n}), &r).is_err(), "{n:?}");
+        }
         assert!(!parse("change_password", &json!({"new_password": "secret1"}), &r).unwrap().describe().contains("secret1"));
     }
 
@@ -640,7 +659,7 @@ mod tests {
             "write_ai_config", "start_service", "stop_service", "restart_service", "enable_service",
             "disable_service", "list_services", "update_index", "system_update", "os_update", "update_confirm", "install_packages",
             "remove_packages", "install_app", "uninstall_app", "vpn_list", "vpn_import", "vpn_up", "vpn_down",
-            "vpn_remove", "list_drives", "mount_drive", "unmount_drive", "eject_drive", "change_password",
+            "vpn_remove", "list_drives", "mount_drive", "unmount_drive", "eject_drive", "change_password", "set_full_name",
             "add_user", "remove_user", "not_an_action", "", "set_brightness\u{0}"];
         let seeds = [
             json!({}),
