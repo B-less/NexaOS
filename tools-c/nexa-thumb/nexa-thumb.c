@@ -615,6 +615,14 @@ int main(int argc, char **argv)
     char *gst_cache = g_build_filename(g_get_user_cache_dir(), "gstreamer-1.0", NULL);
     g_mkdir_with_parents(gst_cache, 0700);
     g_setenv("GST_REGISTRY_FORK", "no", TRUE);
+    /* GStreamer's orc makes its code through a file it deletes at once, in
+     * $HOME when $XDG_RUNTIME_DIR allows no programs. A window showing the home
+     * folder sees that as a change, and would ask for its thumbnails again,
+     * for ever. GLib remembers the folders asked for before this. */
+    g_get_home_dir();
+    g_get_user_data_dir();
+    g_get_user_config_dir();
+    g_setenv("HOME", g_get_tmp_dir(), TRUE);
     gst_init(NULL, NULL);
 
     /* Read: the folders the inputs are in. Write: the cache only. */

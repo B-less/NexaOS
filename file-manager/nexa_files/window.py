@@ -717,7 +717,7 @@ class FileManagerWindow(Gtk.Window):
         the background); remembered while the window is open."""
         size = self._shown_size()
         want = 256 if size > 128 else 128
-        files, folders = [], []
+        files, folders, times = [], [], {}
         for row in self.store:
             path, is_dir = row[COL_PATH], row[COL_IS_DIR]
             if not thumbs.wanted(path, is_dir):
@@ -728,6 +728,7 @@ class FileManagerWindow(Gtk.Window):
                     row[COL_ICON] = self._thumb_cache[key]
                 continue
             (folders if is_dir else files).append(path)
+            times[path] = row[COL_TIME]
         if not files and not folders:
             return
         settings = themes.load_settings()
@@ -735,8 +736,12 @@ class FileManagerWindow(Gtk.Window):
 
         def ready(found):
             for row in self.store:
-                png = found.get(row[COL_PATH])
-                if not png:
+                if row[COL_PATH] not in found:
+                    continue
+                png = found[row[COL_PATH]]
+                if not png:  # not asked again until it changes (what is new may still be filling)
+                    if times.get(row[COL_PATH]) == row[COL_TIME] < time.time() - 5:
+                        self._thumb_cache[(row[COL_PATH], row[COL_TIME], size)] = None
                     continue
                 try:
                     pix = GdkPixbuf.Pixbuf.new_from_file_at_scale(png, size, size, True)
@@ -745,7 +750,7 @@ class FileManagerWindow(Gtk.Window):
                 self._thumb_cache[(row[COL_PATH], row[COL_TIME], size)] = pix
                 row[COL_ICON] = pix
 
-        self.thumbnailer.request(files, folders, want, accent, ready)
+        self.thumbnailer.request(files, folders, want, accent, ready, times)
 
     def _navigate(self, path, remember=True):
         if path != TRASH and path not in VIRTUAL and not os.path.isdir(path):

@@ -19,7 +19,7 @@ os.environ.pop("XDG_CACHE_HOME", None)
 
 import gi  # noqa: E402
 gi.require_version("GdkPixbuf", "2.0")
-from gi.repository import GdkPixbuf  # noqa: E402
+from gi.repository import GdkPixbuf, GLib  # noqa: E402
 
 from nexa_files import thumbs  # noqa: E402
 
@@ -94,6 +94,48 @@ else:
 f = thumbs.run([pics, docs], 128, "5b8cff", folder=True)
 check("a folder with pictures gets a picture-folder thumbnail", pics in f and "/nexa-folders/normal/" in f[pics], str(f))
 check("a folder without pictures keeps the normal icon", docs not in f)
+runtime = os.environ.pop("XDG_RUNTIME_DIR", None)
+was = os.stat(HOME).st_mtime_ns
+thumbs.run([pics, docs], 128, folder=True)
+check("nothing is written into the home folder itself", os.stat(HOME).st_mtime_ns == was)
+if runtime:
+    os.environ["XDG_RUNTIME_DIR"] = runtime
+
+# A window reads its folder again whenever something changes in it: the same
+# question again starts nothing, a new one stops the old.
+started, real = [], subprocess.Popen
+slow = os.path.join(HOME, "slow-thumb")
+open(slow, "w").write("#!/bin/sh\nsleep 1\nwhile [ $1 != -- ]; do shift; done; shift\n"
+                      "for f; do printf 'start\\t%s\\nok\\t%s\\t/made\\n' \"$f\" \"$f\"; done\n")
+os.chmod(slow, 0o755)
+was_exe, thumbs.binary = thumbs.binary, lambda: slow
+subprocess.Popen = lambda *a, **k: started.append(real(*a, **k)) or started[-1]
+got = []
+
+
+def loop(seconds, until=lambda: False):
+    end = time.time() + seconds
+    while time.time() < end and not until():
+        GLib.MainContext.default().iteration(False)
+        time.sleep(0.01)
+
+
+t = thumbs.Thumbnailer()
+for _ in range(5):
+    t.request([], ["/a", "/b"], 128, "5b8cff", got.append, {"/a": 1})
+    loop(0.1)
+check("the same question five times is one nexa-thumb", len(started) == 1, str(len(started)))
+loop(8, lambda: got)
+check("...and it is answered", got == [{"/a": "/made", "/b": "/made"}], str(got))
+loop(0.2)
+t.request([], ["/a"], 128, "5b8cff", got.append, {"/a": 2})
+loop(8, lambda: len(started) == 2)
+t.request([], ["/c"], 128, "5b8cff", got.append, {"/c": 1})
+loop(8, lambda: len(got) == 2)
+check("a new question stops the one before", len(started) == 3 and started[1].returncode == -9 and got[1:] == [{"/c": "/made"}],
+      f"{[p.returncode for p in started]} {got}")
+subprocess.Popen, thumbs.binary = real, was_exe
+os.remove(slow)
 fp = GdkPixbuf.Pixbuf.new_from_file(f[pics])
 check("...128 px square, transparent around the folder", (fp.get_width(), fp.get_height()) == (128, 128) and fp.get_has_alpha())
 

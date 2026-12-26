@@ -180,8 +180,8 @@ SEARCH = (360, 225)
 WINDOW = """
 import json, sys
 def look(n):
-    if n.get("app_id") == sys.argv[1] and (len(sys.argv) < 3 or sys.argv[2] in ("high", n.get("name"))):
-        r = n["rect"]; print(r["height"] if sys.argv[2:] == ["high"] else str(r["x"]) + " " + str(r["x"] + r["width"])); sys.exit(0)
+    if n.get("app_id") == sys.argv[1] and (len(sys.argv) < 3 or sys.argv[2] == n.get("name")):
+        r = n["rect"]; print(r["height"] if sys.argv[3:] == ["high"] else str(r["x"]) + " " + str(r["x"] + r["width"])); sys.exit(0)
     for k in n.get("nodes", []) + n.get("floating_nodes", []): look(k)
 look(json.load(sys.stdin)); sys.exit(1)
 """.strip()
@@ -256,17 +256,24 @@ def main(argv):
         # the pictures show the lock screen.
         vm.run("pkill -u user -x swayidle")
         # An app fills the screen between the status line and the Cell.
-        for app in ("nexa-files", "nexa-settings"):
+        # (The first setup, "Welcome", is a window of Settings' program too.)
+        for app, title in (("nexa-files", "Files"), ("nexa-settings", "Settings")):
             vm.run(as_user(f"swaymsg exec {app}"))
-            where = vm.run(f"for i in $(seq 60); do {as_user('swaymsg -t get_tree')} | python3 -c '{WINDOW}' {app} && break; sleep 2; done", 300)
+            where = vm.run(f"for i in $(seq 60); do {as_user('swaymsg -t get_tree')} | python3 -c '{WINDOW}' {app} {title} && break; sleep 2; done", 300)
             ok = where == "0 360"
             failed += not ok
             print(f"{'ok  ' if ok else 'FAIL'} {app} fills the screen" + ("" if ok else f": {where!r}"), flush=True)
             time.sleep(10)
             vm.shot(os.path.join(shots, f"{app}.png"))
+            if app == "nexa-files":
+                # Its previews are made once, not again and again.
+                calm = vm.run("n=0; for i in $(seq 60); do if pgrep -x nexa-thumb > /dev/null; then n=0; else n=$((n+1)); fi; [ $n = 6 ] && break; sleep 1; done; echo $n", 200)
+                ok = calm == "6"
+                failed += not ok
+                print(f"{'ok  ' if ok else 'FAIL'} Files comes to rest" + ("" if ok else f": {calm!r}"), flush=True)
         # A tap in Settings' search opens the keyboard, and the app makes room.
         def height():
-            return int(vm.run(f"{as_user('swaymsg -t get_tree')} | python3 -c '{WINDOW}' nexa-settings high") or 0)
+            return int(vm.run(f"{as_user('swaymsg -t get_tree')} | python3 -c '{WINDOW}' nexa-settings Settings high") or 0)
         before = height()
         vm.tap(*SEARCH)
         for _ in range(20):

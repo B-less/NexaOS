@@ -36,9 +36,11 @@ def wanted(path, is_dir):
     return os.path.splitext(path)[1].lower() in PICTURES | VIDEOS | DOCUMENTS
 
 
-def run(paths, size, accent="5b8cff", folder=False):
+def run(paths, size, accent="5b8cff", folder=False, started=None):
     """Thumbnails for paths, synchronously: {path: png}. Hangs and crashes
-    are contained: the file that caused one is marked failed."""
+    are contained: the file that caused one is marked failed.
+    started(process) is told of each nexa-thumb and says if it may go on;
+    None comes back when it may not."""
     exe = binary()
     if not exe or not paths:
         return {}
@@ -47,11 +49,18 @@ def run(paths, size, accent="5b8cff", folder=False):
         argv = [exe, "--size", str(size), "--accent", accent] + (["--folder"] if folder else []) + ["--"] + todo
         current, finished = None, set()
         try:
-            out = subprocess.run(argv, capture_output=True, text=True, timeout=TIMEOUT).stdout
-        except subprocess.TimeoutExpired as e:
-            out = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+            p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors="replace")
         except OSError:
             return done
+        if started and not started(p):
+            p.kill()
+        try:
+            out = p.communicate(timeout=TIMEOUT)[0]
+        except subprocess.TimeoutExpired:
+            p.kill()
+            out = p.communicate()[0]
+        if started and not started(p):
+            return None  # stopped on purpose: no file is to blame
         for line in out.splitlines():
             parts = line.split("\t")
             if parts[0] == "start" and len(parts) >= 2:
@@ -72,30 +81,63 @@ def run(paths, size, accent="5b8cff", folder=False):
 
 class Thumbnailer:
     """Asks for thumbnails in the background; one request at a time per
-    window, newer requests replace older ones still waiting."""
+    window. A newer one stops the one before it; the same one again (the
+    folder was read again) lets it go on."""
 
     def __init__(self):
         self._generation = 0
         self._lock = threading.Lock()
+        self._asked = None  # what the running request is for
+        self._process = None
 
-    def request(self, files, folders, size, accent, on_ready):
-        """on_ready({path: png}) is called on the main loop, possibly several
-        times (as batches finish), for the latest request only."""
+    def _next(self, asked):
         with self._lock:
             self._generation += 1
-            gen = self._generation
+            self._asked = asked
+            if self._process and self._process.poll() is None:
+                self._process.kill()
+            self._process = None
+            return self._generation
+
+    def request(self, files, folders, size, accent, on_ready, version=None):
+        """on_ready({path: png, or None when there is nothing to show}) is
+        called on the main loop, possibly several times (as batches finish),
+        for the latest request only. version: anything that changes when the
+        files do."""
+        asked = (list(files), list(folders), size, accent, version)
+        if asked == self._asked:
+            return
+        gen = self._next(asked)
+
+        def started(process):
+            with self._lock:
+                if gen == self._generation:
+                    self._process = process
+                return gen == self._generation
+
+        def deliver(found):
+            if gen == self._generation:
+                on_ready(found)
+            return False
+
+        def over():
+            if gen == self._generation:
+                self._asked = None
+            return False
 
         def work():
             for kind, items in ((False, files), (True, folders)):
                 for i in range(0, len(items), BATCH):
                     if gen != self._generation:
                         return
-                    found = run(items[i:i + BATCH], size, accent, folder=kind)
-                    if found and gen == self._generation:
-                        GLib.idle_add(lambda f=found: (gen == self._generation and on_ready(f)) and False)
+                    batch = items[i:i + BATCH]
+                    found = run(batch, size, accent, folder=kind, started=started)
+                    if found is None:
+                        return
+                    GLib.idle_add(deliver, {p: found.get(p) for p in batch})
+            GLib.idle_add(over)
 
         threading.Thread(target=work, daemon=True).start()
 
     def cancel(self):
-        with self._lock:
-            self._generation += 1
+        self._next(None)
