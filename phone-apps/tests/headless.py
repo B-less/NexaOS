@@ -529,17 +529,107 @@ def live_maps():
     end(w)
 
 
+def androidapps():
+    from nexa_androidapps import app
+    now, asked, ran, answer = {"installed": False, "free": 9e9}, [], [], []
+
+    def run(action, args, _password):
+        asked.append((action, args))
+        if answer:
+            raise app.broker.BrokerError(answer.pop())
+        return {}
+    app.status, app.broker.run = lambda: dict(now), run
+    app.user_command, app.showing = lambda *a: ran.append(a), lambda: now.get("up")
+
+    now["unable"] = "This NexaOS's kernel can't run Android yet."
+    w = show(app.AndroidApps)
+    check(until(lambda: "can't run Android yet" in words(w)), "Android: a computer that can't says why", words(w))
+    shot(w, "android-0-unable")
+    end(w)
+    del now["unable"]
+
+    w = show(app.AndroidApps)
+    check(until(lambda: "With the Play Store" in words(w)), "with or without Google", words(w))
+    shot(w, "android-1-choose")
+    w.kinds[False].set_active(True)
+    answer.append("wrong password")
+    press(w, "Download")
+    check(until(lambda: "wrong password" in words(w)) and "With the Play Store" in words(w), "a refusal is shown, and it can be tried again", words(w))
+    check(w.kinds[False].get_active(), "with the same choice", w.google)
+    press(w, "Download")
+    check(until(lambda: len(asked) == 2) and asked[-1] == ("android_install", {"google": False}), "the broker is asked for the one chosen", asked)
+    now["work"] = {"state": "downloading", "done": 640e6, "total": 1474e6, "running": True}
+    check(until(lambda: "640 MB of 1.5 GB" in words(w)), "how far it is", words(w))
+    w.since = (time.monotonic() - 100, 440e6)
+    now["work"]["done"] = 740e6
+    check(until(lambda: "about 4 minutes left" in words(w)), "and how long it takes", words(w))
+    shot(w, "android-2-download")
+    press(w, "Pause")
+    check(until(lambda: asked[-1][0] == "android_cancel"), "it can be paused", asked)
+    now["work"] = {"state": "cancelled", "running": False}
+    check(until(lambda: "With the Play Store" in words(w)) and "Stopped" not in words(w), "back to the choice", words(w))
+    now["work"] = {"state": "failed", "running": False, "message": "Not enough room: Android needs 4.8 GB and 2.0 GB is free."}
+    check(until(lambda: "Not enough room" in words(w)), "what went wrong stays on the page", words(w))
+    shot(w, "android-3-failed")
+    now["work"] = {"state": "unpacking", "done": 1e9, "total": 2e9, "running": True}
+    check(until(lambda: "Unpacking" in words(w)), "unpacking", words(w))
+
+    now.update(installed=True, google=False, size=2.4e9, running=False, work={"state": "ready", "running": False})
+    check(until(lambda: "Open Android" in words(w)), "ready", words(w))
+    shot(w, "android-4-ready")
+    press(w, "Open Android")
+    check(until(lambda: ran == [("waydroid", "show-full-ui")]) and asked[-1][0] == "android_start", "opening starts it", (asked, ran))
+    check("Starting Android" in words(w), "and says so", words(w))
+    shot(w, "android-5-starting")
+    now.update(up=True, running=True)
+    check(until(lambda: "Android is on" in words(w)) and w.on.get_active(), "until its window is there", words(w))
+    shot(w, "android-6-on")
+    w.on.set_active(False)
+    check(until(lambda: asked[-1][0] == "android_stop"), "the switch turns it off", asked)
+    now.update(up=False, running=False)
+    check(until(lambda: not w.on.get_active() and "Android is off" in words(w)), "and it says it is off", words(w))
+    n = len(asked)
+    pump(2)
+    check(len(asked) == n, "seeing that it is off asks for nothing", asked)
+    w.ask_remove()
+    pump(0.5)
+    shot(w, "android-7-remove")
+    check("can't be undone" in words(w), "removing asks first", words(w))
+    press(w, "Keep it")
+    check(asked[-1][0] == "android_stop", "keeping it removes nothing", asked)
+    pump(0.5)
+    w.ask_remove()
+    pump(0.5)
+    next(b for b in everything(w) if isinstance(b, Gtk.Button) and b.get_accessible().get_name() == "Remove" or
+         isinstance(b, Gtk.Button) and [x.get_text() for x in everything(b) if isinstance(x, Gtk.Label)] == ["Remove"]).clicked()
+    check(until(lambda: asked[-1][0] == "android_remove"), "and then it goes", asked)
+    now.update(installed=False, work={"state": "removed", "running": False})
+    check(until(lambda: "With the Play Store" in words(w)), "back to the start", words(w))
+    end(w)
+
+    now.update(installed=True, up=False, running=True)
+    ran.clear()
+    w = show(app.AndroidApps)
+    check(until(lambda: ran), "with Android there, the icon opens Android itself", asked)
+    end(w)
+
+
 def programs():
     """Each as the real program, started twice: the second only shows the first."""
-    apps = ["contacts", "phone", "messages", "clock", "calendar", "camera", "recorder", "weather", "maps"]
+    apps = ["contacts", "phone", "messages", "clock", "calendar", "camera", "recorder", "weather", "maps", "androidapps"]
+    title = {a: a.capitalize() for a in apps} | {"androidapps": "Android Apps"}
     run = {a: subprocess.Popen([sys.executable, "-m", f"nexa_{a}"], stderr=subprocess.PIPE, text=True) for a in apps}
 
     def up():
-        tree = subprocess.run(["swaymsg", "-t", "get_tree"], capture_output=True, text=True).stdout
-        return [a for a in apps if f'"app_id": "nexa-{a}"' in tree]
-    until(lambda: len(up()) == len(apps), 25)
+        def look(n):
+            return [(n.get("app_id"), n.get("name"))] + [x for k in n.get("nodes", []) + n.get("floating_nodes", []) for x in look(k)]
+        seen = look(json.loads(subprocess.run(["swaymsg", "-t", "get_tree"], capture_output=True, text=True).stdout))
+        return [a for a in apps if (f"nexa-{a}", title[a]) in seen]  # the title is the app's own; the id comes from what was started
+    t = time.monotonic()
+    until(lambda: len(up()) == len(apps), 60)  # ten at once, on a busy machine
+    print(f"all up after {time.monotonic() - t:.0f} s")
     for a in apps:
-        check(a in up() and run[a].poll() is None, f"nexa-{a} starts")
+        check(a in up() and run[a].poll() is None, f"nexa-{a} starts", f"exit code {run[a].poll()}, windows: {up()}")
     again = subprocess.run([sys.executable, "-m", "nexa_clock"], timeout=20)
     check(again.returncode == 0 and run["clock"].poll() is None, "a second start shows the first")
     for a, p in run.items():

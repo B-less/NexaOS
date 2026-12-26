@@ -170,13 +170,14 @@ def option(argv, name, default=None):
 # Settings' "Search settings", on the screen of 720x1440.
 SEARCH = (360, 225)
 
-# Prints the left and right edge of the window of the app named (with a second
-# word: its height); 1 without one.
+# Prints the left and right edge of the window of the app named; 1 without one.
+# A second word: "high" for its height, else the title it must have (the id
+# comes from what was started, the title from the app that is really there).
 WINDOW = """
 import json, sys
 def look(n):
-    if n.get("app_id") == sys.argv[1]:
-        r = n["rect"]; print(r["height"] if len(sys.argv) > 2 else str(r["x"]) + " " + str(r["x"] + r["width"])); sys.exit(0)
+    if n.get("app_id") == sys.argv[1] and (len(sys.argv) < 3 or sys.argv[2] in ("high", n.get("name"))):
+        r = n["rect"]; print(r["height"] if sys.argv[2:] == ["high"] else str(r["x"]) + " " + str(r["x"] + r["width"])); sys.exit(0)
     for k in n.get("nodes", []) + n.get("floating_nodes", []): look(k)
 look(json.load(sys.stdin)); sys.exit(1)
 """.strip()
@@ -279,9 +280,9 @@ def main(argv):
         ok = bool(got and got.strip().isdigit())
         failed += not ok
         print(f"{'ok  ' if ok else 'FAIL'} nexa-remind runs" + ("" if ok else f": {got!r}"), flush=True)
-        for app in ("phone", "messages", "contacts", "clock", "calendar", "camera", "recorder", "weather", "maps"):
+        for app in ("phone", "messages", "contacts", "clock", "calendar", "camera", "recorder", "weather", "maps", "androidapps"):
             vm.run(as_user(f"swaymsg exec nexa-{app}"))
-            where = vm.run(f"for i in $(seq 60); do {as_user('swaymsg -t get_tree')} | python3 -c '{WINDOW}' nexa-{app} && break; sleep 1; done", 200)
+            where = vm.run(f"for i in $(seq 60); do {as_user('swaymsg -t get_tree')} | python3 -c '{WINDOW}' nexa-{app} {app.capitalize() if app != 'androidapps' else "'Android Apps'"} && break; sleep 1; done", 200)
             ok = where == "0 360"
             failed += not ok
             print(f"{'ok  ' if ok else 'FAIL'} nexa-{app} fills the screen" + ("" if ok else f": {where!r}"), flush=True)

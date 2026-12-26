@@ -500,6 +500,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexa-android"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "nexa-archiver"
 version = "0.1.0"
 dependencies = [

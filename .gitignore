@@ -83,6 +83,7 @@ Thumbs.db
 # Generated trees / build outputs (rebuilt by build scripts)
 /kernel/linux-*/
 /kernel/*.tar.*
+/kernel/mobile/
 /rootfs/
 /init_build/
 /iso_build/

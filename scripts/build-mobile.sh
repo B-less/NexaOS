@@ -6,8 +6,8 @@
 # computer's own kind, which only runs ARM programs inside the new system.
 #
 #   sh scripts/build-mobile.sh           all steps
-#   sh scripts/build-mobile.sh STEP...   some of: tools packages system image
-#   (packages needs nothing from tools: they can run side by side)
+#   sh scripts/build-mobile.sh STEP...   some of: tools kernel packages system image
+#   (tools, kernel and packages need nothing from each other)
 #
 # Output: dist/mobile/NexaOS-Mobile-<version>.qcow2, a GPT disk that any UEFI
 # firmware for aarch64 starts (scripts/run-mobile.sh starts it), and
@@ -20,7 +20,7 @@ NEXA_ARCH=aarch64
 conf() { sed -n "s/^$1=//p" build.conf; }
 version=$(conf PROJECT_VERSION)
 root=$out/rootfs
-steps=${*:-tools packages system image}
+steps=${*:-tools kernel packages system image}
 
 if ! docker run --rm "$base" true 2>/dev/null; then
     echo "This computer can't run aarch64 programs. On Debian/Ubuntu:" >&2
@@ -67,6 +67,10 @@ step_tools() {
     run "nexa-rust:$images" gcc -O2 -Wall -static -DNEXA_PHONE -o "$out/bootsplash_bin" bootsplash.c -lm
 }
 
+step_kernel() {
+    sh scripts/build-mobile-kernel.sh "$out/kernel"
+}
+
 provision() {  # packages|system
     own bash scripts/provision-rootfs.sh "$root" \
         "$(packages ALPINE_PACKAGES_CORE) $(conf MOBILE_PACKAGES_ADD | tr , ' ')" "$(packages ALPINE_PACKAGES_WAYLAND)" \
@@ -109,10 +113,14 @@ step_image() {
     mkdir -p dist/mobile
     # What the kernel needs before the disk is open; the rest loads by itself.
     own bash -euc "
+        [ ! -d $root/lib/modules ] || rm -r $root/lib/modules
+        mkdir -p $root/lib
+        cp -r $out/kernel/modules/lib/modules $root/lib/modules
+        chown -R 0:0 $root/lib/modules
         kver=\$(ls $root/lib/modules)
         chroot $root /sbin/depmod -a \"\$kver\"
         INITRAMFS_MODULES='virtio_blk virtio_gpu ext4 isofs loop overlay dm_crypt aes_ce_blk virtio_input evdev' bash scripts/build-initramfs.sh $root $out/initramfs.cpio.gz
-        cp $root/boot/vmlinuz-virt $out/vmlinuz
+        cp $out/kernel/vmlinuz $out/vmlinuz
         NEXA_KERNEL=packaged sh scripts/build-mobile-image.sh $root $out dist/mobile/NexaOS-Mobile-$version.qcow2"
     (cd dist/mobile && sha256sum "NexaOS-Mobile-$version.qcow2" > SHA256SUMS && ls -lh)
 }

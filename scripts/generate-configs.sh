@@ -925,6 +925,11 @@ table inet filter {
         # DHCP replies to this machine's own requests.
         udp sport 67 udp dport 68 accept
         udp sport 547 udp dport 546 accept
+        # Android (Waydroid) gets its address and names from this device, and
+        # nothing else of it.
+        iifname "waydroid0" udp dport { 53, 67 } accept
+        iifname "waydroid0" tcp dport 53 accept
+        iifname "waydroid0" drop
         # Nexa Link (nexa-linkd): its signals and connections (47420) and
         # pairing (47421), from the local network only. The daemon drops a
         # device it isn't paired with before reading a single message.
@@ -933,6 +938,9 @@ table inet filter {
     }
     chain forward {
         type filter hook forward priority 0; policy drop;
+        # Android's way to the internet; nobody out there can start a connection in.
+        iifname "waydroid0" oifname != "waydroid0" accept
+        oifname "waydroid0" ct state established,related accept
     }
     chain output {
         type filter hook output priority 0; policy accept;
@@ -1629,6 +1637,9 @@ if [ -n "${WAYLAND_DISPLAY:-}" ] || [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] ||
     echo "nexa-desktop: already inside a desktop session; not starting another" >&2
     exit 1
 fi
+
+# NexaOS's own programs first, such as its "waydroid" before Alpine's.
+export PATH=/usr/local/bin:$PATH
 
 gpu_ok() {
     for drv in /sys/class/drm/card[0-9]*/device/driver; do

@@ -41,6 +41,7 @@
 #include "sky.h"
 #include "thumbs.h"
 #include "typing.h"
+#include "backkey.h"
 #include "wm.h"
 
 #define MAX_APPS 160
@@ -64,6 +65,7 @@ struct app {
     cairo_surface_t *glyph;   /* white, square */
     rgb top, bottom;
     int own_icon;             /* a picture, not a glyph */
+    int original;             /* an Android app: its own icon as it is, no hexagon */
     int first;                /* kept at the top */
     int open;                 /* windows */
     double press;             /* 0..1, shown pressed */
@@ -260,10 +262,28 @@ static int glyph_px(void) { return (int)(V.grid.r * 1.06 + 0.5); }
 /* Pixels to a unit: glyphs are drawn once, and must stay sharp on a dense screen. */
 static int dense(void) { return V.ahome ? gtk_widget_get_scale_factor(V.ahome) : 1; }
 
+/* The colour a picture has most of, for the screen it opens up into. */
+static unsigned main_colour(GdkPixbuf *p)
+{
+    int w = gdk_pixbuf_get_width(p), h = gdk_pixbuf_get_height(p), row = gdk_pixbuf_get_rowstride(p), ch = gdk_pixbuf_get_n_channels(p);
+    const guchar *d = gdk_pixbuf_read_pixels(p);
+    double sum[3] = {0}, all = 0;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            const guchar *c = d + y * row + x * ch;
+            double a = ch == 4 ? c[3] / 255.0 : 1;
+            for (int i = 0; i < 3; i++) sum[i] += a * c[i];
+            all += a;
+        }
+    if (all < 1) return 0x5a6472;
+    return (unsigned)(sum[0] / all) << 16 | (unsigned)(sum[1] / all) << 8 | (unsigned)(sum[2] / all);
+}
+
 /* The glyph and colours of an icon name; NULL glyph if there's no file. */
 static void load_glyph(struct app *a, const char *icon_name)
 {
-    int k2 = dense(), px = glyph_px() * k2;
+    a->original = tile_original(a->id);
+    int k2 = dense(), px = (a->original ? (int)(1.9 * V.grid.r + 0.5) : glyph_px()) * k2;
     GtkIconTheme *theme = gtk_icon_theme_get_default();
     GtkIconInfo *ii = NULL;
     const char *file = NULL;
@@ -294,7 +314,9 @@ static void load_glyph(struct app *a, const char *icon_name)
         if (file) p = gdk_pixbuf_new_from_file_at_scale(file, px, px, TRUE, NULL);
     }
     if (ii) g_object_unref(ii);
+    if (!p) a->original = 0;  /* nothing of its own to show: a hexagon */
     if (p) {
+        if (a->original) top = bottom = main_colour(p);
         a->glyph = gdk_cairo_surface_create_from_pixbuf(p, k2, NULL);
         g_object_unref(p);
     }
@@ -397,7 +419,7 @@ static void load_apps(void)
     redraw(V.ahome);
 }
 
-static gboolean load_apps_later(gpointer d) { load_apps(); return G_SOURCE_REMOVE; }
+static gboolean load_apps_later(gpointer d) { load_apps(); write_state(); return G_SOURCE_REMOVE; }
 static void on_apps_changed(GAppInfoMonitor *m, gpointer d)
 {
     static guint id;
@@ -409,6 +431,7 @@ static void on_apps_changed(GAppInfoMonitor *m, gpointer d)
 static int app_of(const char *app_id)
 {
     char store[160];
+    if (android_itself(app_id)) app_id = "nexa-androidapps";
     snprintf(store, sizeof store, "nexa-%s", app_id);
     for (int i = 0; i < V.napp; i++) {
         const char *wm = V.app[i].info ? g_desktop_app_info_get_startup_wm_class(V.app[i].info) : NULL;
@@ -748,6 +771,7 @@ static void open_by_id(const char *id)
 
 static void draw_tile_shape(cairo_t *cr, const struct app *a, double cx, double cy, double r)
 {
+    if (a->original) return;  /* its icon is all there is */
     cairo_pattern_t *g = cairo_pattern_create_linear(cx - r * 0.3, cy - r, cx + r * 0.3, cy + r);
     cairo_pattern_add_color_stop_rgb(g, 0, a->top.r, a->top.g, a->top.b);
     cairo_pattern_add_color_stop_rgb(g, 1, a->bottom.r, a->bottom.g, a->bottom.b);
@@ -810,12 +834,21 @@ static void tile_at(int k, double *x, double *y)
 static void draw_tile(cairo_t *cr, const struct app *a, double cx, double cy, int named)
 {
     double full = named ? V.grid.r : dock_r(), r = full * (1 - 0.07 * a->press), U = V.U;
-    nexa_hexagon(cr, cx, cy + 1.6 * U, r);
-    ink(cr, INK, 0.2);
-    cairo_fill(cr);
+    if (!a->original) {
+        nexa_hexagon(cr, cx, cy + 1.6 * U, r);
+        ink(cr, INK, 0.2);
+        cairo_fill(cr);
+    }
     draw_tile_shape(cr, a, cx, cy, r);
     draw_glyph(cr, a, cx, cy, r / V.grid.r);
-    if (a->press > 0) {  /* a pressed icon darkens */
+    if (a->press > 0 && a->original && a->glyph) {  /* a pressed icon darkens, in its own shape */
+        cairo_save(cr);
+        cairo_translate(cr, cx, cy);
+        cairo_scale(cr, r / V.grid.r, r / V.grid.r);
+        ink(cr, INK, 0.28 * a->press);
+        cairo_mask_surface(cr, a->glyph, -0.95 * V.grid.r, -0.95 * V.grid.r);
+        cairo_restore(cr);
+    } else if (a->press > 0) {
         nexa_hexagon(cr, cx, cy, r);
         ink(cr, INK, 0.28 * a->press);
         cairo_fill(cr);
@@ -1520,7 +1553,7 @@ static void draw_sheet_open(cairo_t *cr)
             draw_tile_shape(cr, &V.app[i], x0 + 20 * U, y0 - 22 * U, 13 * U);
             draw_glyph(cr, &V.app[i], x0 + 20 * U, y0 - 22 * U, 13 * U / V.grid.r);
         }
-        text_box(cr, "Inter Semi-Bold", 15 * U, i >= 0 ? V.app[i].name : V.win[w].title, x0 + 41 * U, y0 - 22 * U, 0, cw - 50 * U, 1, WHITE, 1);
+        text_box(cr, "Inter Semi-Bold", 15 * U, android_itself(V.win[w].app_id) ? "Android" : i >= 0 ? V.app[i].name : V.win[w].title, x0 + 41 * U, y0 - 22 * U, 0, cw - 50 * U, 1, WHITE, 1);
         cairo_restore(cr);
     }
     double y = V.H - (CELL_H + 66) * U;
@@ -2084,12 +2117,15 @@ static void go_back(void)
 {
     if (V.front < 0) return;
     const char *id = V.win[V.front].app_id;
-    int ours = !strncmp(id, "nexa-", 5), store = !ours && from_store(id);
-    if (!ours && !store) {
+    int ours = !strncmp(id, "nexa-", 5), android = android_itself(id) || tile_original(id), store = !ours && !android && from_store(id);
+    if (!ours && !android && !store) {
         go_home();
         return;
     }
-    spawn((const char *[]){"wtype", "-k", "XF86Back", NULL});
+    if (!back_key()) {
+        go_home();
+        return;
+    }
     if (store && !V.answer_id) V.answer_id = g_timeout_add(900, no_answer, NULL);  /* one that knows no phone */
 }
 

@@ -27,6 +27,11 @@ int grid_over(const struct grid *g, double dx, double dy);
 void tile_name(const char *id, const char *name, char *out, size_t cap);
 /* Apps that make no sense on a phone's home (PC panels, helpers). */
 int tile_hidden(const char *id);
+/* An Android app (Waydroid gives it this id): shown with its own icon as it
+ * is, not on a hexagon of ours. */
+int tile_original(const char *id);
+/* The window of Android as a whole, not of one app in it. */
+int android_itself(const char *id);
 /* Which icon file has this app's glyph, if it isn't its own icon's name. */
 const char *tile_icon(const char *id, const char *icon);
 

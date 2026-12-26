@@ -33,6 +33,20 @@ fn detached(prog: &str, args: &[&str]) -> Result<(), String> {
     c.spawn().map(drop).map_err(|e| format!("couldn't start {prog}: {e}"))
 }
 
+const ANDROID: &str = "/usr/local/bin/nexa-android";
+
+/// Run nexa-android, which answers with one line of JSON.
+fn android(args: &[&str]) -> Result<Value, String> {
+    let out = Command::new(ANDROID).args(args).env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+        .stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output()
+        .map_err(|e| format!("couldn't run {ANDROID}: {e}"))?;
+    let v: Value = serde_json::from_slice(&out.stdout).map_err(|_| "Android's helper gave no answer".to_string())?;
+    match v["error"].as_str() {
+        Some(e) => Err(e.into()),
+        None => Ok(v),
+    }
+}
+
 /// Is this kernel log line about why hardware doesn't work?
 pub fn hardware_line(line: &str) -> bool {
     let l = line.to_lowercase();
@@ -323,6 +337,17 @@ pub fn perform(a: &Action, root: &Path, caller: &Caller) -> Result<Value, String
             Ok(json!({"done": serde_json::from_str::<Value>(out.trim()).ok()
                 .and_then(|v| v["done"].as_str().map(String::from)).unwrap_or_else(|| "Kept".into())}))
         }
+        Action::AndroidInstall { google } => {
+            // On its own, like OsUpdate; it reports to `nexa-android status`.
+            let _ = fs::remove_file(root.join("run/nexa-android/status.json"));
+            detached(ANDROID, &["install", if *google { "google" } else { "plain" }])?;
+            Ok(json!({"done": "Downloading Android"}))
+        }
+        Action::AndroidCancel => android(&["cancel"]),
+        Action::AndroidStart => android(&["start"]),
+        Action::AndroidStop => android(&["stop"]),
+        // The person asking (SO_PEERCRED), never one named in the request.
+        Action::AndroidRemove => android(&["remove", &caller.uid.to_string()]),
         Action::InstallApp { path, allow_unverified } => apps::install(&apps::Places::under(root), caller.uid, path, *allow_unverified, true),
         Action::UninstallApp(id) => apps::uninstall(&apps::Places::under(root), id),
         Action::VpnList => Ok(vpn::list(&vp)),

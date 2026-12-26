@@ -64,7 +64,7 @@ pause
 exit /b
 
 :phone
-"%QEMU%\qemu-system-aarch64.exe" -M virt -accel tcg,thread=multi -cpu cortex-a76 -smp 4 -m 3G ^
+"%QEMU%\qemu-system-aarch64.exe" -M virt -accel tcg,thread=multi -cpu cortex-a76 -smp 4 -m 4G ^
     -bios "%FIRMWARE%" -drive "file=%IMAGE%,if=none,id=disk,format=qcow2" -device virtio-blk-pci,drive=disk ^
     -device virtio-gpu-pci,xres=720,yres=1440 -device virtio-keyboard-pci -device virtio-tablet-pci ^
     -device virtio-rng-pci -nic user,model=virtio-net-pci -display %WINDOW% -name "NexaOS Mobile" 2>>"%LOG%"

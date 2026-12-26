@@ -40,10 +40,46 @@ app weather Weather "Now and the next days" "Utility;"
 app maps Maps "Look around, find a place and the way there" "Utility;Maps;" "MimeType=x-scheme-handler/geo;" " %u"
 if [ "${NEXA_ARCH:-x86_64}" = aarch64 ]; then
     app phone Phone "Call someone" "Network;Telephony;" "MimeType=x-scheme-handler/tel;" " %u"
+    app androidapps "Android Apps" "Apps made for Android" "Utility;"
+    # Android's service runs as root and mounts what it is told to, so it is
+    # only started by the broker, and only the owner may talk to it. Waydroid's
+    # own way lets any program wake it.
+    rm -f "$rootfs/usr/share/dbus-1/system-services/id.waydro.Container.service"
+    if [ -f "$rootfs/usr/share/dbus-1/system.d/id.waydro.Container.conf" ]; then
+        cat > "$rootfs/usr/share/dbus-1/system.d/id.waydro.Container.conf" << 'BUS_EOF'
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+    <policy context="default">
+        <deny send_destination="id.waydro.Container"/>
+    </policy>
+    <policy group="wheel">
+        <allow send_destination="id.waydro.Container"/>
+    </policy>
+    <policy user="root">
+        <allow own="id.waydro.Container"/>
+        <allow send_destination="id.waydro.Container"/>
+    </policy>
+</busconfig>
+BUS_EOF
+    fi
+    # Before Waydroid's own in the owner's PATH: an Android app's icon runs
+    # "waydroid app launch NAME", which needs that service.
+    cat > "$bin/waydroid" << 'RUN_EOF'
+#!/bin/sh
+case "$1" in app|show-full-ui) [ "$(id -u)" = 0 ] || nexa-brokerd call android_start >/dev/null ;; esac
+# How big things are in Android: 20 times this many dots an inch. 16 is right
+# for a screen shown at twice its size, as a phone's is.
+export GRID_UNIT_PX="${GRID_UNIT_PX:-16}"
+exec /usr/bin/waydroid "$@"
+RUN_EOF
+    chmod +x "$bin/waydroid"
+    # Waydroid's own entry: the same as ours.
+    rm -f "$share/Waydroid.desktop" "$share"/waydroid.*.desktop
     app messages Messages "Write a text" "Network;Telephony;" "MimeType=x-scheme-handler/sms;" " %u"
 else
     rm -rf "$lib/nexa_messages"  # Messages uses Phone; neither is for a PC
     rm -rf "$lib/nexa_phone"
+    rm -rf "$lib/nexa_androidapps"  # until the PC's kernel can run it
 fi
 launcher nexa-ring nexa_ring
 launcher nexa-remind nexa_pocket.remind

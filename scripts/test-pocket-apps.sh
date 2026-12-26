@@ -1,7 +1,7 @@
 #!/bin/sh
 # The everyday apps (phone-apps/) on a phone's screen: Contacts, Phone and
 # Messages with a pretend modem, Clock, Calendar, Camera, Recorder, Weather,
-# Maps (a pretend OpenStreetMap; NET="docker options" and the group "live_maps"
+# Android Apps (a pretend Android), Maps (a pretend OpenStreetMap; NET="docker options" and the group "live_maps"
 # for the real one) and nexa-remind ringing while they are closed. Pictures in OUT_DIR.
 # Usage: sh scripts/test-pocket-apps.sh [OUT_DIR] ["APP APP" ...]
 # (each group runs in a container of its own, side by side)
@@ -17,7 +17,7 @@ image="nexa-pockettest:${version%.*}"
 docker image inspect "$image" >/dev/null 2>&1 ||
     printf 'FROM nexa-apptest:%s\nRUN apk add -q gst-plugins-good alsa-utils py3-gst gstreamer-tools gst-plugins-base-utils || apk add -q gst-plugins-good alsa-utils py3-gst gstreamer-tools\n' "${version%.*}" | docker build -q -t "$image" - >/dev/null
 docker run --rm -v "$repo:/src:ro" -e PYTHONDONTWRITEBYTECODE=1 "$image" sh -c "python3 /src/phone-apps/tests/test_maps.py && python3 /src/phone-apps/tests/test_pocket.py" > "$out/log0.txt" 2>&1 &
-[ $# -gt 0 ] || set -- "contacts phone messages" "clock" "calendar" "camera recorder weather programs" "maps"
+[ $# -gt 0 ] || set -- "contacts phone messages" "clock" "calendar" "camera recorder weather programs" "maps" "androidapps"
 n=1
 for group; do
 # shellcheck disable=SC2086

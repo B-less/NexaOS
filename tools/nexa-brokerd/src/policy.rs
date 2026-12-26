@@ -49,6 +49,13 @@ pub enum Action {
     OsUpdate,
     /// The update this system started from works: keep it.
     OsUpdateConfirm,
+    /// Android (tools/nexa-android), with or without Google's apps.
+    AndroidInstall { google: bool },
+    AndroidCancel,
+    AndroidStart,
+    AndroidStop,
+    /// Android, and everything the person asking has in it.
+    AndroidRemove,
     InstallPackages(Vec<String>),
     RemovePackages(Vec<String>),
     InstallApp { path: String, allow_unverified: bool },
@@ -296,6 +303,13 @@ pub fn parse(action: &str, args: &Value, root: &Path) -> Result<Action, String> 
         "system_update" => Action::SystemUpdate,
         "os_update" => Action::OsUpdate,
         "update_confirm" => Action::OsUpdateConfirm,
+        "android_install" => Action::AndroidInstall {
+            google: args.get("google").and_then(Value::as_bool).ok_or("missing 'google' (true or false)")?,
+        },
+        "android_cancel" => Action::AndroidCancel,
+        "android_start" => Action::AndroidStart,
+        "android_stop" => Action::AndroidStop,
+        "android_remove" => Action::AndroidRemove,
         "install_packages" => Action::InstallPackages(packages(args)?),
         "remove_packages" => {
             let list = packages(args)?;
@@ -379,7 +393,7 @@ impl Action {
     pub fn level(&self) -> Level {
         use Action::*;
         match self {
-            SetHostname(_) | SetTime(_) | InstallPackages(_) | RemovePackages(_) | SystemUpdate | OsUpdate | InstallApp { .. } | UninstallApp(_)
+            SetHostname(_) | SetTime(_) | InstallPackages(_) | RemovePackages(_) | SystemUpdate | OsUpdate | AndroidInstall { .. } | AndroidRemove | InstallApp { .. } | UninstallApp(_)
             | ServiceAtBoot { .. } | ChangePassword { .. } | AddUser { .. } | RemoveUser(_) => Level::Password,
             Service { name, verb } if name == "sshd" || verb == "stop" => Level::Password,
             _ => Level::Allow,
@@ -414,6 +428,11 @@ impl Action {
             // Writes only the saved-files partition; checks the release itself.
             OsUpdate => a(true, vec!["/mnt/nexa-persist", "/run"], true, vec![443], 6 * 3600),
             OsUpdateConfirm => a(true, vec!["/mnt/nexa-persist"], true, vec![], 30), // runs nexa-update
+            // Downloads into /home/.nexa-android; checks what arrives itself.
+            AndroidInstall { .. } => a(true, vec!["/home", "/run"], true, vec![443], 60),
+            AndroidCancel => a(true, vec!["/run"], true, vec![], 10),
+            // Unconfined: a service and its mounts.
+            AndroidStart | AndroidStop | AndroidRemove => a(false, vec![], true, vec![], 300),
             // Installing an app may install its Alpine dependencies too.
             InstallApp { .. } | UninstallApp(_) => a(true, vec!["/"], true, vec![80, 443], 1800),
             VpnList => a(true, vec![], true, vec![], 15),
@@ -449,6 +468,11 @@ impl Action {
             SystemUpdate => "Update the system".into(),
             OsUpdate => "Download and install a new NexaOS".into(),
             OsUpdateConfirm => "Keep the NexaOS update".into(),
+            AndroidInstall { google } => format!("Download Android {}", if *google { "with Google Play" } else { "without Google" }),
+            AndroidCancel => "Stop downloading Android".into(),
+            AndroidStart => "Start Android".into(),
+            AndroidStop => "Turn Android off".into(),
+            AndroidRemove => "Remove Android and everything in it".into(),
             InstallPackages(p) => format!("Install {}", p.join(", ")),
             RemovePackages(p) => format!("Remove {}", p.join(", ")),
             InstallApp { path, .. } => format!("Install the app {}", path.rsplit('/').next().unwrap_or(path)),
@@ -566,6 +590,20 @@ mod tests {
         }
         assert!(parse("uninstall_app", &json!({"id": "../../bin/sh"}), &r).is_err());
         assert_eq!(parse("system_update", &json!({}), &r).unwrap().level(), Level::Password);
+    }
+
+    #[test]
+    fn android_is_installed_and_removed_with_the_password() {
+        let r = root();
+        assert_eq!(parse("android_install", &json!({"google": true}), &r).unwrap(), Action::AndroidInstall { google: true });
+        assert!(parse("android_install", &json!({}), &r).is_err());
+        assert!(parse("android_install", &json!({"google": "yes"}), &r).is_err());
+        for (act, level) in [("android_install", Level::Password), ("android_remove", Level::Password),
+                             ("android_start", Level::Allow), ("android_stop", Level::Allow), ("android_cancel", Level::Allow)] {
+            assert_eq!(parse(act, &json!({"google": false}), &r).unwrap().level(), level, "{act}");
+        }
+        let a = parse("android_install", &json!({"google": false}), &r).unwrap().access();
+        assert!(a.sandbox && a.net == [443] && !a.write.contains(&"/"));
     }
 
     #[test]

@@ -49,6 +49,9 @@ int main(int argc, char **argv)
     tile_name("x", "Nexa ", n, sizeof n);
     CHECK(!strcmp(n, "Nexa "), "a name that is only the prefix stays");
     CHECK(tile_hidden("nexa-power") && tile_hidden("footclient") && tile_hidden("foot") && !tile_hidden("nexa-files"), "PC panels stay off the phone's home");
+    CHECK(tile_original("waydroid.com.android.settings") && !tile_original("nexa-android") && !tile_original("waydroid"), "Android apps keep their own icons, NexaOS's keep the hexagon");
+    CHECK(android_itself("Waydroid") && !android_itself("waydroid.com.android.settings"), "Android's own window is told from its apps'");
+    CHECK(tile_hidden("Waydroid") && !tile_hidden("waydroid.com.android.settings"), "Waydroid's own entry is hidden, its apps aren't");
 
     int used[] = {1, 2, 4};
     CHECK(free_workspace(used, 3) == 3 && free_workspace(used, 0) == 1 && free_workspace(used, 2) == 3, "the lowest free workspace");

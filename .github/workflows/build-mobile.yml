@@ -10,6 +10,7 @@ on:
     paths:
       - '.github/workflows/build-mobile.yml'
       - 'scripts/build-mobile*.sh'
+      - 'kernel.config.mobile.*'
       - 'scripts/provision-rootfs.sh'
       - 'scripts/build-apps.sh'
       - 'scripts/stage-store.sh'
@@ -33,6 +34,8 @@ on:
       - 'settings-app/nexa_settings/phone_pages.py'
       - 'scripts/mobile-disk.sh'
       - 'tools/nexa-update/**'
+      - 'tools/nexa-android/**'
+      - 'tools/nexa-brokerd/**'
       - 'bootsplash*'
   workflow_dispatch:
   # "Build ISO" with the phone chosen (docs/UPDATES.md)
@@ -73,6 +76,14 @@ jobs:
           key: mobile-cargo-${{ hashFiles('tools/Cargo.lock') }}
           restore-keys: mobile-cargo-
 
+      # Its modules are signed with a key made in the kernel's tree and never
+      # copied out, so a cached kernel is as good as a new one.
+      - name: Cache the kernel
+        uses: actions/cache@v4
+        with:
+          path: build/aarch64/kernel
+          key: mobile-kernel-${{ hashFiles('kernel.config.mobile.*', 'scripts/build-mobile-kernel.sh') }}
+
       # As for the PC (build-iso.yml). The number is the time, so that builds
       # started by a push and by "Build ISO" are in one order.
       - name: Build number and update key
@@ -105,7 +116,11 @@ jobs:
           fi
 
       - name: Build
-        run: sudo sh scripts/build-mobile.sh
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends flex bison bc libelf-dev libssl-dev zstd
+          sudo sh scripts/build-mobile.sh
+          sudo chown -R "$(id -u)" build/aarch64/kernel
 
       - name: Start it in QEMU and check it
         run: |

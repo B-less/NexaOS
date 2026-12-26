@@ -1,4 +1,4 @@
-from nexa_weather.app import main
+from nexa_maps.app import main
 
 if __name__ == "__main__":
     main()

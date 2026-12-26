@@ -46,10 +46,10 @@ python3 /src/tools-c/nexa-hive/tests/$T
 }
 # Each part in a container of its own, at the same time.
 pids=
-for t in ${PARTS:-headless_hive.py headless_typing.py headless_opening.py headless_back.py}; do
+for t in ${PARTS:-headless_hive.py headless_typing.py headless_opening.py headless_back.py headless_android.py}; do
     part "$t" > "$out/$t.log" 2>&1 & pids="$pids $!"
 done
 bad=0
 for p in $pids; do wait "$p" || bad=1; done
-for t in ${PARTS:-headless_hive.py headless_typing.py headless_opening.py headless_back.py}; do echo "== $t"; grep -vE "dbus-|SpiRegistry" "$out/$t.log"; done
+for t in ${PARTS:-headless_hive.py headless_typing.py headless_opening.py headless_back.py headless_android.py}; do echo "== $t"; grep -vE "dbus-|SpiRegistry" "$out/$t.log"; done
 exit $bad

@@ -63,6 +63,8 @@ USB/SD drives (re-checked against sysfs), only under `/media`.
 | `install_packages`, `remove_packages` | `names` | yes | names only (no options/paths); NexaOS's own packages can't be removed |
 | `install_app`, `uninstall_app` | `path` / `id` | yes | .nexa apps, see below |
 | `vpn_list`, `vpn_import`, `vpn_up`, `vpn_down`, `vpn_remove` | `name`, `config` | | WireGuard; files that run commands are refused |
+| `android_install`, `android_remove` | `google` (install) | yes | Android for Android apps, done by `nexa-android`: HTTPS and a checksum for every file. Removing takes the caller's Android apps and their data with it |
+| `android_start`, `android_stop`, `android_cancel` | | | the Android that is installed; pausing a download |
 | `list_drives`, `mount_drive`, `unmount_drive`, `eject_drive` | `name` | | removable drives only |
 | `change_password` | `new_password` | yes | your own; on a phone with encrypted files the owner's also becomes what opens them |
 | `set_full_name` | `full_name` | no | your own; what the lock screen calls you |

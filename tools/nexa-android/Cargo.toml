@@ -1,0 +1,10 @@
+[package]
+name = "nexa-android"
+version = "0.1.0"
+edition = "2021"
+description = "Android in NexaOS: downloads it when the owner asks, starts, stops and removes it (Waydroid)"
+
+[dependencies]
+libc = "0.2"
+serde_json = "1"
+sha2 = "0.10"

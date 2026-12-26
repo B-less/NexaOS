@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 void grid_init(struct grid *g, double w, double top, double bottom, int across, int kept, double unit)
 {
@@ -63,10 +64,21 @@ int tile_hidden(const char *id)
     static const char *const no[] = {
         "foot", "org.codeberg.dnkl.foot", "foot-server", "footclient", "org.codeberg.dnkl.foot-server", "org.codeberg.dnkl.footclient", "htop",
         "nexa-lock", "nexa-nexus", "nexa-power", "nexa-setup", "nexa-volume", "nexa-network", "nexa-browser-tor",
-        "nexa-screenshot", "nexa-colorpicker", "nexa-start", "nexa-control"};
+        "nexa-screenshot", "nexa-colorpicker", "nexa-start", "nexa-control",
+        "Waydroid"  /* "Android Apps" opens it */};
     for (size_t i = 0; i < sizeof no / sizeof *no; i++)
         if (!strcmp(id, no[i])) return 1;
     return 0;
+}
+
+int tile_original(const char *id)
+{
+    return !strncmp(id, "waydroid.", 9);
+}
+
+int android_itself(const char *id)
+{
+    return !strcasecmp(id, "waydroid");
 }
 
 const char *tile_icon(const char *id, const char *icon)

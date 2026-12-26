@@ -142,7 +142,7 @@ drives layer already are). On top:
 ## 6. Apps
 
 - **The phone's own apps** (`phone-apps/`, December 2026): Phone, Contacts,
-  Messages, Clock, Calendar, Camera, Recorder, Weather and Maps. All but Phone and
+  Messages, Clock, Calendar, Camera, Recorder, Weather, Maps and Android Apps. All but Phone, Android Apps and
   Messages are on the PC too. They share one private SQLite file
   (`~/.local/share/nexa-pocket/pocket.db`), so the keypad knows your people
   and the Calendar their birthdays. **nexa-remind** runs in the background:
@@ -218,8 +218,11 @@ starts it on Windows.
 
 - **One set of build scripts.** `NEXA_ARCH=aarch64` (scripts/arch.sh) picks the
   containers and puts everything in `build/aarch64/`.
-- **Kernel:** Alpine's `linux-virt`, only for QEMU. Phones get
-  postmarketOS's kernel for their model (P1).
+- **Kernel:** NexaOS's own (`kernel.config.mobile.*`, built by
+  `scripts/build-mobile-kernel.sh`), only for QEMU. It began as Alpine's
+  `linux-virt` and has what Android apps need, which none of Alpine's has
+  (docs/ANDROID_APPS_PLAN.md). Phones get postmarketOS's kernel for their
+  model (P1).
 - **Packages:** build.conf's lists, minus `MOBILE_PACKAGES_DROP`.
 - **The disk** (`scripts/mobile-disk.sh`) is GRUB, a NexaOS that is never
   written to, and a partition for files and settings, which grows to 10 GB.
