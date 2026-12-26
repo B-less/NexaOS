@@ -28,10 +28,10 @@ cp "$repo"/rootfs/usr/share/applications/*.desktop "$root/usr/share/applications
 NEXAOS_BASE="$repo" NEXA_ARCH=aarch64 sh "$repo/scripts/stage-phone-apps.sh" "$root" >/dev/null
 part() {
 docker run --rm --cap-add SYS_NICE -v "$repo:/src:ro" -v "$root/usr/share/applications:/desktop:ro" -v "$(cd "$out" && pwd):/out" -e OUT=/out -e T="$1" -e ONLY ${SLOW:+--cpus "$SLOW"} "nexa-apptest:${version%.*}" sh -c '
-apk info -e wtype wvkbd | grep -q wvkbd || apk add --no-cache -q wtype wvkbd >/dev/null
+apk info -e wtype wvkbd libnotify | grep -q wvkbd || apk add --no-cache -q wtype wvkbd libnotify >/dev/null
 export XDG_RUNTIME_DIR=/tmp/xdg WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 HOME=/root
 mkdir -p $XDG_RUNTIME_DIR /tmp/bin && chmod 700 $XDG_RUNTIME_DIR
-cp /src/build/test/nexa-hive /src/build/native/nexa-signald /src/build/native/nexa-signalctl /tmp/bin/
+cp /src/build/test/nexa-hive /src/build/native/nexa-signald /src/build/native/nexa-signalctl /src/screenshot/nexa-screenshot /tmp/bin/
 export PATH=/tmp/bin:$PATH
 mkdir -p /usr/share/icons && cp -r /src/assets/iconset/NexaHexa /usr/share/icons/
 printf "output * resolution 720x1440 scale 2 bg #000000 solid_color\nseat * xcursor_theme Adwaita 24\ndefault_border none\ndefault_floating_border none\nworkspace_layout tabbed\nhide_edge_borders --i3 none\n" > /tmp/sway.conf
@@ -46,10 +46,10 @@ python3 /src/tools-c/nexa-hive/tests/$T
 }
 # Each part in a container of its own, at the same time.
 pids=
-for t in ${PARTS:-headless_hive.py headless_typing.py headless_opening.py}; do
+for t in ${PARTS:-headless_hive.py headless_typing.py headless_opening.py headless_back.py}; do
     part "$t" > "$out/$t.log" 2>&1 & pids="$pids $!"
 done
 bad=0
 for p in $pids; do wait "$p" || bad=1; done
-for t in ${PARTS:-headless_hive.py headless_typing.py headless_opening.py}; do echo "== $t"; grep -vE "dbus-|SpiRegistry" "$out/$t.log"; done
+for t in ${PARTS:-headless_hive.py headless_typing.py headless_opening.py headless_back.py}; do echo "== $t"; grep -vE "dbus-|SpiRegistry" "$out/$t.log"; done
 exit $bad

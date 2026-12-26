@@ -3,7 +3,7 @@
 # make test: the engine's unit tests (no screen needed).
 CFLAGS ?= -O2 -g0
 CFLAGS += -std=gnu11 -Wall -Wextra -Werror -fstack-protector-strong \
-          -D_FORTIFY_SOURCE=2 -fPIE
+          -D_FORTIFY_SOURCE=2 -fPIE -I../../nexalang/src
 LDFLAGS += -pie -Wl,-z,relro,-z,now
 
 build/backup: src/main.c src/engine.c src/engine.h | build

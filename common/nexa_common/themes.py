@@ -763,6 +763,9 @@ def apply(name=None, opacity=None, home=None, reload=True, glass=None, icon_styl
         existing = ""
     block = gtk_css_block(t, EDGE_LIGHT[glass_tint] if shown_glass else None)
     _write(css_path, merge_gtk_css(existing, block))
+    if os.environ.get("NEXA_PHONE") == "1":  # for apps in C and NexaLang (phone_ui.h)
+        from . import phonecss
+        _write(os.path.join(cfg, "gtk-3.0", "nexa-phone.css"), phonecss.css())
     css4 = os.path.join(cfg, "gtk-4.0", "gtk.css")  # the same colours for apps on GTK 4
     try:
         with open(css4) as f:

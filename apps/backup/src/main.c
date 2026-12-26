@@ -26,6 +26,7 @@
 #include <unistd.h>
 
 #include "engine.h"
+#include "phone_ui.h"
 
 #define APP_ID "backup"
 #define STALE_DAYS 7
@@ -38,6 +39,7 @@ typedef struct {
 
 typedef struct {
     GtkWidget *win, *stack, *nav[3];
+    GtkWidget *tabs, *put_left;  /* on a phone: hidden inside a backup */
     char *home, *conf;
     /* drives */
     GPtrArray *drives;  /* Drive* */
@@ -69,6 +71,7 @@ typedef struct {
 static App app;
 
 static void state_changed(void);
+static void phone_put(gboolean open);
 static void fill_drives(void);
 static void fill_status(void);
 static void fill_snaps(void);
@@ -440,9 +443,14 @@ static gboolean watch_drives(gpointer d)
     if (g_strcmp0(key->str, app.drives_key)) {
         g_free(app.drives_key);
         app.drives_key = g_strdup(key->str);
+        Drive *d = current_drive();
+        char *was = d && d->mounted ? g_strdup(d->path) : NULL;
         fill_drives();
         fill_status();
-        fill_snaps();
+        d = current_drive();
+        /* Another drive came or went: the backup being looked at stays open. */
+        if (!app.snap || !d || !d->mounted || g_strcmp0(was, d->path)) fill_snaps();
+        g_free(was);
     }
     g_string_free(key, TRUE);
     return G_SOURCE_CONTINUE;
@@ -885,6 +893,7 @@ static void fill_browse(void)
 {
     gtk_container_foreach(GTK_CONTAINER(app.browse_list), destroy_child, NULL);
     gtk_widget_set_visible(app.browse_box, app.snap != NULL);
+    phone_put(app.snap != NULL && !g_strcmp0(gtk_stack_get_visible_child_name(GTK_STACK(app.stack)), "put"));
     put_label();
     if (!app.snap) {
         state_changed();
@@ -1194,6 +1203,29 @@ static void follow_theme(void)
 
 /* ---- pages ---- */
 
+/* On a phone the backups and what is in one of them are two pages. */
+static void phone_put(gboolean open)
+{
+    if (!nexa_phone()) return;
+    gtk_widget_set_visible(app.put_left, !open);
+    gtk_widget_set_visible(app.tabs, !open);
+    nexa_phone_page(app.win, open ? "In this backup" : "Backup", open);
+}
+static gboolean phone_back(void)
+{
+    int page = !g_strcmp0(gtk_stack_get_visible_child_name(GTK_STACK(app.stack)), "put");
+    if (!page || !app.snap) return FALSE;
+    if (*gtk_entry_get_text(GTK_ENTRY(app.search))) gtk_entry_set_text(GTK_ENTRY(app.search), "");
+    else if (*app.folder) on_up(NULL, NULL);
+    else {
+        app.snap = NULL;
+        gtk_list_box_unselect_all(GTK_LIST_BOX(app.snap_list));
+        fill_browse();
+    }
+    nexa_phone_stop_writing(app.win);
+    return TRUE;
+}
+
 static void show_page(int i)
 {
     static const char *names[3] = {"backup", "choice", "put"};
@@ -1218,21 +1250,22 @@ static GtkWidget *scroller(GtkWidget *child)
     GtkWidget *s = gtk_scrolled_window_new(NULL, NULL);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(s), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_container_add(GTK_CONTAINER(s), child);
+    nexa_phone_scroll(s);
     return s;
 }
 
 static GtkWidget *page(void)
 {
     GtkWidget *p = gtk_box_new(GTK_ORIENTATION_VERTICAL, 16);
-    add_class(p, "page");
-    g_object_set(p, "margin", 24, NULL);
+    if (!nexa_phone()) add_class(p, "page");  /* a scroller's child: see phone_ui.h */
+    g_object_set(p, "margin", nexa_phone() ? 14 : 24, NULL);
     return p;
 }
 
 static GtkWidget *build_backup_page(void)
 {
     GtkWidget *p = page();
-    GtkWidget *card = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
+    GtkWidget *card = gtk_box_new(nexa_phone() ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL, 16);
     add_class(card, "card");
     app.badge = gtk_drawing_area_new();
     gtk_widget_set_size_request(app.badge, 72, 72);
@@ -1300,11 +1333,13 @@ static GtkWidget *build_choice_page(void)
 
 static GtkWidget *build_put_page(void)
 {
+    gboolean phone = nexa_phone();
     GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 16);
     add_class(outer, "page");
-    g_object_set(outer, "margin", 24, NULL);
+    g_object_set(outer, "margin", phone ? 14 : 24, NULL);
     GtkWidget *left = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-    gtk_widget_set_size_request(left, 280, -1);
+    if (!phone) gtk_widget_set_size_request(left, 280, -1);
+    app.put_left = left;
     gtk_box_pack_start(GTK_BOX(left), label("Backups on this drive", "title", 0), FALSE, FALSE, 0);
     app.snap_list = gtk_list_box_new();
     g_signal_connect(app.snap_list, "row-activated", G_CALLBACK(on_snap_row), NULL);
@@ -1313,7 +1348,7 @@ static GtkWidget *build_put_page(void)
     app.snap_empty = label("", "sub", 0);
     keep_hidden(app.snap_empty);
     gtk_box_pack_start(GTK_BOX(left), app.snap_empty, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(outer), left, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(outer), left, phone, phone, 0);
 
     app.browse_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
@@ -1325,11 +1360,12 @@ static GtkWidget *build_put_page(void)
     app.search = gtk_search_entry_new();
     gtk_entry_set_placeholder_text(GTK_ENTRY(app.search), "Find a file in this backup");
     g_signal_connect(app.search, "search-changed", G_CALLBACK(on_search), NULL);
-    gtk_box_pack_start(GTK_BOX(bar), app.search, FALSE, FALSE, 0);
+    if (phone) gtk_box_pack_start(GTK_BOX(app.browse_box), app.search, FALSE, FALSE, 0);
+    else gtk_box_pack_start(GTK_BOX(bar), app.search, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(app.browse_box), bar, FALSE, FALSE, 0);
     app.browse_list = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_box_pack_start(GTK_BOX(app.browse_box), scroller(app.browse_list), TRUE, TRUE, 0);
-    GtkWidget *act = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *act = gtk_box_new(phone ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL, 8);
     app.put_where = gtk_combo_box_text_new();
     gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.put_where), "Where they were");
     gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app.put_where), "Into a new folder in my home");
@@ -1337,8 +1373,10 @@ static GtkWidget *build_put_page(void)
     gtk_box_pack_start(GTK_BOX(act), app.put_where, FALSE, FALSE, 0);
     app.put_btn = button("Put Back Everything", "Copy them back from the drive", G_CALLBACK(on_put), NULL, "primary");
     gtk_box_pack_start(GTK_BOX(act), app.put_btn, FALSE, FALSE, 0);
-    gtk_box_pack_end(GTK_BOX(act), button("Delete This Backup", NULL, G_CALLBACK(on_delete_snap), NULL, "danger-text"), FALSE, FALSE, 0);
-    gtk_box_pack_end(GTK_BOX(act), button("Check", "Read every copy in this backup again", G_CALLBACK(on_check), NULL, NULL), FALSE, FALSE, 0);
+    GtkWidget *more = phone ? gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8) : act;
+    if (phone) gtk_box_pack_start(GTK_BOX(act), more, FALSE, FALSE, 0);
+    gtk_box_pack_end(GTK_BOX(more), button("Delete This Backup", NULL, G_CALLBACK(on_delete_snap), NULL, "danger-text"), FALSE, FALSE, 0);
+    gtk_box_pack_end(GTK_BOX(more), button("Check", "Read every copy in this backup again", G_CALLBACK(on_check), NULL, NULL), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(app.browse_box), act, FALSE, FALSE, 0);
     app.put_msg = label("", NULL, 0);
     keep_hidden(app.put_msg);
@@ -1562,20 +1600,26 @@ int main(int argc, char **argv)
     app.win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_window_set_default_size(GTK_WINDOW(app.win), 900, 640);
     gtk_window_set_icon_name(GTK_WINDOW(app.win), APP_ID);
-    GtkWidget *bar = gtk_header_bar_new();
+    gboolean phone = nexa_phone();
+    GtkWidget *bar = phone ? nexa_phone_window(app.win, phone_back) : gtk_header_bar_new();
     gtk_header_bar_set_show_close_button(GTK_HEADER_BAR(bar), FALSE);
-    GtkWidget *nav = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
-    const char *names[3] = {"Back Up", "What to Back Up", "Put Back"};
+    GtkWidget *nav = app.tabs = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    const char *names[3] = {"Back Up", phone ? "Folders" : "What to Back Up", "Put Back"};
     const char *tips[3] = {"Back up to a drive (Alt+1)", "Which folders (Alt+2)", "Get files back from a backup (Alt+3)"};
     for (int i = 0; i < 3; i++) {
         app.nav[i] = button(names[i], tips[i], G_CALLBACK(on_nav), GINT_TO_POINTER(i), "nav");
         gtk_widget_set_can_focus(app.nav[i], FALSE);
-        gtk_box_pack_start(GTK_BOX(nav), app.nav[i], FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(nav), app.nav[i], phone, phone, 0);
     }
-    gtk_header_bar_pack_start(GTK_HEADER_BAR(bar), nav);
-    gtk_header_bar_pack_end(GTK_HEADER_BAR(bar), title_button("window-close-symbolic", "Close (Ctrl+Q)", "close", G_CALLBACK(on_close)));
-    gtk_header_bar_pack_end(GTK_HEADER_BAR(bar), title_button("window-minimize-symbolic", "Minimize", "minimize", G_CALLBACK(on_minimize)));
-    gtk_window_set_titlebar(GTK_WINDOW(app.win), bar);
+    if (phone) {
+        g_object_set(nav, "margin-start", 14, "margin-end", 14, NULL);
+        nexa_phone_page(app.win, "Backup", FALSE);
+    } else {
+        gtk_header_bar_pack_start(GTK_HEADER_BAR(bar), nav);
+        gtk_header_bar_pack_end(GTK_HEADER_BAR(bar), title_button("window-close-symbolic", "Close (Ctrl+Q)", "close", G_CALLBACK(on_close)));
+        gtk_header_bar_pack_end(GTK_HEADER_BAR(bar), title_button("window-minimize-symbolic", "Minimize", "minimize", G_CALLBACK(on_minimize)));
+        gtk_window_set_titlebar(GTK_WINDOW(app.win), bar);
+    }
     gtk_window_set_title(GTK_WINDOW(app.win), "Backup");
     app.stack = gtk_stack_new();
     gtk_stack_set_transition_type(GTK_STACK(app.stack), GTK_STACK_TRANSITION_TYPE_CROSSFADE);
@@ -1583,7 +1627,14 @@ int main(int argc, char **argv)
     gtk_stack_add_named(GTK_STACK(app.stack), build_backup_page(), "backup");
     gtk_stack_add_named(GTK_STACK(app.stack), build_choice_page(), "choice");
     gtk_stack_add_named(GTK_STACK(app.stack), build_put_page(), "put");
-    gtk_container_add(GTK_CONTAINER(app.win), app.stack);
+    if (phone) {
+        GtkWidget *all = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        gtk_box_pack_start(GTK_BOX(all), nav, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(all), app.stack, TRUE, TRUE, 0);
+        gtk_container_add(GTK_CONTAINER(app.win), all);
+    } else {
+        gtk_container_add(GTK_CONTAINER(app.win), app.stack);
+    }
     g_signal_connect(app.win, "key-press-event", G_CALLBACK(on_key), NULL);
     g_signal_connect(app.win, "delete-event", G_CALLBACK(on_delete_event), NULL);
     g_signal_connect(app.win, "destroy", G_CALLBACK(gtk_main_quit), NULL);

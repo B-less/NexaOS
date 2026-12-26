@@ -47,6 +47,9 @@
 #define MAX_NOTES 30
 #define LINE_H 26      /* in units: a unit is 1/360 of the screen's width */
 #define CELL_H 28
+#define EDGE_TOUCH 11     /* how much of each side is for going back */
+#define EDGE_W 60         /* ...and what is drawn there */
+#define BACK_AT 46        /* this far in: it goes back */
 #define HOLD_MS 480
 #define SLOP 8.0       /* units a finger may move and still tap */
 #define DOCK 4         /* icons in it */
@@ -66,13 +69,17 @@ struct app {
     double press;             /* 0..1, shown pressed */
 };
 
-enum { NONE_, HOME, LINE, CELL, SHEET, BANNER };
+enum { NONE_, HOME, LINE, CELL, SHEET, BANNER, EDGE_L, EDGE_R };
 enum { S_CLOSED, S_PULL, S_OPEN };   /* what the sheet surface shows */
-enum { T_WIFI, T_BT, T_QUIET, T_MUTE, T_SETTINGS, T_LOCK, T_POWER, NTOGGLES, T_SUN, T_LOUD };  /* the last two: only signs */
+enum { T_WIFI, T_BT, T_QUIET, T_MUTE, T_SETTINGS, T_LOCK, T_POWER, T_SHOT, NTOGGLES, T_SUN, T_LOUD };  /* the last two: only signs */
 
 static struct {
     GtkWidget *home, *line, *cell, *sheet, *banner;          /* windows */
     GtkWidget *ahome, *aline, *acell, *asheet, *abanner;     /* their areas */
+    GtkWidget *edge[2], *aedge[2];       /* left and right: a swipe in from there goes back */
+    nexa_spring back;                    /* how far in, 0 .. 1 */
+    double back_y;
+    guint answer_id;                     /* waiting for an app to go back */
     double W, H, U;
     struct app app[MAX_APPS];
     int napp, shown[MAX_APPS], nshown;   /* after the search */
@@ -111,7 +118,7 @@ static struct {
     double pull_from, sheet_scroll, note_dx;
     nexa_spring cards, lift;             /* which card is in the middle; the one being thrown */
     int lift_card;
-    int power_open;
+    int power_open, shoot;               /* shoot: a picture, once the sheet is gone */
     int lit[NTOGGLES], have[NTOGGLES];
     char wifi_path[200], bt_path[200];
     int volume, muted, bright;           /* percent; bright -1: no backlight */
@@ -149,6 +156,7 @@ static void refresh(void);
 static void write_state(void);
 static void read_status(void);
 static void show_sheet(int mode);
+static void place_edges(void);
 static void go_home(void);
 
 static double now_s(void) { return g_get_monotonic_time() / 1e6; }
@@ -498,6 +506,7 @@ static void refresh(void)
     for (int i = 0; i < n; i++) ids[i] = V.win[i].id, cap[i] = V.win[i].capture;
     thumbs_set_windows(ids, cap, n);
     if (V.mode == S_OPEN && !V.nrecent && V.lift_card < 0) V.pull.target = 0;
+    place_edges();
     count_open();
     redraw_all();
     start_anim();
@@ -1150,12 +1159,54 @@ static gboolean draw_cell(GtkWidget *w, cairo_t *cr, gpointer d)
     return FALSE;
 }
 
+/* The edges: nothing to see until a finger comes in from one, then the way
+ * back, in the colour of "let go now" once it is far enough. */
+static gboolean draw_edge(GtkWidget *w, cairo_t *cr, gpointer d)
+{
+    int right = w == V.aedge[1];
+    double U = V.U, r = 19 * U, p = clamp(V.back.value, 0, 1), wide = EDGE_W * U;
+    if (p <= 0.02 || (V.on == EDGE_L && right) || (V.on == EDGE_R && !right)) return FALSE;
+    double x = -r + p * (2 * r + 6 * U), y = clamp(V.back_y, r, gtk_widget_get_allocated_height(w) - r), s = 5.5 * U;
+    if (right) x = wide - x;
+    nexa_hexagon(cr, x, y, r);
+    ink(cr, p >= 1 ? CORAL2 : INK, p >= 1 ? 1 : 0.72);
+    cairo_fill(cr);
+    cairo_move_to(cr, x + s * 0.5, y - s);
+    cairo_line_to(cr, x - s * 0.6, y);
+    cairo_line_to(cr, x + s * 0.5, y + s);
+    cairo_set_line_width(cr, 2.6 * U);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+    ink(cr, WHITE, 1);
+    cairo_stroke(cr);
+    return FALSE;
+}
+
+/* They are there over an app only. */
+static void place_edges(void)
+{
+    int want = V.W && V.front >= 0 && V.mode == S_CLOSED;
+    for (int i = 0; i < 2; i++) {
+        if (V.on == EDGE_L + i || want == gtk_widget_get_visible(V.edge[i])) continue;
+        if (want) gtk_widget_show_all(V.edge[i]);
+        else gtk_widget_hide(V.edge[i]);
+    }
+}
+static void on_edge_size(GtkWidget *w, GdkRectangle *a, gpointer d)
+{
+    /* Only the outermost strip takes the finger; the rest is to draw on. */
+    int thin = (int)(EDGE_TOUCH * V.U);
+    cairo_region_t *r = cairo_region_create_rectangle(&(cairo_rectangle_int_t){w == V.edge[1] ? a->width - thin : 0, 0, thin, a->height});
+    gtk_widget_input_shape_combine_region(w, r);
+    cairo_region_destroy(r);
+}
+
 /* ---------- the sheet ---------- */
 
-static const char *const TOGGLE[NTOGGLES] = {"Wi-Fi", "Bluetooth", "Quiet", "Mute", "Settings", "Lock", "Power"};
+static const char *const TOGGLE[NTOGGLES] = {"Wi-Fi", "Bluetooth", "Quiet", "Mute", "Settings", "Lock", "Power", "Screenshot"};
 
 /* Its panes: Wi-Fi and Bluetooth in one, two tall sliders beside it, four
- * buttons under them; Power is at the top right. */
+ * buttons under them; the screenshot and Power are at the top right. */
 #define PANE_GAP 12.0
 static double pane_w(void) { return (V.W - 32 * V.U - 3 * PANE_GAP * V.U) / 4; }
 static double panes_top(void) { return (82 + 54 * V.power_open) * V.U; }
@@ -1170,9 +1221,9 @@ static void toggle_at(int i, double *x, double *y, double *r)
         *r = 21 * U;
         *x = pane_x(0) + 33 * U;
         *y = panes_top() + h * (i == T_WIFI ? 0.27 : 0.73);
-    } else if (i == T_POWER) {
+    } else if (i == T_POWER || i == T_SHOT) {
         *r = 18 * U;
-        *x = V.W - 34 * U;
+        *x = V.W - (i == T_POWER ? 34 : 78) * U;
         *y = 55 * U;
     } else {
         *r = 30 * U;
@@ -1270,6 +1321,16 @@ static void draw_toggle_glyph(cairo_t *cr, int i, double x, double y, double s, 
         cairo_new_sub_path(cr);
         cairo_arc(cr, x, y - s * 0.1, s * 0.22, G_PI, 0);
         break;
+    case T_SHOT:  /* the four corners of a picture */
+        for (int k = 0; k < 4; k++) {
+            double sx = k & 1 ? 1 : -1, sy = k & 2 ? 1 : -1;
+            cairo_move_to(cr, x + sx * s * 0.42, y + sy * s * 0.14);
+            cairo_line_to(cr, x + sx * s * 0.42, y + sy * s * 0.42);
+            cairo_line_to(cr, x + sx * s * 0.14, y + sy * s * 0.42);
+        }
+        cairo_new_sub_path(cr);
+        cairo_arc(cr, x, y, s * 0.12, 0, 2 * G_PI);
+        break;
     default:
         cairo_new_sub_path(cr);
         cairo_arc(cr, x, y + s * 0.04, s * 0.38, -0.3 * G_PI, 1.3 * G_PI);
@@ -1341,8 +1402,8 @@ static void draw_sheet_quick(cairo_t *cr)
     time_t t = time(NULL);
     struct tm tm;
     localtime_r(&t, &tm);
-    strftime(b, sizeof b, "%A, %-d %B", &tm);
-    text_box(cr, "Inter Display Bold", 22 * U, b, 20 * U, 55 * U, 0, V.W - 84 * U, 1, WHITE, 1);
+    strftime(b, sizeof b, "%a, %-d %B", &tm);
+    text_box(cr, "Inter Display Bold", 22 * U, b, 20 * U, 55 * U, 0, V.W - 126 * U, 1, WHITE, 1);
     pill(cr, pane_x(0), panes_top(), big_pane(), big_pane(), 28 * U);
     nexa_pane(cr, panes_top(), big_pane(), U, 0.16, 1);
     for (int i = 0; i < NTOGGLES; i++) {
@@ -1362,7 +1423,7 @@ static void draw_sheet_quick(cairo_t *cr)
         if (i == T_WIFI || i == T_BT) {
             text(cr, "Inter Semi-Bold", 13 * U, TOGGLE[i], x + r + 9 * U, y - 7 * U, 0, WHITE, 1);
             text(cr, "Inter", 12 * U, dead ? "Not here" : on ? "On" : "Off", x + r + 9 * U, y + 9 * U, 0, WHITE, 0.8);
-        } else if (i != T_POWER) text(cr, "Inter Medium", 11 * U, TOGGLE[i], x, y + r + 13 * U, 1, WHITE, 0.95);
+        } else if (i != T_POWER && i != T_SHOT) text(cr, "Inter Medium", 11 * U, TOGGLE[i], x, y + r + 13 * U, 1, WHITE, 0.95);
     }
     if (V.power_open) {
         static const char *const what[2] = {"Restart", "Turn off"};
@@ -1686,6 +1747,10 @@ static void toggle(int i)
     case T_POWER:
         V.power_open = !V.power_open;
         break;
+    case T_SHOT:
+        V.shoot = 1;
+        V.pull.target = 0;
+        break;
     }
     redraw_all();
     start_anim();
@@ -1701,9 +1766,10 @@ static void show_sheet(int mode)
         V.sheet_scroll = 0;
         V.lift_card = -1;
         gtk_widget_show_all(V.sheet);
+        place_edges();
         keyboard(0);
         if (mode == S_PULL) {
-            V.have[T_QUIET] = V.have[T_SETTINGS] = V.have[T_LOCK] = V.have[T_POWER] = 1;
+            V.have[T_QUIET] = V.have[T_SETTINGS] = V.have[T_LOCK] = V.have[T_POWER] = V.have[T_SHOT] = 1;
             read_volume();
             read_notes();
             read_radio(0);
@@ -1720,6 +1786,12 @@ static void show_sheet(int mode)
 }
 
 /* ---------- motion ---------- */
+
+static gboolean take_picture(gpointer d)
+{
+    spawn((const char *[]){"nexa-screenshot", NULL});
+    return G_SOURCE_REMOVE;
+}
 
 static gboolean anim(gpointer d)
 {
@@ -1757,10 +1829,17 @@ static gboolean anim(gpointer d)
             V.mode = S_CLOSED;
             thumbs_run(0, 0);
             gtk_widget_hide(V.sheet);
+            place_edges();
             keyboard_follow();
             redraw(V.aline);
+            if (V.shoot) g_timeout_add(150, take_picture, NULL);  /* drawn without the sheet by then */
+            V.shoot = 0;
             write_state();
         }
+    }
+    if (V.on != EDGE_L && V.on != EDGE_R) {
+        V.back.target = 0;
+        if (nexa_spring_step(&V.back, dt)) busy = 1, redraw(V.aedge[0]), redraw(V.aedge[1]);
     }
     static double placed;
     if (nexa_spring_step(&V.banner_y, dt)) busy = 1;
@@ -1776,6 +1855,7 @@ static gboolean anim(gpointer d)
         nexa_spring_snap(&V.scroll);
         nexa_spring_snap(&V.cards);
         nexa_spring_snap(&V.cell_pull);
+        if (V.on != EDGE_L && V.on != EDGE_R) nexa_spring_snap(&V.back);
     }
     if (busy) return G_SOURCE_CONTINUE;
     V.anim_id = 0;
@@ -1876,7 +1956,8 @@ static void finger_down(int on, double x, double y)
         }
     }
     if (V.hold_id) g_source_remove(V.hold_id);
-    V.hold_id = g_timeout_add(HOLD_MS, on_hold, NULL);
+    V.hold_id = on == EDGE_L || on == EDGE_R ? 0 : g_timeout_add(HOLD_MS, on_hold, NULL);
+    V.back_y = y;
     start_anim();
 }
 
@@ -1950,7 +2031,66 @@ static void finger_move(double x, double y)
         break;
     case BANNER:
         break;
+    case EDGE_L: case EDGE_R:
+        V.back.value = V.back.target = clamp((V.on == EDGE_L ? dx : -dx) / (BACK_AT * U), 0, 1);
+        V.back.velocity = 0;
+        redraw(V.aedge[V.on == EDGE_R]);
+        break;
     }
+}
+
+/* Back: NexaOS's own apps, and those from its Store, know what that means
+ * where they are (phone.py's go_back, phone_ui.h). At their first page they
+ * write "home" into $XDG_RUNTIME_DIR/nexa-back, which a confined app can. */
+static gboolean no_answer(gpointer d)
+{
+    V.answer_id = 0;
+    go_home();
+    return G_SOURCE_REMOVE;
+}
+static void on_answer(GFileMonitor *m, GFile *f, GFile *o, GFileMonitorEvent ev, gpointer d)
+{
+    if (ev != G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT && ev != G_FILE_MONITOR_EVENT_CREATED && ev != G_FILE_MONITOR_EVENT_RENAMED &&
+        ev != G_FILE_MONITOR_EVENT_MOVED_IN) return;
+    char *path = g_build_filename(g_get_user_runtime_dir(), "nexa-back", NULL), *what = NULL;
+    if (g_file_get_contents(path, &what, NULL, NULL) && *what) {
+        if (V.answer_id) g_source_remove(V.answer_id);
+        V.answer_id = 0;
+        unlink(path);
+        if (g_str_has_prefix(what, "home")) go_home();
+    }
+    g_free(what);
+    g_free(path);
+}
+static void watch_answers(void)
+{
+    char *path = g_build_filename(g_get_user_runtime_dir(), "nexa-back", NULL);
+    GFile *f = g_file_new_for_path(path);
+    unlink(path);
+    GFileMonitor *m = g_file_monitor_file(f, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL);  /* kept */
+    if (m) g_file_monitor_set_rate_limit(m, 50), g_signal_connect(m, "changed", G_CALLBACK(on_answer), NULL);
+    g_object_unref(f);
+    g_free(path);
+}
+static int from_store(const char *id)
+{
+    const char *dir = g_getenv("NEXA_RUN_REGISTRY");
+    char *path = g_strdup_printf("%s/%s.json", dir ? dir : "/var/lib/nexa-packages", id);
+    int is = !strchr(id, '/') && g_file_test(path, G_FILE_TEST_EXISTS);
+    g_free(path);
+    return is;
+}
+static void go_back(void)
+{
+    if (V.front < 0) return;
+    const char *id = V.win[V.front].app_id;
+    int ours = !strncmp(id, "nexa-", 5), store = !ours && from_store(id);
+    if (!ours && !store) {
+        go_home();
+        return;
+    }
+    spawn((const char *[]){"wtype", "-k", "XF86Back", NULL});
+    if (store && !V.answer_id) V.answer_id = g_timeout_add(900, no_answer, NULL);  /* one that knows no phone */
 }
 
 static void send_signal(const char *cmd, unsigned id, const char *rest)
@@ -2169,6 +2309,11 @@ static void finger_up(double x, double y)
         } else send_signal("dismiss", V.sig.id, "");
         V.banner_y.target = 0;
         break;
+    case EDGE_L: case EDGE_R: {
+        double in = on == EDGE_L ? dx : -dx, v = on == EDGE_L ? V.vx : -V.vx;
+        if (V.moved && V.drag_axis == 1 && (in >= BACK_AT * U || (in > 20 * U && v > 300 * U)) && v > -60 * U) go_back();
+        break;
+    }
     }
     V.note_dx = 0;
     V.down_app = V.down_note = -1;
@@ -2477,6 +2622,7 @@ static void on_size(GtkWidget *w, GdkRectangle *a, gpointer d)
     gtk_widget_set_size_request(V.aline, -1, (int)(LINE_H * V.U));
     gtk_widget_set_size_request(V.acell, -1, (int)(CELL_H * V.U));
     gtk_widget_set_size_request(V.abanner, -1, (int)(76 * V.U));
+    for (int i = 0; i < 2; i++) gtk_widget_set_size_request(V.aedge[i], (int)(EDGE_W * V.U), -1);
     gtk_layer_set_exclusive_zone(GTK_WINDOW(V.line), (int)(LINE_H * V.U));
     gtk_layer_set_exclusive_zone(GTK_WINDOW(V.cell), (int)(CELL_H * V.U));
     gtk_widget_show_all(V.line);
@@ -2554,6 +2700,13 @@ int main(int argc, char **argv)
     V.line = surface("nexa-hive-line", GTK_LAYER_SHELL_LAYER_OVERLAY, TRUE, FALSE, 0, LINE, draw_line, &V.aline);
     V.cell = surface("nexa-hive-cell", GTK_LAYER_SHELL_LAYER_OVERLAY, FALSE, TRUE, 0, CELL, draw_cell, &V.acell);
     V.banner = surface("nexa-hive-banner", GTK_LAYER_SHELL_LAYER_OVERLAY, TRUE, FALSE, -1, BANNER, draw_banner, &V.abanner);
+    for (int i = 0; i < 2; i++) {
+        V.edge[i] = surface(i ? "nexa-hive-right" : "nexa-hive-left", GTK_LAYER_SHELL_LAYER_OVERLAY, TRUE, TRUE, 0, EDGE_L + i, draw_edge, &V.aedge[i]);
+        gtk_layer_set_anchor(GTK_WINDOW(V.edge[i]), i ? GTK_LAYER_SHELL_EDGE_LEFT : GTK_LAYER_SHELL_EDGE_RIGHT, FALSE);
+        g_signal_connect(V.edge[i], "size-allocate", G_CALLBACK(on_edge_size), NULL);
+    }
+    nexa_spring_init(&V.back, NEXA_SPRING_SNAPPY, 0);
+    watch_answers();
     g_signal_connect(V.ahome, "size-allocate", G_CALLBACK(on_size), NULL);
     g_signal_connect(V.ahome, "scroll-event", G_CALLBACK(on_wheel), NULL);
     g_signal_connect(V.home, "key-press-event", G_CALLBACK(on_key), NULL);

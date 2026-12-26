@@ -26,4 +26,12 @@ if command -v wl-copy >/dev/null 2>&1; then
     wl-copy < "$OUT_FILE" 2>/dev/null || true
 fi
 
+# Say so (there was nothing to see), and show it on a click.
+if command -v notify-send >/dev/null 2>&1; then
+    (
+        chosen=$(notify-send -a Photos -i nexa-viewer -A default=Look "Screenshot saved" "It's in Pictures, under Screenshots") || exit 0
+        [ "$chosen" != default ] || exec nexa-viewer "$OUT_FILE"
+    ) >/dev/null 2>&1 </dev/null &
+fi
+
 echo "$OUT_FILE"

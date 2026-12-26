@@ -24,9 +24,9 @@ rm -rf build
 chown "$OWNER" /src/build/test/backup
 '
 
-# The window, installed and confined. $1: the program to run.
+# The window, installed and confined. $1: the program to run; $2: smoke test; $3: the test, if not headless.py.
 run_window() {
-    docker run --rm --cap-add SYS_NICE --cap-add SYS_ADMIN --security-opt apparmor=unconfined -v "$repo:/src:ro" -v "$out:/out" -e OUT=/out -e PROGRAM="$1" -e SMOKE="${2:-}" \
+    docker run --rm --cap-add SYS_NICE --cap-add SYS_ADMIN --security-opt apparmor=unconfined -v "$repo:/src:ro" -v "$out:/out" -e OUT=/out -e PROGRAM="$1" -e SMOKE="${2:-}" -e T="${3:-headless.py}" \
         "nexa-apptest:${version%.*}" sh -c '
 set -e
 export XDG_RUNTIME_DIR=/tmp/xdg WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 HOME=/root
@@ -37,6 +37,7 @@ echo "{\"id\": \"backup\", \"permissions\": [\"files.home\", \"files.drives\"]}"
 export PATH=/tmp/bin:$PATH NEXA_RUN_REGISTRY=/tmp/reg NEXA_RUN_LIBEXEC=/tmp/libexec NEXA_RUN_LIB=/tmp/lib
 python3 -c "import sys; sys.path.insert(0, \"/src/common\"); from nexa_common import themes; themes.apply(\"horizon\", reload=False)" >/dev/null 2>&1 || true
 printf "output * resolution 1280x800\ndefault_border none\nseat * xcursor_theme Adwaita 24\n" > /tmp/sway.conf
+[ "$T" != phone.py ] || . /src/scripts/phone-screen.sh
 sway -c /tmp/sway.conf >/tmp/sway.log 2>&1 &
 for i in $(seq 50); do ls $XDG_RUNTIME_DIR/wayland-* >/dev/null 2>&1 && break; sleep 0.2; done
 export WAYLAND_DISPLAY=$(basename $(ls $XDG_RUNTIME_DIR/wayland-* | grep -v lock | head -1))
@@ -44,10 +45,15 @@ export SWAYSOCK=$(ls $XDG_RUNTIME_DIR/sway-ipc.* | head -1)
 if [ -n "$SMOKE" ]; then
     SMOKE=1 python3 /src/apps/backup/tests/headless.py
 else
-    python3 /src/apps/backup/tests/headless.py
+    python3 /src/apps/backup/tests/$T
 fi
 '
 }
+
+echo "== the phone"
+[ -x "$repo/build/test/nexa-hive" ] || { echo "build/test/nexa-hive is missing: sh scripts/test-hive.sh"; exit 1; }
+run_window /src/build/test/backup "" phone.py
+[ "${PARTS:-}" != phone ] || exit 0
 
 echo "== the window (through nexa-run)"
 run_window /src/build/test/backup

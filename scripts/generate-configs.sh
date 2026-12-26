@@ -1688,6 +1688,11 @@ screen_conf() {
             echo '# No tab bar for a single window.'
             echo 'hide_edge_borders --i3 none'
             echo 'default_border none'
+            echo '# ...and none to see for more: a second window covers the first.'
+            echo 'font pango:monospace 1px'
+            echo 'titlebar_padding 1 1'
+            echo 'titlebar_border_thickness 0'
+            for c in focused focused_inactive unfocused urgent; do echo "client.$c #170c29 #170c29 #170c29 #170c29 #170c29"; done
             echo '# nexa-hive covers the screen; behind it is what the boot animation'
             echo '# ended with, until the lock screen carries on from there.'
             echo 'swaybg_command -'

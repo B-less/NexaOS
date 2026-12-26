@@ -39,6 +39,9 @@ CHECKS = [
     ("firewall", "nft list ruleset | grep -c 'policy drop'", r"^[1-9]"),
     ("network", "ip -4 addr show | grep -c 'inet 10.0.2'", r"^1$"),
     ("files are saved", "grep -c ' /mnt/nexa-persist ext4 rw' /proc/mounts", r"^1$"),
+    ("your files are encrypted", "grep -c '^/dev/mapper/nexa-private /mnt/nexa-private ext4 rw' /proc/mounts; blkid -t TYPE=crypto_LUKS | wc -l", r"^1\n1$"),
+    ("apps that come with it", "ls /var/lib/nexa-packages | tr '\\n' ' '", r"^backup.json mail.json"),
+    ("the Store has apps", "su user -c 'nexa-store list' | grep -c video-player", r"^[1-9]"),
     ("updates can be installed", "nexa-update check", r'"blocked":\s*null'),
     ("memory swap", "grep -c zram /proc/swaps", r"^1$"),
     # Bluetooth can't run here: Alpine's kernel for virtual machines has none.
@@ -280,6 +283,21 @@ def main(argv):
             vm.run(as_user(f"swaymsg exec 'nexa-settings {page}'"))
             vm.run("sleep 45", 200)
             vm.shot(os.path.join(shots, f"settings-{page}.png"))
+        # A swipe from the edge: from a Settings page to the list of pages.
+        vm.run("rm -f /run/user/*/nexa-back")
+        vm.slide((4, 700), (320, 700), seconds=0.5)
+        got = vm.run("for i in $(seq 20); do cat /run/user/*/nexa-back 2>/dev/null && break; sleep 1; done", 60)
+        ok = got == "here"
+        failed += not ok
+        print(f"{'ok  ' if ok else 'FAIL'} a swipe from the edge goes back" + ("" if ok else f": {got!r}"), flush=True)
+        # The app that came from the Store's catalogue, started confined.
+        vm.run(as_user("swaymsg exec mail"))
+        where = vm.run(f"for i in $(seq 60); do {as_user('swaymsg -t get_tree')} | python3 -c '{WINDOW}' mail && break; sleep 1; done", 200)
+        ok = where == "0 360"
+        failed += not ok
+        print(f"{'ok  ' if ok else 'FAIL'} mail fills the screen" + ("" if ok else f": {where!r}"), flush=True)
+        time.sleep(6)
+        vm.shot(os.path.join(shots, "mail.png"))
         # A choice from Settings > Keyboard reaches the running keyboard.
         conf = "/home/user/.config/nexa/phone-keyboard"
         vm.run(as_user(f"echo size=l > {conf}"))

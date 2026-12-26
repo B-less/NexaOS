@@ -59,6 +59,7 @@ own() {
 step_tools() {
     sh scripts/build-native.sh
     sh scripts/build-c-tools.sh
+    sh scripts/build-apps.sh
     run "nexa-rust:$images" gcc -O2 -Wall -static -DNEXA_PHONE -o "$out/bootsplash_bin" bootsplash.c -lm
 }
 
@@ -106,7 +107,7 @@ step_image() {
     own bash -euc "
         kver=\$(ls $root/lib/modules)
         chroot $root /sbin/depmod -a \"\$kver\"
-        INITRAMFS_MODULES='virtio_blk virtio_gpu ext4 isofs loop overlay' bash scripts/build-initramfs.sh $root $out/initramfs.cpio.gz
+        INITRAMFS_MODULES='virtio_blk virtio_gpu ext4 isofs loop overlay dm_crypt aes_ce_blk virtio_input evdev' bash scripts/build-initramfs.sh $root $out/initramfs.cpio.gz
         cp $root/boot/vmlinuz-virt $out/vmlinuz
         NEXA_KERNEL=packaged sh scripts/build-mobile-image.sh $root $out dist/mobile/NexaOS-Mobile-$version.qcow2"
     (cd dist/mobile && sha256sum "NexaOS-Mobile-$version.qcow2" > SHA256SUMS && ls -lh)

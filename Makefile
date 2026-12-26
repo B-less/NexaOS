@@ -201,7 +201,8 @@ rootfs: alpine-download core-binaries
 # NexaOS identity/config files *after* install so apk can't clobber them, and
 # stages the Nexa GUI apps + OpenRC services. Runs as root in a container so it
 # never needs host sudo/chroot — see scripts/provision-rootfs.sh.
-provision-rootfs: rootfs gui-apps native wallpaper icons
+# nexa-apps: the Store's built-in catalogue (without it the Store is empty).
+provision-rootfs: rootfs gui-apps native nexa-apps wallpaper icons
 	@echo "$(COLOR_BLUE)Provisioning rootfs: Wayland/Sway packages, identity, GUI apps, configs...$(COLOR_RESET)"
 	@$(DOCKER_RUN) sh -c "{ apk info -e bash >/dev/null || apk add --no-cache bash >/dev/null; } && sh scripts/provision-rootfs.sh $(ROOTFS_RELDIR) '$(PKG_CORE)' '$(PKG_WAYLAND)' '$(PKG_SWAY)' '$(PKG_TERM)' '$(PKG_UTILS)' '$(DNS_PRIMARY)' '$(DNS_SECONDARY)'"
 	@echo "$(COLOR_GREEN)✓ rootfs provisioned$(COLOR_RESET)"

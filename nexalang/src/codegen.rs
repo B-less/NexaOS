@@ -24,6 +24,8 @@ use std::collections::{BTreeMap, HashSet};
 pub const RUNTIME: &str = include_str!("runtime.h");
 /// Windows (GTK 3): only in programs that `use ui`.
 pub const RUNTIME_UI: &str = include_str!("runtime_ui.h");
+/// A phone's title, back and scrolling; the C apps in apps/ include it too.
+pub const RUNTIME_PHONE: &str = include_str!("phone_ui.h");
 /// HTTPS through libcurl (0.10): only in programs that `use network`.
 pub const RUNTIME_NET: &str = include_str!("runtime_net.h");
 
@@ -219,6 +221,7 @@ pub fn generate(mods: &[Module], checked: &Checked, lines: bool) -> String {
         if uses_web(mods) {
             out += "#define NX_UI_WEB 1\n";
         }
+        out += RUNTIME_PHONE;
         out += RUNTIME_UI;
     }
     if uses_network(mods) {

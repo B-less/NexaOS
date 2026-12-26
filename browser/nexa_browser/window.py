@@ -525,12 +525,21 @@ class BrowserWindow(Gtk.Window):
         root.pack_start(self._findbar(), False, False, 0)
         if phone.on():
             self._phone_bar(root, toolbar)
+            self._nexa_go_back = self._page_back
         self.connect("key-press-event", self._on_key)
 
         provider = Gtk.CssProvider()
         provider.load_from_data(CSS)
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider,
                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+    def _page_back(self):
+        """A swipe in from the screen's edge."""
+        view = self.view()
+        there = bool(view and view.can_go_back())
+        if there:
+            view.go_back()
+        return there
 
     def _phone_bar(self, root, toolbar):
         """On a phone the address is at the bottom, over the buttons."""

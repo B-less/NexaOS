@@ -21,6 +21,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "phone_ui.h"
+
 #define APP_ID "video-player"
 #define HIDE_AFTER_MS 2500
 #define RESUME_FILE "positions"
@@ -545,6 +547,7 @@ static void play_uri(const char *uri)
     char *base = path ? g_path_get_basename(path) : g_strdup(uri);
     gtk_label_set_text(GTK_LABEL(app.title_label), base);
     gtk_window_set_title(GTK_WINDOW(app.win), base);
+    nexa_phone_page(app.win, base, TRUE);
 
     g_object_set(app.playbin, "uri", uri, "suburi", NULL, NULL);
     /* A subtitle file next to the video with the same name: use it. */
@@ -664,7 +667,8 @@ static void fill_library(void)
             gtk_style_context_add_class(gtk_widget_get_style_context(pill), "pill");
             gtk_box_pack_start(GTK_BOX(box), pill, FALSE, FALSE, 0);
         }
-        gtk_box_pack_start(GTK_BOX(box), loc, FALSE, FALSE, 0);
+        if (nexa_phone()) g_object_ref_sink(loc), g_object_unref(loc);  /* no room for the folder */
+        else gtk_box_pack_start(GTK_BOX(box), loc, FALSE, FALSE, 0);
         gtk_container_add(GTK_CONTAINER(row), box);
         g_object_set_data_full(G_OBJECT(row), "path", g_strdup(p), g_free);
         gtk_container_add(GTK_CONTAINER(app.library_list), row);
@@ -684,8 +688,17 @@ static void show_library(void)
     if (app.fullscreen)
         gtk_window_unfullscreen(GTK_WINDOW(app.win));
     gtk_window_set_title(GTK_WINDOW(app.win), "Video Player");
+    nexa_phone_page(app.win, "Videos", FALSE);
     fill_library();
     gtk_stack_set_visible_child_name(GTK_STACK(app.stack), "library");
+}
+
+/* A phone: from the video to the list. */
+static gboolean phone_back(void)
+{
+    if (g_strcmp0(gtk_stack_get_visible_child_name(GTK_STACK(app.stack)), "player")) return FALSE;
+    show_library();
+    return TRUE;
 }
 
 static void on_back_clicked(GtkButton *b, gpointer d)
@@ -768,6 +781,12 @@ static gboolean on_key(GtkWidget *w, GdkEventKey *e, gpointer d)
 static gboolean on_video_click(GtkWidget *w, GdkEventButton *e, gpointer d)
 {
     (void)w; (void)d;
+    if (nexa_phone()) {  /* a tap shows the buttons, or puts them away */
+        if (e->type != GDK_BUTTON_PRESS) return TRUE;
+        if (app.playing && gtk_revealer_get_reveal_child(GTK_REVEALER(app.revealer))) hide_controls(NULL);
+        else show_controls();
+        return TRUE;
+    }
     if (e->type == GDK_2BUTTON_PRESS)
         toggle_fullscreen();
     else if (e->type == GDK_BUTTON_PRESS && e->button == 1)
@@ -779,7 +798,7 @@ static gboolean on_video_click(GtkWidget *w, GdkEventButton *e, gpointer d)
 static gboolean on_motion(GtkWidget *w, GdkEventMotion *e, gpointer d)
 {
     (void)w; (void)e; (void)d;
-    show_controls();
+    if (!nexa_phone()) show_controls();
     return FALSE;
 }
 
@@ -880,28 +899,33 @@ static GtkWidget *button(const char *label, const char *tip, GCallback cb, const
 
 static GtkWidget *build_library(void)
 {
+    gboolean phone = nexa_phone();
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     gtk_style_context_add_class(gtk_widget_get_style_context(box), "library");
     GtkWidget *head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
-    gtk_widget_set_margin_start(head, 24);
-    gtk_widget_set_margin_end(head, 24);
-    gtk_widget_set_margin_top(head, 22);
+    gtk_widget_set_margin_start(head, phone ? 18 : 24);
+    gtk_widget_set_margin_end(head, phone ? 18 : 24);
+    gtk_widget_set_margin_top(head, phone ? 0 : 22);
     GtkWidget *titles = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
     GtkWidget *h = gtk_label_new("Videos");
     gtk_style_context_add_class(gtk_widget_get_style_context(h), "heading");
     gtk_label_set_xalign(GTK_LABEL(h), 0);
-    GtkWidget *s = gtk_label_new("Your ~/Videos folder. Videos elsewhere: open them with Video Player from Files.");
+    GtkWidget *s = gtk_label_new(phone ? "What the Camera filmed, and your Videos folder. Open other videos from Files."
+                                       : "Your ~/Videos folder. Videos elsewhere: open them with Video Player from Files.");
+    gtk_label_set_line_wrap(GTK_LABEL(s), phone);
     gtk_style_context_add_class(gtk_widget_get_style_context(s), "sub");
     gtk_label_set_xalign(GTK_LABEL(s), 0);
+    if (phone) gtk_widget_set_no_show_all(h, TRUE);  /* it is the page's title */
     gtk_box_pack_start(GTK_BOX(titles), h, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(titles), s, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(head), titles, TRUE, TRUE, 0);
     GtkWidget *open = button("Open…", "Open a video (Ctrl+O)", G_CALLBACK(on_open_clicked), "primary");
     gtk_widget_set_valign(open, GTK_ALIGN_CENTER);
+    if (phone) gtk_widget_set_no_show_all(open, TRUE);
     gtk_box_pack_start(GTK_BOX(head), open, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(box), head, FALSE, FALSE, 8);
 
-    app.library_empty = gtk_label_new("No videos yet. Put some in ~/Videos, or press Open.");
+    app.library_empty = gtk_label_new(phone ? "No videos yet." : "No videos yet. Put some in ~/Videos, or press Open.");
     gtk_style_context_add_class(gtk_widget_get_style_context(app.library_empty), "sub");
     gtk_widget_set_no_show_all(app.library_empty, TRUE);
     gtk_widget_set_margin_top(app.library_empty, 60);
@@ -909,6 +933,7 @@ static GtkWidget *build_library(void)
 
     GtkWidget *scroller = gtk_scrolled_window_new(NULL, NULL);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroller), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    nexa_phone_scroll(scroller);
     app.library_list = gtk_list_box_new();
     gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(app.library_list), TRUE);
     g_signal_connect(app.library_list, "row-activated", G_CALLBACK(on_row_activated), NULL);
@@ -927,9 +952,11 @@ static GtkWidget *build_player(void)
     g_signal_connect(app.video_area, "motion-notify-event", G_CALLBACK(on_motion), NULL);
     gtk_container_add(GTK_CONTAINER(overlay), app.video_area);
 
+    gboolean phone = nexa_phone();
     app.controls = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_style_context_add_class(gtk_widget_get_style_context(app.controls), "controls");
-    gtk_box_pack_start(GTK_BOX(app.controls), button("‹", "Back to the library (Esc)", G_CALLBACK(on_back_clicked), NULL), FALSE, FALSE, 0);
+    GtkWidget *back = button("‹", "Back to the library (Esc)", G_CALLBACK(on_back_clicked), NULL);
+    gtk_box_pack_start(GTK_BOX(app.controls), back, FALSE, FALSE, 0);
     app.play_btn = button("▶", "Play (Space)", G_CALLBACK(on_play_clicked), "play");
     gtk_box_pack_start(GTK_BOX(app.controls), app.play_btn, FALSE, FALSE, 0);
     app.time_label = gtk_label_new("0:00 / 0:00");
@@ -955,11 +982,31 @@ static GtkWidget *build_player(void)
     gtk_box_pack_start(GTK_BOX(app.controls), app.volume, FALSE, FALSE, 0);
     app.full_btn = button("⤢", "Fullscreen (F)", G_CALLBACK(on_full_clicked), NULL);
     gtk_box_pack_start(GTK_BOX(app.controls), app.full_btn, FALSE, FALSE, 0);
+    GtkWidget *panel = app.controls;
+    if (phone) {  /* where it is on a line of its own; the title is at the top */
+        GtkWidget *line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        g_object_ref(app.seek);
+        g_object_ref(app.time_label);
+        gtk_container_remove(GTK_CONTAINER(app.controls), app.seek);
+        gtk_container_remove(GTK_CONTAINER(app.controls), app.time_label);
+        gtk_widget_set_no_show_all(app.title_label, TRUE);
+        gtk_widget_set_no_show_all(back, TRUE);
+        gtk_box_pack_start(GTK_BOX(line), app.seek, TRUE, TRUE, 0);
+        gtk_box_pack_start(GTK_BOX(line), app.time_label, FALSE, FALSE, 0);
+        g_object_unref(app.seek);
+        g_object_unref(app.time_label);
+        gtk_widget_set_halign(app.controls, GTK_ALIGN_CENTER);
+        panel = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+        gtk_style_context_remove_class(gtk_widget_get_style_context(app.controls), "controls");
+        gtk_style_context_add_class(gtk_widget_get_style_context(panel), "controls");
+        gtk_box_pack_start(GTK_BOX(panel), line, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(panel), app.controls, FALSE, FALSE, 4);
+    }
 
     app.revealer = gtk_revealer_new();
     gtk_revealer_set_transition_type(GTK_REVEALER(app.revealer), GTK_REVEALER_TRANSITION_TYPE_CROSSFADE);
     gtk_revealer_set_transition_duration(GTK_REVEALER(app.revealer), 240);
-    gtk_container_add(GTK_CONTAINER(app.revealer), app.controls);
+    gtk_container_add(GTK_CONTAINER(app.revealer), panel);
     gtk_widget_set_valign(app.revealer, GTK_ALIGN_END);
     gtk_overlay_add_overlay(GTK_OVERLAY(overlay), app.revealer);
     return overlay;
@@ -1012,17 +1059,22 @@ int main(int argc, char **argv)
     app.win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_window_set_title(GTK_WINDOW(app.win), "Video Player");
     gtk_window_set_default_size(GTK_WINDOW(app.win), 960, 600);
-    g_signal_connect(app.win, "realize", G_CALLBACK(fit_to_screen), NULL);
+    gboolean phone = nexa_phone();
+    if (!phone) g_signal_connect(app.win, "realize", G_CALLBACK(fit_to_screen), NULL);
     gtk_window_set_icon_name(GTK_WINDOW(app.win), APP_ID);
     /* Client-side title bar with minimize/maximize/close (Hyprland draws no
      * title bars, and Sway's has no buttons); it shows the window title, so
      * the playing video's name appears here. Hidden in fullscreen. */
-    GtkWidget *bar = gtk_header_bar_new();
+    GtkWidget *bar = phone ? nexa_phone_window(app.win, phone_back) : gtk_header_bar_new();
     gtk_header_bar_set_show_close_button(GTK_HEADER_BAR(bar), FALSE);
-    gtk_header_bar_pack_end(GTK_HEADER_BAR(bar), title_button("window-close-symbolic", "Close (Ctrl+Q)", "close", G_CALLBACK(on_close_clicked)));
-    gtk_header_bar_pack_end(GTK_HEADER_BAR(bar), title_button("window-maximize-symbolic", "Maximize", "maximize", G_CALLBACK(on_maximize_clicked)));
-    gtk_header_bar_pack_end(GTK_HEADER_BAR(bar), title_button("window-minimize-symbolic", "Minimize", "minimize", G_CALLBACK(on_minimize_clicked)));
-    gtk_window_set_titlebar(GTK_WINDOW(app.win), bar);
+    if (phone) {
+        nexa_phone_page(app.win, "Videos", FALSE);
+    } else {
+        gtk_header_bar_pack_end(GTK_HEADER_BAR(bar), title_button("window-close-symbolic", "Close (Ctrl+Q)", "close", G_CALLBACK(on_close_clicked)));
+        gtk_header_bar_pack_end(GTK_HEADER_BAR(bar), title_button("window-maximize-symbolic", "Maximize", "maximize", G_CALLBACK(on_maximize_clicked)));
+        gtk_header_bar_pack_end(GTK_HEADER_BAR(bar), title_button("window-minimize-symbolic", "Minimize", "minimize", G_CALLBACK(on_minimize_clicked)));
+        gtk_window_set_titlebar(GTK_WINDOW(app.win), bar);
+    }
     gtk_window_set_title(GTK_WINDOW(app.win), "Video Player"); /* reaches the bar now it's attached */
     app.stack = gtk_stack_new();
     gtk_stack_set_transition_type(GTK_STACK(app.stack), GTK_STACK_TRANSITION_TYPE_CROSSFADE);

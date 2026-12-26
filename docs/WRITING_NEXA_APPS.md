@@ -211,6 +211,10 @@ not** hard-code other colours, except inside media (a video frame, a photo).
   phone there (`nexa_common/phone_files.py`); use them as usual. Don't name
   keys or dropping files in texts a phone shows.
   Check with `sh scripts/test-phone-apps.sh OUT_DIR MODULE`.
+- The same for a C app: `#include "phone_ui.h"` (nexalang/src, add
+  `-I../../nexalang/src`); its first lines say how. A NexaLang app gets the
+  title, the arrow and the scrolling by itself. To be in the phone's Store the
+  app's id goes into `MOBILE_STORE_APPS` in build.conf.
 - **Words:** plain and short. Say what happened and what to do next ("The
   drive is still in use - close anything using it and try again."). No
   jargon, no error codes on their own, no blame, no exclamation marks.

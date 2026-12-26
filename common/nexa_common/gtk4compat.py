@@ -246,6 +246,9 @@ def _run(self):
     h1 = GObject.Object.connect(self, "response", on_response)
     h2 = GObject.Object.connect(self, "close-request", on_close)
     self.set_modal(True)
+    from . import phone  # it needs this module first
+    if phone.on():
+        phone._writing(self)  # the keyboard, and the swipe back
     self.present()
     loop.run()
     self.disconnect(h1)

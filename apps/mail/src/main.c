@@ -23,6 +23,9 @@
  * Quiet and Layer moods apply, as Signals decides. The window's title
  * carries the unread count, so Orbit and Constellation show it too.
  *
+ * On a phone the three panes are pages: the messages first, the folders
+ * and the message being read each with a way back (phone_page).
+ *
  * Keys: Ctrl+N write, Ctrl+R reply, Ctrl+Shift+R reply all, Ctrl+Shift+F
  * forward, Delete, F5 check now, Ctrl+F search, Ctrl+Enter send.
  *
@@ -38,6 +41,7 @@
 
 #include "account.h"
 #include "mime.h"
+#include "phone_ui.h"
 
 #define APP_ID "mail"
 #define CHECK_EVERY 180
@@ -48,6 +52,7 @@ typedef struct Compose Compose;
 
 typedef struct {
     GtkWidget *win, *stack, *search, *write_btn, *refresh_btn;
+    GtkWidget *pages, *folders_btn;  /* on a phone: "list", "folders", "read" */
     GPtrArray *accounts;   /* Account* */
     Account *acc;          /* the one shown */
     GPtrArray *folders;    /* Folder* of acc */
@@ -108,6 +113,7 @@ static void clear_shown(void);
 static void show_message(void);
 static void sync_now(void);
 static void set_status(const char *text, gboolean bad);
+static void phone_page(const char *name);
 
 static void add_class(GtkWidget *w, const char *c) { gtk_style_context_add_class(gtk_widget_get_style_context(w), c); }
 
@@ -353,6 +359,7 @@ static void submit(Job *j)
 static void set_status(const char *text, gboolean bad)
 {
     gtk_label_set_text(GTK_LABEL(app.status), text ? text : "");
+    if (nexa_phone()) gtk_widget_set_visible(app.status, text && *text);
     GtkStyleContext *sc = gtk_widget_get_style_context(app.status);
     if (bad) gtk_style_context_add_class(sc, "bad");
     else gtk_style_context_remove_class(sc, "bad");
@@ -470,6 +477,7 @@ static gboolean job_done(gpointer data)
             app.acc = a;
             apply_folders(j);
             gtk_stack_set_visible_child_name(GTK_STACK(app.stack), "mail");
+            phone_page("list");
             gtk_widget_set_sensitive(app.write_btn, TRUE);
             if (app.box) box_free(app.box);
             app.box = box_load(app.acc->id, app.folder);
@@ -595,6 +603,7 @@ static void on_folder_row(GtkListBox *b, GtkListBoxRow *row, gpointer d)
 {
     (void)b; (void)d;
     open_folder(g_object_get_data(G_OBJECT(row), "raw"));
+    phone_page("list");
 }
 
 static gint folder_order(gconstpointer a, gconstpointer b)
@@ -691,6 +700,42 @@ static void on_msg_row(GtkListBox *b, GtkListBoxRow *row, gpointer d)
     GtkWidget *dot = g_object_get_data(G_OBJECT(row), "dot");
     if (dot) gtk_widget_queue_draw(dot);
     show_message();
+    phone_page("read");
+}
+
+/* The page a phone shows; NULL: just its title again. Nothing on a PC. */
+static void phone_page(const char *name)
+{
+    if (!nexa_phone()) return;
+    if (!app.acc) {
+        nexa_phone_page(app.win, "Mail", FALSE);
+        gtk_widget_hide(app.folders_btn);
+        return;
+    }
+    if (name) {
+        gtk_stack_set_visible_child_name(GTK_STACK(app.pages), name);
+        nexa_phone_stop_writing(app.win);
+    }
+    const char *at = gtk_stack_get_visible_child_name(GTK_STACK(app.pages));
+    gboolean list = !g_strcmp0(at, "list");
+    nexa_phone_page(app.win, list ? gtk_label_get_text(GTK_LABEL(app.list_head)) : !g_strcmp0(at, "folders") ? "Folders" : "Message", !list);
+    gtk_widget_set_visible(app.folders_btn, list);
+}
+static gboolean phone_back(void)
+{
+    if (!app.acc || !g_strcmp0(gtk_stack_get_visible_child_name(GTK_STACK(app.pages)), "list")) return FALSE;
+    phone_page("list");
+    if (app.open) {  /* it isn't on the screen any more: tapping it opens it again */
+        app.open = NULL;
+        gtk_list_box_unselect_all(GTK_LIST_BOX(app.msg_list));
+        show_message();
+    }
+    return TRUE;
+}
+static void on_folders(GtkButton *b, gpointer d)
+{
+    (void)b; (void)d;
+    phone_page("folders");
 }
 
 static gboolean matches(const Entry *e, const char *q)
@@ -725,6 +770,7 @@ static void fill_list(void)
     Folder *f = folder_named(app.folder);
     char *head = *q ? g_strdup_printf("Results for “%s”", q) : g_strdup(f ? folder_title(f) : "Mail");
     gtk_label_set_text(GTK_LABEL(app.list_head), head);
+    phone_page(NULL);
     g_free(head);
     for (guint i = 0; i < list->len && i < 2000; i++) {
         Entry *e = list->pdata[i];
@@ -968,14 +1014,15 @@ static void on_delete(GtkButton *b, gpointer d)
     app.open = NULL;
     fill_list();
     rows = gtk_container_get_children(GTK_CONTAINER(app.msg_list));
-    GtkWidget *next = g_list_nth_data(rows, (guint)at);
-    if (!next && rows) next = g_list_last(rows)->data;  /* it was the last: the one above */
+    GtkWidget *next = nexa_phone() ? NULL : g_list_nth_data(rows, (guint)at);  /* a phone goes back to the list */
+    if (!next && rows && !nexa_phone()) next = g_list_last(rows)->data;  /* it was the last: the one above */
     g_list_free(rows);
     if (next) {
         gtk_list_box_select_row(GTK_LIST_BOX(app.msg_list), GTK_LIST_BOX_ROW(next));
         on_msg_row(NULL, GTK_LIST_BOX_ROW(next), NULL);
     } else {
         show_message();
+        phone_page("list");
     }
 }
 
@@ -1008,6 +1055,7 @@ static void att_free(Attachment *a)
 }
 
 static void fill_compose_atts(Compose *c);
+static void state_changed(void);
 
 static void on_remove_att(GtkButton *b, gpointer d)
 {
@@ -1030,6 +1078,7 @@ static void fill_compose_atts(Compose *c)
         g_free(t);
     }
     gtk_widget_show_all(c->atts_box);
+    state_changed();
 }
 
 static gboolean attach_file(Compose *c, const char *path)
@@ -1065,6 +1114,18 @@ static void on_attach(GtkButton *b, gpointer d)
 {
     (void)b;
     Compose *c = d;
+    if (nexa_phone()) {
+        const char *pics = g_get_user_special_dir(G_USER_DIRECTORY_PICTURES), *docs = g_get_user_special_dir(G_USER_DIRECTORY_DOCUMENTS);
+        char *p = pics ? g_strdup(pics) : g_build_filename(g_get_home_dir(), "Pictures", NULL);
+        char *o = docs ? g_strdup(docs) : g_build_filename(g_get_home_dir(), "Documents", NULL);
+        const char *dirs[] = {p, o, NULL};
+        char *path = nexa_phone_pick("Attach", dirs);
+        g_free(p);
+        g_free(o);
+        if (path) attach_file(c, path);
+        g_free(path);
+        return;
+    }
     GtkFileChooserNative *ch = gtk_file_chooser_native_new("Attach a File", GTK_WINDOW(c->win), GTK_FILE_CHOOSER_ACTION_OPEN, "Attach", "Cancel");
     gtk_file_chooser_set_select_multiple(GTK_FILE_CHOOSER(ch), TRUE);
     const char *docs = g_get_user_special_dir(G_USER_DIRECTORY_DOCUMENTS);
@@ -1214,9 +1275,10 @@ static gboolean on_compose_key(GtkWidget *w, GdkEventKey *e, gpointer d)
 
 static GtkWidget *field_row(GtkWidget *grid, int row, const char *name, GtkWidget *w)
 {
-    gtk_grid_attach(GTK_GRID(grid), label(name, "sub", 1), 0, row, 1, 1);
+    gboolean over = nexa_phone();  /* its name over the field: there's no room beside it */
+    gtk_grid_attach(GTK_GRID(grid), label(name, "sub", over ? 0 : 1), 0, over ? row * 2 : row, 1, 1);
     gtk_widget_set_hexpand(w, TRUE);
-    gtk_grid_attach(GTK_GRID(grid), w, 1, row, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), w, !over, over ? row * 2 + 1 : row, 1, 1);
     return w;
 }
 
@@ -1227,23 +1289,40 @@ static Compose *compose_new(const char *to, const char *cc, const char *subject,
     c->win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_window_set_default_size(GTK_WINDOW(c->win), 680, 560);
     gtk_window_set_title(GTK_WINDOW(c->win), subject && *subject ? subject : "New Message");
-    if (gtk_widget_get_visible(app.win)) gtk_window_set_transient_for(GTK_WINDOW(c->win), GTK_WINDOW(app.win));
+    if (gtk_widget_get_visible(app.win) && !nexa_phone()) gtk_window_set_transient_for(GTK_WINDOW(c->win), GTK_WINDOW(app.win));
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     add_class(box, "page");
-    g_object_set(box, "margin", 16, NULL);
+    g_object_set(box, "margin", nexa_phone() ? 12 : 16, NULL);
+    GtkWidget *phone_bar = nexa_phone() ? nexa_phone_window(c->win, NULL) : NULL;
+    if (phone_bar) {
+        g_object_set_data(G_OBJECT(c->win), "nexa-closes", c);
+        g_object_set_data(G_OBJECT(c->win), "nexa-used", c);  /* it is for writing: the keyboard comes at once */
+        nexa_phone_page(c->win, "New message", TRUE);
+    }
     GtkWidget *grid = gtk_grid_new();
     gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
     gtk_grid_set_column_spacing(GTK_GRID(grid), 12);
     char *from = app.acc ? (app.acc->name && *app.acc->name ? g_strdup_printf("%s <%s>", app.acc->name, app.acc->address) : g_strdup(app.acc->address)) : g_strdup("");
-    field_row(grid, 0, "From", one_line(from, "name"));
+    if (phone_bar) {  /* their names are in them: half the screen is the keyboard */
+        const char *names[3] = {"To", "Cc", "Subject"};
+        GtkWidget **w[3] = {&c->to, &c->cc, &c->subject};
+        for (int i = 0; i < 3; i++) {
+            *w[i] = gtk_entry_new();
+            gtk_entry_set_placeholder_text(GTK_ENTRY(*w[i]), names[i]);
+            gtk_widget_set_hexpand(*w[i], TRUE);
+            gtk_grid_attach(GTK_GRID(grid), *w[i], 0, i, 1, 1);
+        }
+    } else {
+        field_row(grid, 0, "From", one_line(from, "name"));
+        c->to = field_row(grid, 1, "To", gtk_entry_new());
+        c->cc = field_row(grid, 2, "Cc", gtk_entry_new());
+        c->subject = field_row(grid, 3, "Subject", gtk_entry_new());
+    }
     g_free(from);
-    c->to = field_row(grid, 1, "To", gtk_entry_new());
-    c->cc = field_row(grid, 2, "Cc", gtk_entry_new());
-    c->subject = field_row(grid, 3, "Subject", gtk_entry_new());
     gtk_entry_set_text(GTK_ENTRY(c->to), to ? to : "");
     gtk_entry_set_text(GTK_ENTRY(c->cc), cc ? cc : "");
     gtk_entry_set_text(GTK_ENTRY(c->subject), subject ? subject : "");
-    gtk_entry_set_placeholder_text(GTK_ENTRY(c->to), "someone@example.com, another@example.com");
+    if (!phone_bar) gtk_entry_set_placeholder_text(GTK_ENTRY(c->to), "someone@example.com, another@example.com");
     gtk_box_pack_start(GTK_BOX(box), grid, FALSE, FALSE, 0);
     c->body = gtk_text_view_new();
     gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(c->body), GTK_WRAP_WORD_CHAR);
@@ -1265,7 +1344,8 @@ static Compose *compose_new(const char *to, const char *cc, const char *subject,
     GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_box_pack_start(GTK_BOX(bar), button("Attach…", "Add a file from Documents or Pictures", G_CALLBACK(on_attach), c, NULL), FALSE, FALSE, 0);
     c->send_btn = button("Send", "Send it (Ctrl+Enter)", G_CALLBACK(on_send), c, "primary");
-    gtk_box_pack_end(GTK_BOX(bar), c->send_btn, FALSE, FALSE, 0);
+    if (phone_bar) gtk_header_bar_pack_end(GTK_HEADER_BAR(phone_bar), c->send_btn);  /* above the keyboard */
+    else gtk_box_pack_end(GTK_BOX(bar), c->send_btn, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(box), bar, FALSE, FALSE, 0);
     gtk_container_add(GTK_CONTAINER(c->win), box);
     g_signal_connect(c->win, "destroy", G_CALLBACK(on_compose_destroy), c);
@@ -1417,6 +1497,7 @@ static GtkWidget *sec_combo(void)
     return c;
 }
 
+static GtkWidget *scroller(GtkWidget *child);
 static GtkWidget *build_setup(void)
 {
     GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -1425,7 +1506,7 @@ static GtkWidget *build_setup(void)
     add_class(card, "card");
     gtk_widget_set_halign(card, GTK_ALIGN_CENTER);
     gtk_widget_set_valign(card, GTK_ALIGN_CENTER);
-    gtk_widget_set_size_request(card, 480, -1);
+    if (!nexa_phone()) gtk_widget_set_size_request(card, 480, -1);
     gtk_widget_set_vexpand(card, TRUE);
     gtk_box_pack_start(GTK_BOX(card), label("Add your email", "heading", 0), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(card), label("Mail works with any email that offers IMAP: Gmail, Outlook, Yahoo, iCloud, your school or work. "
@@ -1465,9 +1546,18 @@ static GtkWidget *build_setup(void)
     app.su_btn = button("Sign In", "Check the address and password with the server", G_CALLBACK(on_sign_in), NULL, "primary");
     gtk_widget_set_halign(app.su_btn, GTK_ALIGN_END);
     gtk_box_pack_start(GTK_BOX(card), app.su_btn, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(card), label("Your password is kept encrypted on this computer, and only ever sent to your mail server "
-                                            "over an encrypted connection.", "sub", 0), FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(outer), card, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(card), label(nexa_phone() ? "Your password is kept encrypted on this phone, and only ever sent to your mail server over an encrypted connection."
+                                                         : "Your password is kept encrypted on this computer, and only ever sent to your mail server over an encrypted connection.",
+                                            "sub", 0), FALSE, FALSE, 0);
+    if (nexa_phone()) {  /* it slides behind the keyboard */
+        gtk_widget_set_valign(card, GTK_ALIGN_START);
+        GtkWidget *in = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        g_object_set(card, "margin", 12, NULL);
+        gtk_box_pack_start(GTK_BOX(in), card, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(outer), scroller(in), TRUE, TRUE, 0);
+    } else {
+        gtk_box_pack_start(GTK_BOX(outer), card, TRUE, TRUE, 0);
+    }
     gtk_combo_box_set_active(GTK_COMBO_BOX(app.su_imap_sec), 0);
     gtk_combo_box_set_active(GTK_COMBO_BOX(app.su_smtp_sec), 1);
     return outer;
@@ -1480,6 +1570,7 @@ static GtkWidget *scroller(GtkWidget *child)
     GtkWidget *s = gtk_scrolled_window_new(NULL, NULL);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(s), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_container_add(GTK_CONTAINER(s), child);
+    nexa_phone_scroll(s);
     return s;
 }
 
@@ -1487,7 +1578,8 @@ static GtkWidget *build_mail(void)
 {
     GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     add_class(outer, "page");
-    GtkWidget *panes = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gboolean phone = nexa_phone();
+    GtkWidget *panes = phone ? gtk_stack_new() : gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     /* folders */
     app.folder_list = gtk_list_box_new();
     add_class(app.folder_list, "folders");
@@ -1495,15 +1587,24 @@ static GtkWidget *build_mail(void)
     gtk_list_box_set_selection_mode(GTK_LIST_BOX(app.folder_list), GTK_SELECTION_NONE);
     GtkWidget *fs = scroller(app.folder_list);
     gtk_widget_set_size_request(fs, 200, -1);
-    add_class(fs, "sidebar");
-    gtk_box_pack_start(GTK_BOX(panes), fs, FALSE, FALSE, 0);
+    if (!phone) {
+        add_class(fs, "sidebar");
+        gtk_box_pack_start(GTK_BOX(panes), fs, FALSE, FALSE, 0);
+    }
     /* messages */
     GtkWidget *mid = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-    gtk_widget_set_size_request(mid, 340, -1);
-    add_class(mid, "listpane");
+    if (!phone) {
+        gtk_widget_set_size_request(mid, 340, -1);
+        add_class(mid, "listpane");
+    }
     app.list_head = one_line("Mail", "title");
     g_object_set(app.list_head, "margin-start", 12, "margin-top", 12, "margin-bottom", 4, NULL);
     gtk_box_pack_start(GTK_BOX(mid), app.list_head, FALSE, FALSE, 0);
+    if (phone) {
+        keep_hidden(app.list_head);  /* it is the title */
+        g_object_set(app.search, "margin-start", 14, "margin-end", 14, "margin-bottom", 4, NULL);
+        gtk_box_pack_start(GTK_BOX(mid), app.search, FALSE, FALSE, 0);
+    }
     app.list_empty = label("No messages here.", "sub", 0.5);
     g_object_set(app.list_empty, "margin", 24, NULL);
     keep_hidden(app.list_empty);
@@ -1512,7 +1613,20 @@ static GtkWidget *build_mail(void)
     gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(app.msg_list), TRUE);
     g_signal_connect(app.msg_list, "row-activated", G_CALLBACK(on_msg_row), NULL);
     gtk_box_pack_start(GTK_BOX(mid), scroller(app.msg_list), TRUE, TRUE, 0);
-    gtk_box_pack_start(GTK_BOX(panes), mid, FALSE, FALSE, 0);
+    if (phone) {
+        GtkWidget *foot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        g_object_set(foot, "margin", 10, NULL);
+        gtk_box_pack_start(GTK_BOX(foot), app.write_btn, TRUE, TRUE, 0);
+        gtk_box_pack_start(GTK_BOX(foot), app.refresh_btn, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(mid), foot, FALSE, FALSE, 0);
+        gtk_stack_add_named(GTK_STACK(panes), mid, "list");
+        gtk_stack_add_named(GTK_STACK(panes), fs, "folders");
+        gtk_stack_set_transition_type(GTK_STACK(panes), GTK_STACK_TRANSITION_TYPE_SLIDE_LEFT_RIGHT);
+        gtk_stack_set_transition_duration(GTK_STACK(panes), 200);
+        app.pages = panes;
+    } else {
+        gtk_box_pack_start(GTK_BOX(panes), mid, FALSE, FALSE, 0);
+    }
     /* reading */
     GtkWidget *right = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     app.read_empty = label("Pick a message to read it.", "sub", 0.5);
@@ -1522,19 +1636,19 @@ static GtkWidget *build_mail(void)
     g_object_set(app.read_box, "margin", 20, NULL);
     GtkWidget *acts = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     gtk_box_pack_start(GTK_BOX(acts), button("Reply", "Reply (Ctrl+R)", G_CALLBACK(on_reply), GINT_TO_POINTER(0), NULL), FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(acts), button("Reply All", "Reply to everyone (Ctrl+Shift+R)", G_CALLBACK(on_reply), GINT_TO_POINTER(1), NULL), FALSE, FALSE, 0);
+    if (!phone) gtk_box_pack_start(GTK_BOX(acts), button("Reply All", "Reply to everyone (Ctrl+Shift+R)", G_CALLBACK(on_reply), GINT_TO_POINTER(1), NULL), FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(acts), button("Forward", "Forward (Ctrl+Shift+F)", G_CALLBACK(on_reply), GINT_TO_POINTER(2), NULL), FALSE, FALSE, 0);
     app.flag_btn = button("⬡ Flag", "Flag it to come back to", G_CALLBACK(on_flag), NULL, NULL);
     gtk_box_pack_start(GTK_BOX(acts), app.flag_btn, FALSE, FALSE, 0);
     gtk_box_pack_end(GTK_BOX(acts), button("Delete", "Move it to Trash (Delete)", G_CALLBACK(on_delete), NULL, "danger-text"), FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(app.read_box), acts, FALSE, FALSE, 0);
+    if (!phone) gtk_box_pack_start(GTK_BOX(app.read_box), acts, FALSE, FALSE, 0);
     app.read_subject = label("", "heading", 0);
-    gtk_label_set_selectable(GTK_LABEL(app.read_subject), TRUE);
+    gtk_label_set_selectable(GTK_LABEL(app.read_subject), !phone);  /* there a drag slides the page */
     gtk_widget_set_margin_top(app.read_subject, 10);
     app.read_from = label("", "name", 0);
     app.read_to = label("", "sub", 0);
     app.read_date = label("", "sub", 0);
-    gtk_label_set_selectable(GTK_LABEL(app.read_from), TRUE);
+    gtk_label_set_selectable(GTK_LABEL(app.read_from), !phone);
     gtk_box_pack_start(GTK_BOX(app.read_box), app.read_subject, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(app.read_box), app.read_from, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(app.read_box), app.read_to, FALSE, FALSE, 0);
@@ -1547,7 +1661,7 @@ static GtkWidget *build_mail(void)
     gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(app.read_atts), GTK_SELECTION_NONE);
     gtk_box_pack_start(GTK_BOX(app.read_box), app.read_atts, FALSE, FALSE, 0);
     app.read_text = label("", "body", 0);
-    gtk_label_set_selectable(GTK_LABEL(app.read_text), TRUE);
+    gtk_label_set_selectable(GTK_LABEL(app.read_text), !phone);
     gtk_widget_set_valign(app.read_text, GTK_ALIGN_START);
     gtk_widget_set_margin_top(app.read_text, 12);
     gtk_box_pack_start(GTK_BOX(app.read_box), app.read_text, FALSE, FALSE, 0);
@@ -1556,9 +1670,17 @@ static GtkWidget *build_mail(void)
     gtk_box_pack_start(GTK_BOX(right), rs, TRUE, TRUE, 0);
     app.read_scroll = rs;
     keep_hidden(rs);
-    gtk_box_pack_start(GTK_BOX(panes), right, TRUE, TRUE, 0);
+    if (phone) {  /* the actions by the thumb */
+        g_object_set(acts, "margin", 10, NULL);
+        add_class(acts, "nexa-phone-tight");
+        gtk_box_pack_start(GTK_BOX(right), acts, FALSE, FALSE, 0);
+        gtk_stack_add_named(GTK_STACK(panes), right, "read");
+    } else {
+        gtk_box_pack_start(GTK_BOX(panes), right, TRUE, TRUE, 0);
+    }
     gtk_box_pack_start(GTK_BOX(outer), panes, TRUE, TRUE, 0);
     app.status = label("", "statusbar", 0);
+    if (phone) keep_hidden(app.status);  /* until it says something */
     gtk_box_pack_start(GTK_BOX(outer), app.status, FALSE, FALSE, 0);
     return outer;
 }
@@ -2086,22 +2208,31 @@ int main(int argc, char **argv)
     app.win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_window_set_default_size(GTK_WINDOW(app.win), 1180, 720);
     gtk_window_set_icon_name(GTK_WINDOW(app.win), APP_ID);
-    GtkWidget *bar = gtk_header_bar_new();
+    gboolean phone = nexa_phone();
+    GtkWidget *bar = phone ? nexa_phone_window(app.win, phone_back) : gtk_header_bar_new();
     gtk_header_bar_set_show_close_button(GTK_HEADER_BAR(bar), FALSE);
     app.write_btn = button("Write", "A new message (Ctrl+N)", G_CALLBACK(on_write), NULL, "primary");
     app.refresh_btn = button("Check", "Check for new mail now (F5)", G_CALLBACK(on_refresh), NULL, NULL);
-    gtk_header_bar_pack_start(GTK_HEADER_BAR(bar), app.write_btn);
-    gtk_header_bar_pack_start(GTK_HEADER_BAR(bar), app.refresh_btn);
-    gtk_header_bar_pack_end(GTK_HEADER_BAR(bar), title_button("window-close-symbolic", "Close (Ctrl+Q)", "close", G_CALLBACK(on_close)));
-    gtk_header_bar_pack_end(GTK_HEADER_BAR(bar), title_button("window-minimize-symbolic", "Minimize", "minimize", G_CALLBACK(on_minimize)));
+    if (phone) {  /* the rest is on the page itself (build_mail) */
+        app.folders_btn = button("Folders", "Inbox, Sent, Trash and the others", G_CALLBACK(on_folders), NULL, NULL);
+        keep_hidden(app.folders_btn);
+        gtk_header_bar_pack_end(GTK_HEADER_BAR(bar), app.folders_btn);
+    } else {
+        gtk_header_bar_pack_start(GTK_HEADER_BAR(bar), app.write_btn);
+        gtk_header_bar_pack_start(GTK_HEADER_BAR(bar), app.refresh_btn);
+        gtk_header_bar_pack_end(GTK_HEADER_BAR(bar), title_button("window-close-symbolic", "Close (Ctrl+Q)", "close", G_CALLBACK(on_close)));
+        gtk_header_bar_pack_end(GTK_HEADER_BAR(bar), title_button("window-minimize-symbolic", "Minimize", "minimize", G_CALLBACK(on_minimize)));
+    }
     app.search = gtk_search_entry_new();
     gtk_entry_set_placeholder_text(GTK_ENTRY(app.search), "Search mail");
     gtk_widget_set_tooltip_text(app.search, "Search this folder (Ctrl+F); Enter searches every message on the server");
-    gtk_entry_set_width_chars(GTK_ENTRY(app.search), 26);
+    if (!phone) gtk_entry_set_width_chars(GTK_ENTRY(app.search), 26);
     g_signal_connect(app.search, "search-changed", G_CALLBACK(on_search_changed), NULL);
     g_signal_connect(app.search, "activate", G_CALLBACK(on_search_activate), NULL);
-    gtk_header_bar_pack_end(GTK_HEADER_BAR(bar), app.search);
-    gtk_window_set_titlebar(GTK_WINDOW(app.win), bar);
+    if (!phone) {
+        gtk_header_bar_pack_end(GTK_HEADER_BAR(bar), app.search);
+        gtk_window_set_titlebar(GTK_WINDOW(app.win), bar);
+    }
     gtk_window_set_title(GTK_WINDOW(app.win), "Mail");
     app.stack = gtk_stack_new();
     gtk_stack_add_named(GTK_STACK(app.stack), build_setup(), "setup");
@@ -2125,6 +2256,7 @@ int main(int argc, char **argv)
         gtk_stack_set_visible_child_name(GTK_STACK(app.stack), "setup");
         gtk_widget_set_sensitive(app.write_btn, FALSE);
         gtk_widget_set_sensitive(app.refresh_btn, FALSE);
+        phone_page(NULL);
     }
     if (!app.compose_only) app.check_id = g_timeout_add_seconds(CHECK_EVERY, every_few_minutes, NULL);
     state_changed();

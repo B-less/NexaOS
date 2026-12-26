@@ -11,10 +11,13 @@ image=nexa-rust-apps:$images
 # wlr-protocols: nexa-barhide's layer-shell surface; poppler-dev: nexa-pdfdoc;
 # gtk-layer-shell-dev: nexa-orbit; curl-dev, openssl-dev: the Mail app;
 # onnxruntime-dev: nexa-speak, Nexa's voice; gtksourceview4-dev: Code Studio,
-# a NexaLang app that uses `editor`).
-if ! docker run --rm "$image" sh -c 'apk info -e linux-pam-dev && apk info -e wlr-protocols && apk info -e poppler-dev && apk info -e gtk-layer-shell-dev && apk info -e curl-dev && apk info -e openssl-dev && apk info -e onnxruntime-dev && apk info -e gtksourceview4-dev' >/dev/null 2>&1; then
+# a NexaLang app that uses `editor`; webkit2gtk-4.1-dev, for PCs only: Card
+# Studio, a NexaLang app that uses `web`).
+web=
+[ "$NEXA_ARCH" != x86_64 ] || web=webkit2gtk-4.1-dev
+if ! docker run --rm -e WEB="$web" "$image" sh -c 'apk info -e linux-pam-dev && apk info -e wlr-protocols && apk info -e poppler-dev && apk info -e gtk-layer-shell-dev && apk info -e curl-dev && apk info -e openssl-dev && apk info -e onnxruntime-dev && apk info -e gtksourceview4-dev && { [ -z "$WEB" ] || apk info -e "$WEB"; }' >/dev/null 2>&1; then
     docker image inspect "nexa-rust:$images" >/dev/null 2>&1 || sh "$repo/scripts/build-native.sh" >/dev/null
-    printf 'FROM nexa-rust:%s\nRUN apk add --no-cache gstreamer-dev gst-plugins-base-dev linux-pam-dev wlr-protocols poppler-dev gtk-layer-shell-dev curl-dev openssl-dev onnxruntime-dev gtksourceview4-dev\n' "$images" \
+    printf 'FROM nexa-rust:%s\nRUN apk add --no-cache gstreamer-dev gst-plugins-base-dev linux-pam-dev wlr-protocols poppler-dev gtk-layer-shell-dev curl-dev openssl-dev onnxruntime-dev gtksourceview4-dev %s\n' "$images" "$web" \
         | docker build -q -t "$image" - >/dev/null
 fi
 mkdir -p "$repo/$out/native"

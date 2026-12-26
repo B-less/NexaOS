@@ -6,7 +6,9 @@
 # then the package: built twice (byte-identical), verified, extracted and
 # run from there. The Store's screenshots (apps/mail/shots) come from the
 # window test. Screenshots: OUT_DIR.
+# And on a phone: nexa-hive around it, a finger (tests/phone.py).
 # Usage: sh scripts/test-mail-app.sh [OUT_DIR]   (default dist/mail-test)
+# PARTS="phone": only that.
 set -eu
 repo=$(cd "$(dirname "$0")/.." && pwd)
 version=$(sed -n 's/^ALPINE_VERSION=//p' "$repo/build.conf")
@@ -39,9 +41,9 @@ rm -rf build
 chown "$OWNER" /src/build/test/mail
 '
 
-# The window, installed and confined. $1: the program to run.
+# The window, installed and confined. $1: the program to run; $2: smoke test; $3: the test, if not headless.py.
 run_window() {
-    docker run --rm --cap-add SYS_NICE -v "$repo:/src:ro" -v "$out:/out" -e OUT=/out -e PROGRAM="$1" -e SMOKE="${2:-}" \
+    docker run --rm --cap-add SYS_NICE -v "$repo:/src:ro" -v "$out:/out" -e OUT=/out -e PROGRAM="$1" -e SMOKE="${2:-}" -e T="${3:-headless.py}" \
         "nexa-mailtest:${version%.*}" sh -c '
 set -e
 export XDG_RUNTIME_DIR=/tmp/xdg WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 HOME=/root
@@ -66,6 +68,7 @@ export PATH=/tmp/bin:$PATH NEXA_RUN_REGISTRY=/tmp/reg NEXA_RUN_LIBEXEC=/tmp/libe
 DBUS_SESSION_BUS_ADDRESS=$(dbus-daemon --session --fork --print-address | head -1); export DBUS_SESSION_BUS_ADDRESS
 python3 -c "import sys; sys.path.insert(0, \"/src/common\"); from nexa_common import themes; themes.apply(\"horizon\", reload=False)" >/dev/null 2>&1 || true
 printf "output * resolution 1280x800\ndefault_border none\nseat * xcursor_theme Adwaita 24\n" > /tmp/sway.conf
+[ "$T" != phone.py ] || . /src/scripts/phone-screen.sh
 sway -c /tmp/sway.conf >/tmp/sway.log 2>&1 &
 for i in $(seq 50); do ls $XDG_RUNTIME_DIR/wayland-* >/dev/null 2>&1 && break; sleep 0.2; done
 export WAYLAND_DISPLAY=$(basename $(ls $XDG_RUNTIME_DIR/wayland-* | grep -v lock | head -1))
@@ -75,10 +78,15 @@ nexa-signald > /tmp/signald.log 2>&1 &
 if [ -n "$SMOKE" ]; then
     SMOKE=1 python3 /src/apps/mail/tests/headless.py
 else
-    python3 /src/apps/mail/tests/headless.py
+    python3 /src/apps/mail/tests/$T
 fi
 '
 }
+
+echo "== the phone"
+[ -x "$repo/build/test/nexa-hive" ] || { echo "build/test/nexa-hive is missing: sh scripts/test-hive.sh"; exit 1; }
+run_window /src/build/test/mail "" phone.py
+[ "${PARTS:-}" != phone ] || exit 0
 
 echo "== the window (through nexa-run)"
 run_window /src/build/test/mail

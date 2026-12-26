@@ -3,7 +3,7 @@
 # make test: the engine's unit tests (no screen, no network).
 CFLAGS ?= -O2 -g0
 CFLAGS += -std=gnu11 -Wall -Wextra -Werror -fstack-protector-strong \
-          -D_FORTIFY_SOURCE=2 -fPIE
+          -D_FORTIFY_SOURCE=2 -fPIE -I../../nexalang/src
 LDFLAGS += -pie -Wl,-z,relro,-z,now
 ENGINE = src/mime.c src/imap.c src/account.c
 HEADERS = src/mime.h src/imap.h src/account.h

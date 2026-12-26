@@ -417,6 +417,7 @@ class StoreWindow(Gtk.Window):
                 "No apps to show yet.\nPress Refresh to check the catalogues.")
             self.empty.show()
         self.pages.set_visible_child_name("list")
+        phone.set_back(self, None)
 
     def _card(self, app):
         btn = Gtk.Button()
@@ -464,7 +465,8 @@ class StoreWindow(Gtk.Window):
         back.set_halign(Gtk.Align.START)
         back.set_tooltip_text("Back (Esc or Alt+Left)")
         back.connect("clicked", lambda _b: self._show_list())
-        page.pack_start(back, False, False, 0)
+        if not phone.on():  # its arrow is in the title
+            page.pack_start(back, False, False, 0)
 
         head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=24)
         head.pack_start(HexIcon(app.get("icon"), PAGE_ICON), False, False, 0)
@@ -550,6 +552,7 @@ class StoreWindow(Gtk.Window):
         self.app_scroll.add(page)
         self.app_scroll.show_all()
         self.pages.set_visible_child_name("app")
+        phone.set_back(self, self._show_list, app.get("name") or app["id"])
 
     def _gallery(self, app, shots):
         scroll = Gtk.ScrolledWindow()

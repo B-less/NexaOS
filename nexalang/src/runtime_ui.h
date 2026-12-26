@@ -442,12 +442,13 @@ NX_RT nx_R_v nx_b___ui_start(nx_str app_id, nx_str title, int line) {
     nx_ui.win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_window_set_icon_name(GTK_WINDOW(nx_ui.win), id);
     gtk_window_set_default_size(GTK_WINDOW(nx_ui.win), 560, 640);
-    GtkWidget *bar = gtk_header_bar_new();
+    bool phone = nexa_phone(); /* its own title, no window buttons (phone_ui.h) */
+    GtkWidget *bar = phone ? nexa_phone_window(nx_ui.win, NULL) : gtk_header_bar_new();
     gtk_header_bar_set_show_close_button(GTK_HEADER_BAR(bar), FALSE);
     static const char *const icons[] = {"window-close-symbolic", "window-maximize-symbolic", "window-minimize-symbolic"};
     static const char *const tips[] = {"Close (Ctrl+Q)", "Maximize", "Minimize"};
     static const char *const classes[] = {"close", "maximize", "minimize"};
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 3 && !phone; i++) {
         GtkWidget *b = gtk_button_new_from_icon_name(icons[i], GTK_ICON_SIZE_MENU);
         gtk_style_context_add_class(gtk_widget_get_style_context(b), "titlebutton");
         gtk_style_context_add_class(gtk_widget_get_style_context(b), classes[i]);
@@ -456,7 +457,8 @@ NX_RT nx_R_v nx_b___ui_start(nx_str app_id, nx_str title, int line) {
         g_signal_connect(b, "clicked", G_CALLBACK(nx_ui_title_button), GINT_TO_POINTER(i));
         gtk_header_bar_pack_end(GTK_HEADER_BAR(bar), b);
     }
-    gtk_window_set_titlebar(GTK_WINDOW(nx_ui.win), bar);
+    if (phone) nexa_phone_page(nx_ui.win, t, FALSE);
+    else gtk_window_set_titlebar(GTK_WINDOW(nx_ui.win), bar);
     gtk_window_set_title(GTK_WINDOW(nx_ui.win), t);
 
     GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -620,6 +622,7 @@ NX_RT int64_t nx_b___ui_check(int64_t parent, nx_str text, bool on, int line) {
 NX_RT int64_t nx_b___ui_list(int64_t parent, nx_str empty, int line) {
     nx_ui_need_start(line);
     GtkWidget *sc = gtk_scrolled_window_new(NULL, NULL);
+    nexa_phone_scroll(sc);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sc), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(sc), 120);
     gtk_style_context_add_class(gtk_widget_get_style_context(sc), "nx-list");
@@ -658,6 +661,7 @@ static void nx_ui_code_set(GtkWidget *tv, nx_str text) {
 NX_RT int64_t nx_b___ui_code(int64_t parent, nx_str text, int line) {
     nx_ui_need_start(line);
     GtkWidget *sc = gtk_scrolled_window_new(NULL, NULL);
+    nexa_phone_scroll(sc);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sc), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(sc), 160);
     GtkWidget *tv = gtk_text_view_new();
@@ -759,6 +763,7 @@ NX_RT int64_t nx_b___ui_separator(int64_t parent, int line) {
 NX_RT int64_t nx_b___ui_text_area(int64_t parent, nx_str hint, int line) {
     nx_ui_need_start(line);
     GtkWidget *sc = gtk_scrolled_window_new(NULL, NULL);
+    nexa_phone_scroll(sc);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sc), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(sc), 96);
     GtkWidget *tv = gtk_text_view_new();
@@ -1667,6 +1672,7 @@ NX_RT int64_t nx_b___editor_add(int64_t parent, int line) {
     gtk_text_view_set_top_margin(GTK_TEXT_VIEW(v), 8);
     gtk_text_view_set_bottom_margin(GTK_TEXT_VIEW(v), 8);
     GtkWidget *sc = gtk_scrolled_window_new(NULL, NULL);
+    nexa_phone_scroll(sc);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sc), GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
     gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(sc), 160);
     gtk_container_add(GTK_CONTAINER(sc), v);

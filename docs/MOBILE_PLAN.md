@@ -107,12 +107,37 @@ drives layer already are). On top:
 - Every root action through **nexa-brokerd**; apps confined by **nexa-run**
   (Landlock) with the same `.nexa` permissions, plus `phone`, `sms`,
   `contacts`, `location` (already in the list), `camera`.
-- **Disk encryption on by default** (a phone gets lost): unlocked with the PIN
-  at boot by an on-screen unlocker in the initramfs (unl0kr, from
-  postmarketOS), later bound to hardware where the phone allows.
+- **Disk encryption on by default** (a phone gets lost): see "Encryption"
+  below; later bound to hardware where the phone allows.
 - Signed images and A/B updates (TODO I6). A phone must never be bricked by
   an update.
 - Nexa Mind stays on the phone (a smaller model; nothing sent anywhere).
+
+### Encryption, as built (December 2026)
+
+- The disk has two partitions for what is kept. `nexa-saved` (ext4, readable
+  by the start menu) holds only updates and how the PIN screen looks: the
+  clock's style, the sky, the time zone. `nexa-private` (LUKS2, AES-XTS)
+  holds `/home` and every changed system file, so also accounts, Wi-Fi
+  passwords and apps. The system itself is the same on every phone and isn't
+  secret.
+- **A new phone** makes the encrypted partition at its first start with a
+  random key, kept in `nexaos/open.key` on `nexa-saved`, so it starts without
+  asking. That protects nothing yet; the first setup offers a PIN.
+- **Setting or changing the PIN** (nexa-brokerd, `private.rs`) adds it as a key
+  of the partition (argon2id, 256 MB, about a second), changes the account's
+  password, then removes the old key and `open.key`. If something fails in
+  between, the old PIN still works.
+- **At start**, `power/nexa-open-private`, run by the initramfs inside the
+  system about to start, asks for the PIN on the screen (`nexa-locker --disk`,
+  the lock screen's own pad drawn straight on the framebuffer), and the lock
+  screen doesn't ask again that time.
+- A disk made before this has no `nexa-private` and stays as it was.
+- **Limits, to be honest about.** Without a security chip to slow it down,
+  someone with the phone's disk can try PINs on their own computers: four
+  digits hold them up for hours, not years. A longer PIN or a password is what
+  protects. There's no way back in without it. Calls, alarms and emergency
+  calls work only after the first unlock, because nothing has started yet.
 
 ## 6. Apps
 
@@ -134,9 +159,15 @@ drives layer already are). On top:
   phone.
   Still to come: waking a suspended phone for an alarm, picture messages.
 - The Terminal isn't on the phone's home or in its search.
-- The `.nexa` format already has the architecture (`ARCH`): packages get an
-  `aarch64` build; the Store shows what runs on this device. nexa-pack and
-  the Store's catalogue gain the architecture field in practice.
+- **The Store on a phone** has the apps from `apps/` with a phone layout
+  (`MOBILE_STORE_APPS` in build.conf, built for aarch64 by
+  `NEXA_ARCH=aarch64 sh scripts/build-apps.sh`): Mail, Backup, Video Player
+  and Focus Timer. Mail and Backup come installed (`MOBILE_APPS`), put there
+  by the system broker like any other, so they can be removed. The online
+  catalogue has the PC's apps, so a phone doesn't list it yet.
+- **C and NexaLang apps** get the phone's look from `nexalang/src/phone_ui.h`,
+  the counterpart of phone.py: the title and its arrow, the swipe back,
+  sliding a list with the finger, a page for choosing a file.
 - NexaOS's own apps must already work at 360 px wide (WRITING_NEXA_APPS.md):
   each is checked in a phone-sized headless test (portrait 360x780, touch
   events) and given a one-column layout where it doesn't fit.
@@ -184,9 +215,8 @@ starts it on Windows.
   keeps apps without the network permission from opening UDP and raw sockets
   (tools/nexa-sys/src/sandbox.rs). On a processor it wasn't written for, apps
   now refuse to start instead of running without it.
-- **Not yet:** the Store has no aarch64 packages, so its built-in catalogue is
-  empty;
-  the `postmarketos-ui-nexa` package is for P1, when there is a phone.
+- **Not yet:** the `postmarketos-ui-nexa` package is for P1, when there is a
+  phone.
 - **What QEMU can't show:** calls, camera, battery life, the phone's own
   graphics. Those need a real phone.
 
@@ -227,12 +257,22 @@ starts it on Windows.
   input method (`tools-c/nexa-hive/typing.c`), and `phone.py` takes the cursor
   out when somebody taps beside the field, keeps it out when an app opens, and
   slides the field above the keyboard.
+- **First setup** (`nexa-settings --hello`, settings-app/nexa_settings/phone_setup.py):
+  at a new phone's first start, one question a page: Wi-Fi, your name, the
+  time zone, a PIN. Everything can be skipped and is in Settings later.
+- **Swipe from the edge to go back**, from the left or the right:
+  nexa-hive sends the app XF86Back; the app goes a page back, or answers in
+  `$XDG_RUNTIME_DIR/nexa-back` that it has none, and then the phone goes home.
+  Apps that don't know about it (no answer) go home too.
+- **Screenshots:** the button in the pulled-down sheet. They are in Pictures;
+  the notice opens the picture. (The two side buttons together: with the first
+  real phone.)
 - **Tests:** `scripts/test-hive.sh`, `scripts/test-phone-lock.sh`,
   `scripts/test-phone-apps.sh` (every app and Settings page fits 360 units),
   `scripts/test-phone-settings.sh` (each setting changes something), and
   `scripts/test-mobile-boot.py` for the whole image.
 - **Not yet:** settings for the SIM and mobile data, vibration, rotation and
-  the flashlight (they need a phone, so there are no switches for them), swipe from the edge to go back.
+  the flashlight (they need a phone, so there are no switches for them).
 
 ## 8. What it needs from you
 
