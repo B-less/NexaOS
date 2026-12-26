@@ -983,7 +983,15 @@ net.ipv4.icmp_echo_ignore_broadcasts = 1
 SYSCTL_EOF
     mkdir -p "$MNT_DIR/etc/runlevels/boot"
     [ -x "$MNT_DIR/etc/init.d/sysctl" ] && ln -sf /etc/init.d/sysctl "$MNT_DIR/etc/runlevels/boot/sysctl"
-    # cgroup v2 at /sys/fs/cgroup: nexa-kerneld gives the AI its own CPU share.
+    # 127.0.0.1: without it no program reaches another on this computer (the
+    # browser's Tor windows, a web server someone is writing).
+    [ -x "$MNT_DIR/etc/init.d/loopback" ] && ln -sf /etc/init.d/loopback "$MNT_DIR/etc/runlevels/boot/loopback"
+    # /sys first: cgroups doesn't ask for it, and without it starts, does
+    # nothing and says it is fine.
+    mkdir -p "$MNT_DIR/etc/runlevels/sysinit"
+    [ -x "$MNT_DIR/etc/init.d/sysfs" ] && ln -sf /etc/init.d/sysfs "$MNT_DIR/etc/runlevels/sysinit/sysfs"
+    # cgroup v2 at /sys/fs/cgroup: nexa-kerneld gives the AI its own CPU share,
+    # and Android's container needs it.
     [ -x "$MNT_DIR/etc/init.d/cgroups" ] && ln -sf /etc/init.d/cgroups "$MNT_DIR/etc/runlevels/boot/cgroups"
     [ -f "$MNT_DIR/etc/rc.conf" ] && sed -i 's/^#\?rc_cgroup_mode=.*/rc_cgroup_mode="unified"/' "$MNT_DIR/etc/rc.conf"
     # Start services side by side (each still waits for what it needs): the

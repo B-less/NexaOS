@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import time
+import types
 
 import gi
 gi.require_version("Gtk", "3.0")
@@ -606,6 +607,18 @@ def androidapps():
     check(until(lambda: asked[-1][0] == "android_remove"), "and then it goes", asked)
     now.update(installed=False, work={"state": "removed", "running": False})
     check(until(lambda: "With the Play Store" in words(w)), "back to the start", words(w))
+    end(w)
+
+    # Android's program ends and there is no Android: no waiting for ever.
+    now.update(installed=True, up=False, running=False)
+    ended = types.SimpleNamespace(poll=lambda: 1)
+    app.user_command = lambda *a: ran.append(a) or ended
+    w = show(app.AndroidApps)
+    check(until(lambda: "didn't start" in words(w)) and "Open Android" in words(w), "Android that can't start says so", words(w))
+    shot(w, "android-8-trouble")
+    app.user_command = lambda *a: ran.append(a)
+    press(w, "Open Android")
+    check(until(lambda: "Starting Android" in words(w)) and "didn't start" not in words(w), "and can be tried again", words(w))
     end(w)
 
     now.update(installed=True, up=False, running=True)

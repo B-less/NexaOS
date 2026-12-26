@@ -77,7 +77,7 @@ class AndroidApps(ui.Window):
         css.load_from_data(CSS.encode())
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 5)
         self.v, self.page_now, self.google, self.busy = None, None, True, False
-        self.since, self.starting = None, 0
+        self.since, self.starting, self.program, self.trouble = None, 0, None, None
         self.box = ui.column(0)
         self.home(self.box)
         self.connect("destroy", lambda _w: setattr(self, "v", None))
@@ -106,13 +106,18 @@ class AndroidApps(ui.Window):
             self.starting = 0
             if up:
                 forward()
+        # Waydroid's program goes on for as long as Android is there. Ended
+        # with nothing to show: Android couldn't start, and never will by waiting.
+        if self.starting and self.program and self.program.poll() is not None and not v.get("running"):
+            self.starting, self.program = 0, None
+            self.trouble = "Android didn't start. Try again, or restart NexaOS if it keeps happening."
         if job.get("running"):
             self.working(job)
         elif v.get("installed"):
             # Tapped on the home screen: Android is what was wanted.
             if first and not v.get("unable"):
                 self.launch()
-            self.page("starting" if self.starting else ("ready", v.get("running"), v.get("size")))
+            self.page("starting" if self.starting else ("ready", v.get("running"), v.get("size"), self.trouble))
         elif v.get("unable"):
             self.page("unable")
         else:
@@ -212,9 +217,13 @@ class AndroidApps(ui.Window):
         page.pack_start(note, False, False, 0)
         return page
 
-    def page_ready(self, on, taken):
+    def page_ready(self, on, taken, trouble=None):
         page = ui.column(12, 12)
         page.pack_start(self.top("Android with the Play Store" if self.v.get("google") else "Android without Google"), False, False, 0)
+        if trouble:
+            t = ui.label(trouble, "pk-crit", x=0.5, wrap=True)
+            t.set_justify(Gtk.Justification.CENTER)
+            page.pack_start(t, False, False, 0)
         page.pack_start(ui.primary("Open Android", None, self.launch), False, False, 0)
         card = ui.style(ui.column(0), "pk-card")
         self.on = Gtk.Switch(active=bool(on), valign=Gtk.Align.CENTER)
@@ -268,9 +277,12 @@ class AndroidApps(ui.Window):
     def launch(self):
         if self.starting:
             return
-        self.starting = time.monotonic()
+        self.starting, self.program, self.trouble = time.monotonic(), None, None
         self.page("starting")
-        self.ask("android_start", {}, lambda _s: user_command("waydroid", "show-full-ui"))
+
+        def show(_said):
+            self.program = user_command("waydroid", "show-full-ui")
+        self.ask("android_start", {}, show)
 
     def end_session(self, then):
         """The owner's half of Android first: its windows and its sound."""
