@@ -100,8 +100,12 @@ downloaded from Waydroid's own servers:
 - Android sees none of the user's files, contacts or messages. One folder,
   `Android` in the home, is shared, and only once it is turned on.
 - Microphone and camera are off until allowed, like for any app.
-- To come (C): the container is frozen when no Android window is open, for the
-  battery. The app can already stop it or remove it with everything in it.
+- When no Android window is open Waydroid freezes the container by itself:
+  Android rests, uses no power and gets no messages. Opening an app wakes it.
+  Seen five times in a row in QEMU, with the app there after about 13 seconds.
+  (Once before, Android's screen program crashed on waking and Android started
+  again; not seen since.) To come (C): a choice to let it stay awake, for the
+  messages.
 - The firewall lets it reach the internet, and nothing of NexaOS itself but
   the address and name service it needs.
 

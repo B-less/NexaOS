@@ -583,6 +583,7 @@ def androidapps():
     shot(w, "android-5-starting")
     now.update(up=True, running=True)
     check(until(lambda: "Android is on" in words(w)) and w.on.get_active(), "until its window is there", words(w))
+    check(ran[-1][:1] == ("swaymsg",) and "focus" in ran[-1][1], "which comes to the front", ran)
     shot(w, "android-6-on")
     w.on.set_active(False)
     check(until(lambda: asked[-1][0] == "android_stop"), "the switch turns it off", asked)

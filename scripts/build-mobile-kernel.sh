@@ -39,12 +39,15 @@ export ARCH=arm64
 cp "$repo/kernel.config.mobile.$version" "$src/.config"
 make -C "$src" olddefconfig >/dev/null
 # olddefconfig drops what it can't keep without a word: these must be in
-for o in CROSS_MEMORY_ATTACH ANDROID_BINDER_IPC ANDROID_BINDERFS PSI DMABUF_HEAPS_SYSTEM USER_NS SECURITY_LANDLOCK; do
+for o in EFI_ZBOOT CROSS_MEMORY_ATTACH ANDROID_BINDER_IPC ANDROID_BINDERFS PSI DMABUF_HEAPS_SYSTEM USER_NS SECURITY_LANDLOCK; do
     grep -q "^CONFIG_$o=y" "$src/.config" || { echo "[ERROR] the phone kernel would have no $o" >&2; exit 1; }
 done
-make -C "$src" -j"$(nproc)" Image.gz modules
+make -C "$src" -j"$(nproc)" vmlinuz.efi modules
 mkdir -p "$out"
-cp "$src/arch/arm64/boot/Image.gz" "$out/vmlinuz"
+# The packed kernel that UEFI and GRUB can start by themselves. (Image.gz only
+# starts when QEMU is handed it directly: GRUB stops at its menu.)
+[ "$(head -c 2 "$src/arch/arm64/boot/vmlinuz.efi")" = MZ ] || { echo "[ERROR] not a kernel that UEFI can start" >&2; exit 1; }
+cp "$src/arch/arm64/boot/vmlinuz.efi" "$out/vmlinuz"
 [ ! -d "$out/modules" ] || rm -r "$out/modules"
 make -s -C "$src" modules_install INSTALL_MOD_PATH="$(cd "$out" && pwd)/modules" INSTALL_MOD_STRIP=1 DEPMOD=true
 rm -f "$out"/modules/lib/modules/*/build "$out"/modules/lib/modules/*/source

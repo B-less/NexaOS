@@ -52,12 +52,17 @@ def status():
 
 
 def showing():
-    """Is there a window of Android's?"""
+    """Is Android's own window there (not only one of its apps')?"""
     try:
         out = subprocess.run(["swaymsg", "-t", "get_tree"], capture_output=True, text=True, timeout=5).stdout
     except (OSError, subprocess.TimeoutExpired):
         return False
-    return '"app_id": "waydroid' in out.lower()
+    return '"app_id": "waydroid"' in out.lower()
+
+
+def forward():
+    """Android's window in front: it may have been open behind others."""
+    user_command("swaymsg", '[app_id="(?i)^waydroid$"] focus')
 
 
 def user_command(*args):
@@ -99,6 +104,8 @@ class AndroidApps(ui.Window):
         job = v.get("work") or {}
         if self.starting and (up or time.monotonic() - self.starting > 900):
             self.starting = 0
+            if up:
+                forward()
         if job.get("running"):
             self.working(job)
         elif v.get("installed"):
@@ -222,8 +229,8 @@ class AndroidApps(ui.Window):
                                     ui.label(size(taken), "pk-sub"), spacing=12, grow=1), False, False, 6)
         card.pack_start(ui.style(ui.row("Remove Android…", "", ui.face(None, "user-trash-symbolic", 34, (0.78, 0.25, 0.30)), do=self.ask_remove), "aa-flush"), False, False, 0)
         page.pack_start(card, False, False, 0)
-        page.pack_start(ui.label("Turning it off closes every Android app. Until you open one again, they get no messages." if on else
-                                 "While it is off, Android apps get no messages.", "pk-sub", wrap=True), False, False, 0)
+        page.pack_start(ui.label("Android rests while none of its apps is open, to save power. Messages for them come when you open one." if on else
+                                 "It starts again when you open an Android app. Until then, they get no messages.", "pk-sub", wrap=True), False, False, 0)
         return ui.scroll(page)
 
     # -- doing
