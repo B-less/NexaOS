@@ -445,14 +445,46 @@ if [ -n "$LIVE_DEV" ] && [ -f /mnt/cdrom/nexa.img ]; then
         # image starts a new one, with what was set up carried into it, and
         # keeps the one before (to go back to). home/ is shared by all.
         SAVE=
+        # What is kept is on the saved-files partition; on a phone it is on
+        # one of its own, encrypted (power/nexa-open-private), and that one
+        # keeps only what the start menu has to read: the updates.
+        KEEP=/mnt/persist
+        PRIVATE_DEV=
+        for P in /sys/class/block/*; do
+            grep -qx PARTNAME=nexa-private "$P/uevent" 2>/dev/null || continue
+            [ "$(basename "$(dirname "$(readlink -f "$P")")")" = "$LIVE_DISK" ] && PRIVATE_DEV=$(basename "$P")
+        done
+        if [ -n "$PRIVATE_DEV" ] && [ -n "$PERSIST_DEV" ] && [ -z "$NOPERSIST" ] \
+            && [ -x /mnt/lower/usr/local/bin/nexa-open-private ]; then
+            ensure_block_node "$PRIVATE_DEV"
+            mkdir -p /mnt/persist/nexaos/look/nexa /mnt/private
+            for D in dev proc sys; do mount -o bind /$D /mnt/lower/$D; done
+            mount -t tmpfs -o mode=755 tmpfs /mnt/lower/run
+            mount -t tmpfs tmpfs /mnt/lower/tmp
+            mkdir -p /mnt/lower/run/saved
+            mount -o bind /mnt/persist/nexaos /mnt/lower/run/saved
+            chroot /mnt/lower /usr/local/bin/nexa-open-private "/dev/$PRIVATE_DEV"
+            OPENED=$?
+            [ -e /mnt/lower/run/opened ] && PIN_GIVEN=1
+            umount /mnt/lower/run/saved
+            for D in tmp run sys proc dev; do umount /mnt/lower/$D 2>/dev/null || umount -l /mnt/lower/$D; done
+            [ "$OPENED" = 3 ] && { sync; poweroff -f; }
+            if [ "$OPENED" = 0 ] && mount -t ext4 -o noatime /dev/mapper/nexa-private /mnt/private; then
+                KEEP=/mnt/private
+            else
+                echo "[INIT] WARN: the encrypted files could not be opened; starting without them"
+                NOPERSIST=1
+                CLOSED=1
+            fi
+        fi
         if [ -n "$PERSIST_DEV" ] && [ -z "$NOPERSIST" ]; then
             IMG_ID=$(/bin/busybox stat -c '%s-%Y' $IMG_FROM/nexa.img)
             SYSDIR=
             if [ -x /bin/nexa-update ]; then
-                SYSDIR=$(/bin/nexa-update layers /mnt/persist "$IMG_ID" /mnt/lower) || SYSDIR=
+                SYSDIR=$(/bin/nexa-update layers $KEEP "$IMG_ID" /mnt/lower) || SYSDIR=
             fi
-            [ -n "$SYSDIR" ] || SYSDIR=/mnt/persist/system-$IMG_ID
-            mkdir -p "$SYSDIR/upper" "$SYSDIR/work" /mnt/persist/home
+            [ -n "$SYSDIR" ] || SYSDIR=$KEEP/system-$IMG_ID
+            mkdir -p "$SYSDIR/upper" "$SYSDIR/work" $KEEP/home
             UPPER=$SYSDIR/upper
             WORK=$SYSDIR/work
             SAVE=1
@@ -473,11 +505,33 @@ if [ -n "$LIVE_DEV" ] && [ -f /mnt/cdrom/nexa.img ]; then
             if [ -n "$SAVE" ]; then
                 # /home lives on the partition itself (not in system-<id>),
                 # seeded from the image the first time.
-                [ -n "$(ls -A /mnt/persist/home 2>/dev/null)" ] || cp -a /mnt/root/home/. /mnt/persist/home/
-                mount -o bind /mnt/persist/home /mnt/root/home
+                [ -n "$(ls -A $KEEP/home 2>/dev/null)" ] || cp -a /mnt/root/home/. $KEEP/home/
+                mount -o bind $KEEP/home /mnt/root/home
+                if [ "$KEEP" = /mnt/private ]; then
+                    # How the screen that asks for the PIN looks next time:
+                    # nothing private, and only plain, short files.
+                    LOOK=/mnt/persist/nexaos/look
+                    for F in clock phone-sky; do
+                        FROM=$KEEP/home/user/.config/nexa/$F
+                        rm -f "$LOOK/nexa/$F"
+                        [ -f "$FROM" ] && [ ! -L "$FROM" ] && head -c 16 "$FROM" > "$LOOK/nexa/$F"
+                    done
+                    chroot /mnt/root cat /etc/localtime > "$LOOK/localtime" 2>/dev/null
+                    mkdir -p /mnt/root/mnt/nexa-private
+                    mount -o move /mnt/private /mnt/root/mnt/nexa-private
+                    # The PIN was just given: the lock screen needn't ask
+                    # again (power/nexa-login-lock). OpenRC keeps this /run.
+                    if [ -n "$PIN_GIVEN" ] && mount -t tmpfs -o mode=755,nosuid,nodev tmpfs /mnt/root/run; then
+                        : > /mnt/root/run/nexa-pin-given
+                    fi
+                fi
                 mkdir -p /mnt/root/mnt/nexa-persist
                 mount -o move /mnt/persist /mnt/root/mnt/nexa-persist \
                     || echo "[INIT] WARN: could not move the persistence mount"
+            fi
+            # Said on the screen by power/nexa-hello.
+            if [ -n "$CLOSED" ] && mount -t tmpfs -o mode=755,nosuid,nodev tmpfs /mnt/root/run; then
+                : > /mnt/root/run/nexa-files-closed
             fi
             # A phone's boot animation has the sky of its lock screen.
             [ -e /mnt/root/etc/nexa/phone ] && splash --sky /mnt/root

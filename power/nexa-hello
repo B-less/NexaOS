@@ -1,4 +1,8 @@
 #!/bin/sh
 # A new phone's first setup (settings-app/nexa_settings/phone_setup.py), once.
+if [ -e /run/nexa-files-closed ]; then  # power/nexa-open-private
+    exec notify-send -u critical -a NexaOS "Your files couldn't be opened" \
+        "The phone started without them, and what you save now is lost when it turns off. Restart it to try again."
+fi
 # A phone that already has a PIN is no new phone.
 [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/nexa/phone-setup-done" ] || [ -e /etc/nexa/login-required ] || exec nexa-settings --hello

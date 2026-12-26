@@ -13,7 +13,7 @@ LDLIBS = $(shell pkg-config --libs $(PKGS)) -lpam -lm
 HEADERS = $(GEN)/ext-session-lock-v1-client-protocol.h $(GEN)/wlr-screencopy-unstable-v1-client-protocol.h
 CODE = $(GEN)/ext-session-lock-v1-protocol.c $(GEN)/wlr-screencopy-unstable-v1-protocol.c
 
-nexa-locker: nexa-locker.c phone.h waiting.h desk.h thick-glass.h ../nexa-living/json.c ../nexa-hive/model.c ../nexa-hive/sky.h ../nexa-hive/scene.h ../nexa-frost/glass.h $(HEADERS) $(CODE)
+nexa-locker: nexa-locker.c phone.h disk.h waiting.h desk.h thick-glass.h ../nexa-living/json.c ../nexa-hive/model.c ../nexa-hive/sky.h ../nexa-hive/scene.h ../nexa-frost/glass.h $(HEADERS) $(CODE)
 	$(CC) $(CFLAGS) -o $@ nexa-locker.c ../nexa-living/json.c ../nexa-hive/model.c $(CODE) $(LDFLAGS) $(LDLIBS)
 
 $(GEN)/ext-session-lock-v1-client-protocol.h:

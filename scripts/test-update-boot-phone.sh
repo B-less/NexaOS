@@ -11,13 +11,15 @@ NEXA_ARCH=aarch64
 . scripts/arch.sh
 docker run --rm -v "$W:/w" "$base" sh -c '
 apk add -q --root /w/root --initdb --keys-dir /etc/apk/keys --repositories-file /etc/apk/repositories \
-    alpine-base openssh-keygen curl xz kmod'
+    alpine-base openssh-keygen curl xz kmod cryptsetup device-mapper e2fsprogs \
+    cairo pango libxkbcommon xkeyboard-config wayland-libs-client wayland-libs-cursor linux-pam font-dejavu'
 case $(uname -m) in aarch64|arm64) own=linux/arm64 ;; *) own=linux/amd64 ;; esac
 docker run --rm --platform "$own" -v "$repo:/src:ro" -v "$W:/w" "nexa-mobile-disk:$alpine" sh -c '
 set -e
 apk add -q openssh-keygen xz >/dev/null
 r=/w/root A=/src/build/aarch64
-install -m 0755 $A/native/nexa-update $A/native/nexa-brokerd $r/usr/local/bin/
+install -m 0755 $A/native/nexa-update $A/native/nexa-brokerd $A/native/nexa-locker /src/power/nexa-open-private $r/usr/local/bin/
+install -m 0755 $A/bootsplash_bin $r/usr/local/bin/bootsplash
 rm $r/sbin/init; install -m 0755 /w/init $r/sbin/init
 mkdir -p $r/mnt $r/etc/nexa; echo phone > $r/etc/nexa/phone
 chroot $r adduser -D kofi && chroot $r addgroup kofi wheel  # the person holding it
@@ -26,13 +28,13 @@ mkdir -p /tmp/withmods && cp -a $r/. /tmp/withmods/ && mkdir -p /tmp/withmods/li
 cp -a $A/rootfs/lib/modules/* /tmp/withmods/lib/modules/
 for n in 1 2; do
     printf "{\"version\": \"3.2.0\", \"build\": %s}\n" $n > $r/etc/nexaos-build
-    mke2fs -q -t ext4 -d $r /w/nexa$n.img 160M
+    mke2fs -q -t ext4 -d $r /w/nexa$n.img 300M
     mkdir -p /w/dist$n
-    INITRAMFS_MODULES="virtio_blk virtio_gpu ext4 isofs loop overlay" \
+    INITRAMFS_MODULES="virtio_blk virtio_gpu ext4 isofs loop overlay dm_crypt aes_ce_blk virtio_input evdev" \
         bash /src/scripts/build-initramfs.sh /tmp/withmods /w/dist$n/initramfs.cpio.gz >/dev/null
     sh /src/scripts/mobile-disk.sh iso /w/nexa$n.img $A/vmlinuz /w/dist$n/initramfs.cpio.gz /w/iso$n.iso
 done
-sh /src/scripts/mobile-disk.sh disk $A/BOOTAA64.EFI /w/iso1.iso 1200 /w/disk.img
+sh /src/scripts/mobile-disk.sh disk $A/BOOTAA64.EFI /w/iso1.iso 1200 /w/disk.img 300
 mkdir -p /w/release /w/forged && cd /w/release
 xz -T0 -1 -c /w/iso2.iso > NexaOS.iso.xz
 mkdir -p $r/w && cp /w/iso2.iso NexaOS.iso.xz $r/w/  # an ARM program: run inside its own system

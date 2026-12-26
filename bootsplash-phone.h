@@ -15,6 +15,7 @@
 #define P_WAIT 12.0f    /* no word about the hour by then: this clock's */
 #define P_RISE 1.5f
 #define T_READY 3.6f
+#define AGAIN 2.6f      /* --again goes on from here: the Core drawn, the sky up */
 
 static struct scene_tile tiles[SCENE_TILES];
 static int ntiles, sky_kind = -1;
@@ -180,30 +181,43 @@ static void render(Canvas *c, float t, State *st)
 
 /* Tell the running animation the sky of the system in `root`: the one chosen
  * in its Settings, or its hour in its time zone. */
-static int sky_of(const char *root)
+static int sky_in(const char *choice, const char *zone)
 {
     static const char *const name[] = {"dawn", "day", "dusk", "night"};
-    char p[512], to[256], word[16] = "";
+    char word[16] = "";
     int kind = -1;
-    snprintf(p, sizeof p, "%s/home/user/.config/nexa/phone-sky", root);
-    FILE *f = fopen(p, "r");
+    FILE *f = fopen(choice, "r");
     if (f) {
         if (fscanf(f, "%15s", word) == 1)
             for (int i = 0; i < 4; i++) if (!strcmp(word, name[i])) kind = i;
         fclose(f);
     }
     if (kind < 0) {
-        snprintf(p, sizeof p, "%s/etc/localtime", root);
-        ssize_t n = readlink(p, to, sizeof to - 1);
-        if (n > 0 && to[0] == '/') {  /* a link inside that system */
-            to[n] = 0;
-            snprintf(p, sizeof p, "%s%s", root, to);
-        }
-        if (access(p, R_OK) == 0) setenv("TZ", p, 1);
+        if (access(zone, R_OK) == 0) setenv("TZ", zone, 1);
         time_t now = time(NULL);
         kind = scene_hour(localtime(&now)->tm_hour);
     }
     return kind;
+}
+static int sky_of(const char *root)
+{
+    char choice[512], zone[512], to[256];
+    snprintf(choice, sizeof choice, "%s/home/user/.config/nexa/phone-sky", root);
+    snprintf(zone, sizeof zone, "%s/etc/localtime", root);
+    ssize_t n = readlink(zone, to, sizeof to - 1);
+    if (n > 0 && to[0] == '/') {  /* a link inside that system */
+        to[n] = 0;
+        snprintf(zone, sizeof zone, "%s%s", root, to);
+    }
+    return sky_in(choice, zone);
+}
+/* The same, from what the start keeps of them outside the encrypted files. */
+static int look_sky(const char *look)
+{
+    char choice[512], zone[512];
+    snprintf(choice, sizeof choice, "%s/nexa/phone-sky", look);
+    snprintf(zone, sizeof zone, "%s/localtime", look);
+    return sky_in(choice, zone);
 }
 static int say_sky(const char *root)
 {

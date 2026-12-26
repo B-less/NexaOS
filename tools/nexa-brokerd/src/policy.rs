@@ -422,7 +422,8 @@ impl Action {
             // Unconfined: Landlock forbids mount(2).
             ListDrives | MountDrive(_) | UnmountDrive(_) | EjectDrive(_) => a(false, vec![], true, vec![], 60),
             SetFullName(_) => a(true, vec!["/etc"], false, vec![], 10),
-            ChangePassword { .. } | AddUser { .. } | RemoveUser(_) => a(true, vec!["/etc", "/home"], true, vec![], 60),
+            ChangePassword { .. } => a(true, [vec!["/etc", "/home"], crate::private::paths()].concat(), true, vec![], 120),
+            AddUser { .. } | RemoveUser(_) => a(true, vec!["/etc", "/home"], true, vec![], 60),
         }
     }
 

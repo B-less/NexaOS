@@ -163,6 +163,10 @@ static void phone_keys(double W, double H) {
         static const char *const pad[12] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "abc", "0", "Delete"};
         for (int i = 0; i < 12; i++)
             add_key(W / 2 + (i % 3 - 1) * across, top + i / 3 * down, r, 0, 1, i == 9 ? K_LETTERS : i == 11 ? K_DEL : K_CHAR, pad[i]);
+        if (A.disk) {
+            add_key(W / 2 - 78 * U, H - 62 * U, 156 * U, 44 * U, 0, K_OK, "Open");
+            return;
+        }
         add_key(W / 2 - 134 * U, H - 62 * U, 104 * U, 44 * U, 0, K_SOS, "Emergency");
         add_key(W / 2 - 22 * U, H - 62 * U, 156 * U, 44 * U, 0, K_OK, "Open");
         return;
@@ -177,7 +181,7 @@ static void phone_keys(double W, double H) {
         add_key(W / 2 + 50 * U, H - 62 * U, 84 * U, 44 * U, 0, K_SOS_DEL, "Delete");
         return;
     }
-    add_key(W - 104 * U, 28 * U, 92 * U, 32 * U, 0, K_SOS, "Emergency");
+    if (!A.disk) add_key(W - 104 * U, 28 * U, 92 * U, 32 * U, 0, K_SOS, "Emergency");
     static const char *const rows[3][4] = {{"1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"},
                                            {"1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"},
                                            {"!\"#$%&'()*", "+,-./:;<=>", "?@[\\]^_`{", "|}~"}};
@@ -493,7 +497,7 @@ static void draw_phone(cairo_t *cr, struct output *o, double W, double H) {
     else if (A.checking) snprintf(buf, sizeof buf, "Checking...");
     else if (A.cooldown_until > t) snprintf(buf, sizeof buf, "Too many tries. Wait %d s", (int)ceil(A.cooldown_until - t));
     else if (t - A.wrong_at < 4) snprintf(buf, sizeof buf, "That's not it. Try again");
-    else snprintf(buf, sizeof buf, P.page ? "Enter your password" : "Enter your PIN, or tap abc");
+    else snprintf(buf, sizeof buf, P.page ? "Enter your password" : A.disk ? "Enter your PIN to open it, or tap abc" : "Enter your PIN, or tap abc");
     if (sos) text_mid(cr, "Inter Medium", 14 * U, buf, W, top + 30 * U, W - 32 * U, 0.92 * pa);
     else text(cr, "Inter Medium", 14 * U, 0, buf, W / 2, top + 30 * U, 1, sc, 0.92 * pa);
     int shown = A.pw_chars > 14 ? 14 : A.pw_chars;

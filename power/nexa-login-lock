@@ -11,6 +11,12 @@ if [ -f "$marker" ]; then
 fi
 # Boot timing (nexa-boottime): the boot is done when this comes up.
 [ "${NEXA_SESSION_PRIMARY:-1}" = 1 ] && nexa-boottime mark lock-screen 2>/dev/null
+# A phone whose files were just opened with the PIN (power/nexa-open-private)
+# doesn't ask for it a second time. Once: a session that starts again locks.
+given="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/nexa-pin-given"
+if [ -e /run/nexa-pin-given ] && [ ! -e "$given" ] && : > "$given"; then
+    exit 0
+fi
 # The opt-out is for the desktop that starts at boot only: a desktop
 # started by "Switch person" was asked for by someone else, so it always
 # opens locked, whatever its owner chose.

@@ -64,7 +64,7 @@ USB/SD drives (re-checked against sysfs), only under `/media`.
 | `install_app`, `uninstall_app` | `path` / `id` | yes | .nexa apps, see below |
 | `vpn_list`, `vpn_import`, `vpn_up`, `vpn_down`, `vpn_remove` | `name`, `config` | | WireGuard; files that run commands are refused |
 | `list_drives`, `mount_drive`, `unmount_drive`, `eject_drive` | `name` | | removable drives only |
-| `change_password` | `new_password` | yes | your own |
+| `change_password` | `new_password` | yes | your own; on a phone with encrypted files the owner's also becomes what opens them |
 | `set_full_name` | `full_name` | no | your own; what the lock screen calls you |
 | `add_user`, `remove_user` | `name`, ... | yes | can't remove yourself or the last administrator; files are kept |
 

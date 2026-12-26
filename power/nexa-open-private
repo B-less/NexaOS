@@ -1,0 +1,60 @@
+#!/bin/sh
+# A phone's own files (the partition nexa-private), encrypted: opened before
+# the system starts. Run by the initramfs inside the system it is about to
+# start (scripts/build-initramfs.sh); see docs/MOBILE_PLAN.md, "Encryption".
+#
+#   nexa-open-private /dev/PARTITION
+#
+# /run/saved is the folder nexaos/ of the partition everybody can read:
+#   open.key       a new phone has no PIN yet: this opens it until there is
+#                  one (nexa-brokerd takes it away then)
+#   private-ready  there is something on the partition: never format it again
+#   look/          the clock and sky of the screen that asks
+# 0: /dev/mapper/nexa-private is there (/run/opened: with the PIN);
+# 3: "turn off" was chosen; anything else: it couldn't be opened.
+set -u
+export PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin  # nexa-locker runs cryptsetup too
+dev=$1 saved=/run/saved map=nexa-private
+key=$saved/open.key
+
+# The key stays out of the kernel's keyring: a new PIN is added with it
+# (nexa-brokerd's private.rs), and only root can read it back.
+with_key() { [ -s "$key" ] && cryptsetup open -q --disable-keyring --allow-discards --key-file "$key" "$dev" "$map"; }
+
+if cryptsetup isLuks "$dev"; then
+    if ! with_key; then
+        bootsplash --handover
+        tries=0
+        while :; do
+            HOME=/tmp XDG_CONFIG_HOME=$saved/look TZ=$saved/look/localtime nexa-locker --disk "$dev"
+            rc=$?
+            [ $rc = 0 ] && break
+            [ $rc = 3 ] && exit 3
+            tries=$((tries + 1))
+            [ $tries -lt 3 ] || exit 1  # it can't even ask
+            sleep 1
+        done
+        : > /run/opened
+        bootsplash --again "$saved/look" </dev/null >/dev/null 2>&1 &
+    fi
+elif [ -e "$saved/private-ready" ]; then
+    echo "nexa-private: the encrypted partition is damaged; not touching it"
+    exit 1
+else
+    # A phone's first start.
+    (umask 077; head -c 48 /dev/urandom | base64 | tr -d '\n' > "$key") || exit 1
+    sync
+    # The key is random: guessing it needs no slowing down.
+    cryptsetup luksFormat -q --type luks2 --cipher aes-xts-plain64 --key-size 512 --sector-size 4096 \
+        --pbkdf pbkdf2 --pbkdf-force-iterations 1000 --label nexa-private "$dev" "$key" || exit 1
+    with_key || exit 1
+fi
+if [ ! -e "$saved/private-ready" ]; then
+    # Unless a start was cut short right after this
+    if ! blkid "/dev/mapper/$map" 2>/dev/null | grep -q ext4; then
+        mke2fs -q -t ext4 -m 1 -i 32768 -L nexa-private "/dev/mapper/$map" || exit 1
+    fi
+    : > "$saved/private-ready"
+    sync
+fi
+exit 0

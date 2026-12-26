@@ -23,6 +23,8 @@
  *
  *   bootsplash --sky ROOT            phones: which sky the system in ROOT has
  *                                    (its Settings, its time zone)
+ *   bootsplash --again LOOK          phones: --daemon after the PIN was asked for,
+ *                                    from where the animation was then
  *
  * A phone has an animation of its own (bootsplash-phone.h, with NEXA_PHONE).
  * The PC's sequence: the hexagon draws itself, the core ring and dot pop in, a
@@ -651,7 +653,7 @@ static void set_status(State *st, const char *text, float t) {
     st->status_at = t;
 }
 
-static int run_daemon(void) {
+static int run_daemon(const char *again) {
     int sock = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     struct sockaddr_un a;
     socklen_t al = sock_addr(&a);
@@ -674,6 +676,15 @@ static int run_daemon(void) {
     socklen_t waiter_len[8];
     int nwait = 0;
     double t0 = now(), last = 0;
+#ifdef NEXA_PHONE
+    if (again) {
+        sky_kind = look_sky(again);
+        t0 -= AGAIN;
+        sky_at = AGAIN - P_RISE;
+        last = AGAIN;
+    }
+#endif
+    (void)again;
     int frame = 0;
 
     for (;;) {
@@ -778,7 +789,7 @@ static int run_preview(int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
-    if (argc > 1 && strcmp(argv[1], "--daemon") == 0) return run_daemon();
+    if (argc > 1 && strcmp(argv[1], "--daemon") == 0) return run_daemon(NULL);
     if (argc > 1 && strcmp(argv[1], "--preview") == 0) return run_preview(argc, argv);
     if (argc > 1 && strcmp(argv[1], "--ping") == 0) return client_send("?", 1, 500) == 0 ? 0 : 1;
     if (argc > 1 && strcmp(argv[1], "--text") == 0) { console_mode(KD_TEXT); return 0; }
@@ -788,6 +799,7 @@ int main(int argc, char **argv) {
     }
 #ifdef NEXA_PHONE
     if (argc > 2 && strcmp(argv[1], "--sky") == 0) return say_sky(argv[2]);
+    if (argc > 2 && strcmp(argv[1], "--again") == 0) return run_daemon(argv[2]);
 #endif
     if (argc > 1 && strcmp(argv[1], "--handover") == 0) {
         client_send("H", 1, 2000);

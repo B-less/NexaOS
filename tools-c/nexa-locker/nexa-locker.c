@@ -171,6 +171,7 @@ static struct app {
     struct wl_touch *touch;
     int32_t touch_id;             /* the finger being followed; -1 none */
     int phone;                    /* NEXA_PHONE: phone.h draws and handles everything */
+    const char *disk;             /* asked before the phone starts: what the PIN opens (disk.h) */
     struct ext_session_lock_manager_v1 *lock_manager;
     struct ext_session_lock_v1 *lock;
     struct zwlr_screencopy_manager_v1 *screencopy;
@@ -1831,6 +1832,7 @@ static int pam_check(void) {
     return rc == PAM_SUCCESS;
 }
 
+static int disk_check(void);  /* disk.h */
 static void submit(void) {
     double t = now_s();
     if (A.checking || A.unlock_at > 0 || A.cooldown_until > t) return;
@@ -1839,7 +1841,7 @@ static void submit(void) {
     pid_t pid = fork();
     if (pid == 0) {
         close(p[0]);
-        char c = pam_check() ? 'y' : 'n';
+        char c = (A.disk ? disk_check() : pam_check()) ? 'y' : 'n';
         explicit_bzero(A.pw, MAX_PW);
         if (write(p[1], &c, 1) < 0) _exit(1);
         _exit(0);
@@ -2091,6 +2093,11 @@ static void ptr_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, 
 }
 
 static void power_action(int which) {
+    if (A.disk) {  /* nothing runs yet that could */
+        A.running = 0;
+        A.exit_code = 3;
+        return;
+    }
     static const char *acts[3] = {"suspend", "reboot", "poweroff"};
     add_log("power: %s", acts[which]);
     /* Pressed here, so the screen works: nexa-session-guard must not take
@@ -2109,6 +2116,7 @@ static void power_action(int which) {
 }
 
 #include "phone.h"
+#include "disk.h"
 
 static void press_at(void);
 static void ptr_button(void *d, struct wl_pointer *p, uint32_t serial, uint32_t t, uint32_t button, uint32_t state) {
@@ -2306,7 +2314,8 @@ static int preview(int argc, char **argv) {
         add_log("auth: denied (2)");
     }
     if (!strcmp(state, "caps")) A.caps = 1;
-    if (A.phone) {  /* "pin", "letters": the pad, some typed */
+    if (!strcmp(state, "disk")) { A.disk = "/dev/null"; disk_begin(); }
+    else if (A.phone) {  /* "pin", "letters": the pad, some typed */
         phone_init();
         if (!strncmp(state, "boot:", 5)) { P.booting = 1; P.boot_t = atof(state + 5); }
         if (!strcmp(state, "pin") || !strcmp(state, "letters") || !strcmp(state, "wrong")) nexa_spring_init(&P.lift, NEXA_SPRING_SNAPPY, 1);
@@ -2543,13 +2552,19 @@ static int run_locker(void) {
 
 int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "--preview")) return preview(argc, argv);
+    if (argc == 3 && !strcmp(argv[1], "--disk")) {
+        prctl(PR_SET_DUMPABLE, 0);
+        signal(SIGPIPE, SIG_IGN);
+        A.disk = argv[2];
+        return run_disk();
+    }
     int daemonize = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--daemonize")) daemonize = 1;
         else if (!strcmp(argv[i], "--boot")) A.boot = 1;
         else if (!strcmp(argv[i], "--switch-to") && i + 1 < argc) snprintf(A.switch_to, sizeof A.switch_to, "%s", argv[++i]);
         else {
-            fprintf(stderr, "usage: nexa-locker [--daemonize] [--boot] [--switch-to NAME] | --preview W H FILE.png [STATE]\n");
+            fprintf(stderr, "usage: nexa-locker [--daemonize] [--boot] [--switch-to NAME] | --disk PARTITION | --preview W H FILE.png [STATE]\n");
             return 1;
         }
     }

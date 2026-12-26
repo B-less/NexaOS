@@ -23,6 +23,7 @@ mod apps;
 mod auth;
 mod drives;
 mod policy;
+mod private;
 mod users;
 mod vpn;
 mod worker;

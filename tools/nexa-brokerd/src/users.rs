@@ -54,8 +54,13 @@ fn login_required(etc: &Path, user: &str) -> Result<(), String> {
 }
 
 pub fn change_password(etc: &Path, user: &str, new_password: &str) -> Result<Value, String> {
-    set_password(user, new_password)?;
-    login_required(etc, user)?;
+    let set = || set_password(user, new_password).and_then(|_| login_required(etc, user));
+    // The owner's PIN opens an encrypted phone's files too.
+    if users(etc).iter().any(|(n, id)| n == user && *id == 1000) {
+        crate::private::change(new_password, set)?;
+    } else {
+        set()?;
+    }
     Ok(json!({"done": "Your password was changed"}))
 }
 

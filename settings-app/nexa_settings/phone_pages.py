@@ -191,6 +191,9 @@ class PhoneDisplayPage(DisplayPage, _PhonePage):
             lambda _r, e: e and self.say(f"Couldn't set the brightness: {e}", error=True))
 
 
+PRIVATE = "/mnt/nexa-private"  # the encrypted files (power/nexa-open-private)
+
+
 class ScreenLockPage(_PhonePage):
     title = "Screen lock"
 
@@ -207,12 +210,18 @@ class ScreenLockPage(_PhonePage):
         now.set_halign(Gtk.Align.START)
         now.connect("clicked", self.lock_now)
         self.add(now)
+        sealed = os.path.ismount(PRIVATE)
         self.add(_label("At least 4 digits, or a password with letters. It opens the phone, and NexaOS asks for it "
                         "before big changes. There's no way back in without it, so keep it somewhere safe.", dim=True))
+        if sealed:
+            self.add(_label("Your files on this phone are encrypted: when it starts, nothing can read them before the PIN. "
+                            "A longer PIN, or a password, is much harder to guess.", dim=True))
         self.lock = _minutes(sysconf.read_idle()["lock_minutes"], lambda v: self.save_idle(lock_minutes=v))
         self.add(_row("Lock by itself after", self.lock, "When nobody touches it"))
         self.start = _switch(not os.path.exists(skip_file), self.set_start)
-        self.add(_row("Lock screen when the phone starts", self.start))
+        # An encrypted phone with a PIN always asks for it when it starts.
+        if not (sealed and os.path.exists("/etc/nexa/login-required")):
+            self.add(_row("Lock screen when the phone starts", self.start))
         self.add(self.status)
         self.add(_label("What the lock screen shows of your notifications is under Notifications.", dim=True))
 

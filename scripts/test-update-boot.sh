@@ -11,6 +11,8 @@
 #   5  build 2; confirmed once "the desktop" is up
 #   6  build 2 stays
 #   7  "start without saving": nothing saved is used
+#   9  (phone) the PIN set in step 6 is asked for before anything starts, on
+#      the screen: a wrong one, typed, then the right one, with a finger
 #   8  a freshly written disk (no saved files): starts, and says what's needed
 # Usage: [MODE=bios|phone] sh scripts/test-update-boot.sh [workdir]
 # Needs dist/bzImage, build/native/nexa-{update,brokerd}, docker, QEMU and OVMF;
@@ -26,7 +28,7 @@ if [ "$mode" = phone ]; then
     A=$repo/build/aarch64
     [ -f "$A/vmlinuz" ] && [ -f "$A/BOOTAA64.EFI" ] && [ -x "$A/native/nexa-update" ] || {
         echo "needs build/aarch64: sh scripts/build-mobile.sh"; exit 1; }
-    serial=ttyAMA0 steps="1 2 3 4 5 6 7"
+    serial=ttyAMA0 steps="1 2 3 4 5 6 7 9"
 else
 serial=ttyS0 steps="1 2 3 4 5 6 7 8"
 [ -f "$repo/dist/bzImage" ] && [ -x "$repo/build/native/nexa-update" ] || {
@@ -38,7 +40,7 @@ cat > "$W/init" <<'INIT'
 #!/bin/sh
 export PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 mount -t proc proc /proc; mount -t sysfs sys /sys; mount -t devtmpfs dev /dev 2>/dev/null
-mount -t tmpfs tmpfs /run; mount -t tmpfs tmpfs /tmp
+mountpoint -q /run || mount -t tmpfs tmpfs /run; mount -t tmpfs tmpfs /tmp
 chmod 666 /dev/null /dev/zero /dev/urandom  # as a device manager would
 mkdir -p /tmp/scn
 mount -o ro /dev/vdb /tmp/scn
@@ -148,6 +150,27 @@ kill $!
 RUN
 echo 'echo "R again=$(nexa-update install 2>&1)"' > "$W/step6.sh"
 
+if [ "$mode" = phone ]; then
+    cat >> "$W/common.sh" <<'RUN'
+echo "R private=$(sed -n 's|^\([^ ]*\) /mnt/nexa-private .*|\1|p' /proc/mounts)"
+echo "R openkey=$(ls /mnt/nexa-persist/nexaos/open.key 2>/dev/null | wc -l)"
+echo "R outside=$(ls -d /mnt/nexa-persist/home /mnt/nexa-persist/system-* 2>/dev/null | wc -l)"
+echo "R slots=$(cryptsetup luksDump /dev/vda4 | grep -cE '^ +[0-9]+: luks2')"
+echo "R note=$(cat /home/kofi/note 2>/dev/null)"
+RUN
+    # Two PINs, one after the other, as Settings sets them: the broker's
+    # sandboxed worker, for the phone's owner.
+    cat >> "$W/step6.sh" <<'RUN'
+echo from-kofi > /home/kofi/note
+pin() { echo "{\"action\":\"change_password\",\"args\":{\"new_password\":\"$1\"},\"caller\":{\"uid\":1000,\"user\":\"kofi\"}}" | nexa-brokerd exec; }
+echo "R pin1=$(pin 4321)"
+echo "R pin2=$(pin 2468)"
+echo "R left=$(ls /mnt/nexa-persist/nexaos/open.key /run/nexa-private-* 2>/dev/null | wc -l)"
+echo "R slotsafter=$(cryptsetup luksDump /dev/vda4 | grep -cE '^ +[0-9]+: luks2')"
+echo "R kdf=$(cryptsetup luksDump /dev/vda4 | grep -c argon2id)"
+RUN
+    echo 'echo "R given=$(ls /run/nexa-pin-given | wc -l)"' > "$W/step9.sh"
+fi
 echo 'echo "R check=$(nexa-update check)"' > "$W/step8.sh"; echo ':' > "$W/step7.sh"
 [ "$mode" = phone ] || { cp "$W/iso1.iso" "$W/fresh.img"; truncate -s 2G "$W/fresh.img"; }
 
@@ -168,13 +191,20 @@ for n in ${BOOTS:-$steps}; do
     cat "$W/common.sh" "$W/step$n.sh" > "$W/scn/run.sh"
     mke2fs -q -t ext4 -d "$W/scn" "$W/scn.img" 256M
     if [ "$mode" = phone ]; then
-        timeout 900 qemu-system-aarch64 -M virt -accel tcg,thread=multi -cpu cortex-a76 -m 1024 -smp 2 -display none \
-            -monitor none -no-reboot -serial "file:$W/boot$n.log" -bios "${ARM_UEFI:-/usr/share/qemu-efi-aarch64/QEMU_EFI.fd}" \
+        screen="-display none -monitor none" typist=
+        if [ $n = 9 ]; then
+            screen="-display none -monitor unix:$W/mon,server,nowait -qmp unix:$W/qmp,server,nowait
+                -device virtio-gpu-pci -device virtio-keyboard-pci -device virtio-tablet-pci"
+            python3 "$repo/scripts/test-pin-typist.py" "$W" 4321 2468 > "$W/typist.log" 2>&1 & typist=$!
+        fi
+        timeout 900 qemu-system-aarch64 -M virt -accel tcg,thread=multi -cpu cortex-a76 -m 1024 -smp 2 $screen \
+            -no-reboot -serial "file:$W/boot$n.log" -bios "${ARM_UEFI:-/usr/share/qemu-efi-aarch64/QEMU_EFI.fd}" \
             -drive file="$disk",format=raw,if=none,id=d -device virtio-blk-pci,drive=d \
             -drive file="$W/scn.img",format=raw,if=none,id=s -device virtio-blk-pci,drive=s -nic none \
             ${direct:+-kernel "$A/vmlinuz" -initrd "$W/dist1/initramfs.cpio.gz"} \
             ${direct:+-append "nexa.live nexa.nopersist console=ttyAMA0 quiet"} \
             >/dev/null 2>&1 || echo "boot $n: qemu ended with $?"
+        if [ -n "$typist" ]; then wait $typist || echo "  the PIN screen: $(tail -1 "$W/typist.log")"; fi
     else
     timeout 900 qemu-system-x86_64 $kvm -m 2048 -smp 2 -display none -monitor none -no-reboot \
         -serial "file:$W/boot$n.log" \
@@ -219,5 +249,22 @@ check 7 '^R hostname=localhost$' "...with nothing saved applied"
 check 7 '^R saved=0$' "...and the saved files left alone"
 check 8 '^R build=1$' "a freshly written disk starts"
 check 8 '^R check=.*"blocked":".*Keep my files' "...and updating asks for Keep my files on this disk first"
+if [ "$mode" = phone ]; then
+    check 1 '^R private=/dev/mapper/nexa-private$' "a new phone's own files are encrypted from the first start"
+    check 1 '^R outside=0$' "...with none of them outside"
+    check 1 '^R openkey=1$' "...and open by themselves until there is a PIN"
+    check 2 '^R private=/dev/mapper/nexa-private$' "an update uses the same encrypted files"
+    check 6 '^R pin1=.*"ok":true' "a PIN can be set"
+    check 6 '^R pin2=.*"ok":true' "...and changed"
+    check 6 '^R left=0$' "the key that opened it without a PIN is gone, and no other is left lying around"
+    check 6 '^R slotsafter=1$' "only the newest PIN opens it"
+    check 6 '^R kdf=1$' "...and guessing it is made slow"
+    check 7 '^R private=$' "without saving: the encrypted files stay closed"
+    grep -aq '^wrong PIN: still asking' "$W/typist.log" && echo "PASS the PIN before the last one doesn't open it" || { echo "FAIL the PIN before the last one doesn't open it"; fails=$((fails + 1)); }
+    check 9 '^R build=2$' "the right PIN, typed with a finger, starts the phone"
+    check 9 '^R note=from-kofi$' "...with the files in it"
+    check 9 '^R hostname=kofis-pc$' "...and its settings"
+    check 9 '^R given=1$' "...and the lock screen is told not to ask again"
+fi
 echo "$fails failure(s)"
 [ $fails = 0 ]
