@@ -223,15 +223,15 @@ def face(name=None, icon=None, size=42, rgb=None):
     return over
 
 
-def row(title, sub="", lead=None, trail=None, do=None, title_class="pk-name"):
-    """One line of a list."""
+def row(title, sub="", lead=None, trail=None, do=None, title_class="pk-name", whole=False):
+    """One line of a list. whole: a long title goes on below instead of being cut."""
     b = Gtk.Button()
     inner = Gtk.Box(spacing=12)
     if lead is not None:
         inner.pack_start(lead, False, False, 0)
     texts = column(1)
     texts.set_valign(Gtk.Align.CENTER)
-    texts.pack_start(label(title, title_class), False, False, 0)
+    texts.pack_start(label(title, title_class, wrap=whole), False, False, 0)
     if sub:
         texts.pack_start(label(sub, "pk-sub"), False, False, 0)
     inner.pack_start(texts, True, True, 0)

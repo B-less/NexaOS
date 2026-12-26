@@ -41,7 +41,9 @@ CHECKS = [
     ("files are saved", "grep -c ' /mnt/nexa-persist ext4 rw' /proc/mounts", r"^1$"),
     ("your files are encrypted", "grep -c '^/dev/mapper/nexa-private /mnt/nexa-private ext4 rw' /proc/mounts; blkid -t TYPE=crypto_LUKS | wc -l", r"^1\n1$"),
     ("apps that come with it", "ls /var/lib/nexa-packages | tr '\\n' ' '", r"^backup.json mail.json"),
-    ("the Store has apps", "su user -c 'nexa-store list' | grep -c video-player", r"^[1-9]"),
+    ("the Store has apps", "su user -c 'nexa-store refresh >/dev/null; nexa-store list' | grep -c video-player", r"^[1-9]"),
+    ("...and one of them installs", """printf '{"action":"install_app","args":{"path":"%s","allow_unverified":false},"caller":{"uid":0,"user":"root"}}' """
+     "$(ls /usr/share/nexa-store/repo/packages/focus-timer-*.nexa) | nexa-brokerd exec; ls /usr/local/libexec/nexa-apps/focus-timer", r'"ok":\s*true[\s\S]*libexec/nexa-apps/focus-timer'),
     ("updates can be installed", "nexa-update check", r'"blocked":\s*null'),
     ("memory swap", "grep -c zram /proc/swaps", r"^1$"),
     # Bluetooth can't run here: Alpine's kernel for virtual machines has none.

@@ -29,6 +29,7 @@ on:
       - 'tools-c/nexa-locker/**'
       - 'tools-c/nexa-bootframe/**'
       - 'common/nexa_common/phone*.py'
+      - 'browser/**'
       - 'settings-app/nexa_settings/phone_pages.py'
       - 'scripts/mobile-disk.sh'
       - 'tools/nexa-update/**'

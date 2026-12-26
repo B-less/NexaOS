@@ -29,7 +29,7 @@ PHONE_PAGES = (
     None,
     ("Screen lock", "system-lock-screen-symbolic", "#8a63f0", "pin password security unlock lock change code"),
     ("Battery", "battery-good-symbolic", "#45b04c", "power charge saver saving health"),
-    ("Storage", "drive-harddisk-symbolic", "#5f6fd8", "space full free files trash pictures keep my files"),
+    ("Storage", "drive-harddisk-symbolic", "#5f6fd8", "space full free files trash pictures keep my files backup restore copy drive old phone"),
     ("Keyboard", "input-keyboard-symbolic", "#4aa3a8", "typing language layout keys size arabic greek cyrillic"),
     ("Date & time", "preferences-system-time-symbolic", "#e68a2e", "clock timezone time zone 24-hour 12-hour"),
     ("Default Apps", "view-app-grid-symbolic", "#5f6fd8", "open browser email with links"),
@@ -329,6 +329,13 @@ class StoragePage(_PhonePage):
         files.connect("clicked", lambda _b: brain.launch("nexa-files"))
         self.add(files)
         self.add(self.status)
+        self.add(_label("Backup keeps copies of your files on a USB drive, and puts them back, also on a new phone.", dim=True))
+        there = GLib.find_program_in_path("backup")  # a Store app; it comes installed
+        copies = Gtk.Button(label="Back up or put files back" if there else "Get Backup from the Store")
+        copies.set_name("actionbtn")
+        copies.set_halign(Gtk.Align.START)
+        copies.connect("clicked", lambda _b: brain.launch("backup" if there else "nexa-store-app"))
+        self.add(copies)
         self.loading = False
         st = persist.status()
         if st["live"]:

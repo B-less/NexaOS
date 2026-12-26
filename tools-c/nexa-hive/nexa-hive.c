@@ -336,7 +336,7 @@ static void load_first(void)
 {
     static const char *const start[] = {"nexa-phone", "nexa-messages", "nexa-browser", "nexa-camera",  /* the dock */
                                         "nexa-contacts", "nexa-viewer", "nexa-clock", "nexa-calendar",
-                                        "nexa-ai", "nexa-weather", "nexa-music", "nexa-files",
+                                        "nexa-ai", "nexa-weather", "nexa-maps", "nexa-music", "nexa-files",
                                         "nexa-notes", "nexa-recorder", "nexa-calc", "nexa-settings", "nexa-store"};
     char *t = NULL;
     V.nfirst = 0;

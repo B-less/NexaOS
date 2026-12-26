@@ -10,8 +10,9 @@ import time
 
 import gi
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 gi.require_version("Gst", "1.0")
-from gi.repository import GLib, Gst, Gtk
+from gi.repository import Gdk, GLib, Gst, Gtk
 
 from nexa_common import themes  # noqa: F401
 from nexa_pocket import alarms, data, telephony, ui
@@ -366,9 +367,171 @@ def weather():
     end(w)
 
 
+def maps():
+    """With a pretend OpenStreetMap that gives real answers kept in maps/."""
+    import http.server
+    import shutil
+    import threading
+    from nexa_maps import app, world
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "maps")
+    asked, off = [], []
+
+    class Osm(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append((self.path, self.headers["User-Agent"]))
+            kind = self.path.split("/")[1].split("?")[0]
+            if off:
+                self.send_error(503)
+                return
+            if kind == "tile":
+                z, x, y = self.path[6:-4].split("/")
+                s = __import__("cairo").ImageSurface(0, 256, 256)
+                c = __import__("cairo").Context(s)
+                c.set_source_rgb(*((0.93, 0.95, 0.90) if (int(x) + int(y)) % 2 else (0.86, 0.91, 0.96)))
+                c.paint()
+                c.set_source_rgb(0.3, 0.3, 0.3)
+                c.move_to(12, 24)
+                c.show_text(f"{z}/{x}/{y}")
+                f = __import__("io").BytesIO()
+                s.write_to_png(f)
+                body = f.getvalue()
+            else:
+                name = "none" if "Nowhere" in self.path else kind
+                with open(os.path.join(here, f"{name}.json"), "rb") as f:
+                    body = f.read()
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_a):
+            pass
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Osm)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    site = f"http://127.0.0.1:{server.server_port}"
+    world.TILES, world.PLACES, world.ROUTES = site + "/tile/{z}/{x}/{y}.png", site, site
+    shutil.rmtree(world.cache(), ignore_errors=True)
+    world.save({"saved": [], "at": [*world.flat(5.56, -0.19), 12], "start": None})
+    w = show(app.Maps)
+    m = w.map
+    check(until(lambda: len(m.seen) >= 6), "Maps: the map's pictures come", len(m.seen))
+    check(all(a == "NexaMaps/1.0" for _p, a in asked), "...asked for by name", asked[:1])
+    check("OpenStreetMap contributors" in words(w), "the map says whose it is", words(w))
+    shot(w, "maps-1")
+    n = len(asked)
+    x, z = m.x, m.z
+    press(w, "Closer")
+    check(until(lambda: m.z == z + 1), "+ goes closer", m.z)
+    pump(0.6)
+    lat, lon = m.at(100, 200)
+    m.zoom(1, 100, 200, soft=False)
+    a, b = m.at(100, 200)
+    check(abs(a - lat) + abs(b - lon) < 1e-6, "what is under the fingers stays there", (lat, lon, a, b))
+    m.zoom(-1, 100, 200, soft=False)
+
+    def mouse(kind, x, y, t):
+        e = Gdk.Event.new(kind)
+        e.window, e.x, e.y, e.time = m.get_window(), x, y, t
+        if kind != Gdk.EventType.MOTION_NOTIFY:
+            e.button = 1
+        return e
+    T = Gdk.EventType
+    at = m.at(150, 300)
+    m._press(m, mouse(T.BUTTON_PRESS, 150, 300, 1000).button)
+    for i in range(1, 6):
+        m._motion(m, mouse(T.MOTION_NOTIFY, 150 + i * 10, 300 + i * 6, 1000 + i * 200).motion)
+    now = m.at(200, 330)
+    check(abs(at[0] - now[0]) + abs(at[1] - now[1]) < 1e-6, "a drag takes the map along", (at, now))
+    m._release(m, mouse(T.BUTTON_RELEASE, 200, 330, 2400).button)
+    check(not m._fly_id, "...and it stays where the finger let go")
+    w.find.set_text("Osu")
+    w.find.activate()
+    check(until(lambda: "Ringway Estates" in words(w)), "a place is found by its name", words(w))
+    check(any("/search?q=Osu" in p and "viewbox" in p for p, _a in asked), "...those nearby first")
+    shot(w, "maps-2-search")
+    press(w, "Osu")
+    check(until(lambda: "Directions" in words(w)), "it opens on the map", words(w))
+    pump(0.8)
+    p = w.place
+    sx, sy = m.on_screen(*world.flat(p["lat"], p["lon"]))
+    top = w.sheet.translate_coordinates(m, 0, 0)[1]
+    check(0 < sx < 360 and 80 < sy < top, "...with its pin above the card", (sx, sy, top))
+    shot(w, "maps-3-place")
+    press(w, "Save")
+    check(len(world.load()["saved"]) == 1 and oct(os.stat(world.kept_file()).st_mode)[-3:] == "600", "Save keeps it, for you alone")
+    m.held(5.556, -0.1969)
+    check(until(lambda: "Guinea Bissau Loop" in words(w)), "a finger held on the map says what is there", words(w))
+    shot(w, "maps-4-held")
+    press(w, "Directions")
+    shot(w, "maps-5-from")
+    check("Osu" in words(w), "a saved place can be the start", words(w))
+    press(w, "Osu")
+    check(until(lambda: "By car" in words(w)), "the way there", words(w))
+    check(m.line and len(m.line) > 50 and " min" in words(w) and " km" in words(w), "...on the map, with time and length", words(w))
+    pump(0.8)
+    xs = [m.on_screen(*q) for q in m.line]
+    top = w.sheet.translate_coordinates(m, 0, 0)[1]
+    check(all(0 <= x <= 360 and 60 <= y <= top for x, y in xs), "...all of it on the screen, above the card", (min(xs), max(xs), top))
+    shot(w, "maps-6-way")
+    press(w, "Steps")
+    check(words(w).startswith("Start") and "You are there" in words(w) and "take the second exit onto Airport Road" in words(w) and "Leave" not in words(w), "its steps in words", words(w)[:400])
+    shot(w, "maps-7-steps")
+    w.back()
+    w.back()
+    check(m.line is None and "Directions" in words(w), "back goes to the place", words(w))
+    w.back()
+    check(w.card is None, "...and back again to the map")
+    press(w, "Your places")
+    check("Osu" in words(w), "the star has the saved places", words(w))
+    w.back()
+    w.search("Nowhere at all")
+    check(until(lambda: "Nothing with that name" in words(w)), "a name that isn't there is said", words(w))
+    w.back()
+    off.append(1)
+    w.search("Osu")
+    check(until(lambda: "That didn't work" in words(w)), "without an answer that is said too", words(w))
+    shot(w, "maps-8-no-answer")
+    w.back()
+    n = len(m.pictures.failed)
+    m.put(*world.flat(6.7, -1.6), 12)
+    check(until(lambda: len(m.pictures.failed) > n), "pictures that don't come are left for a while")
+    m.put(*world.flat(5.56, -0.19), 12)
+    m.seen.clear()
+    pump(0.4)
+    check(len(m.seen) >= 6, "what was looked at is there without internet", len(m.seen))
+    w.open(["geo:5.6,-0.18?q=Accra Mall"])
+    check("Accra Mall" in words(w), "another app can hand over a place", words(w))
+    end(w)
+
+
+def live_maps():
+    """The real servers (only when asked: LIVE=1)."""
+    from nexa_maps import app, world
+    world.save({"saved": [], "at": [*world.flat(5.56, -0.19), 13], "start": None})
+    w = show(app.Maps)
+    until(lambda: len(w.map.seen) >= 6, 30)
+    pump(4)
+    shot(w, "live-1")
+    w.search("Independence Square Accra")
+    until(lambda: "Accra" in words(w) and "Looking" not in words(w), 25)
+    shot(w, "live-2")
+    airport = {"name": "Accra International Airport", "where": "Airport Residential Area, Accra", "lat": 5.60384, "lon": -0.168269}
+    w.back()
+    p = world.find("Independence Square Accra")[0]
+    w.show_place(p)
+    pump(6)
+    shot(w, "live-3")
+    w.way(airport, p)
+    check(until(lambda: "By car" in words(w), 30), "live: the way from the airport", words(w))
+    pump(8)
+    shot(w, "live-4")
+    press(w, "Steps")
+    shot(w, "live-5")
+    end(w)
+
+
 def programs():
     """Each as the real program, started twice: the second only shows the first."""
-    apps = ["contacts", "phone", "messages", "clock", "calendar", "camera", "recorder", "weather"]
+    apps = ["contacts", "phone", "messages", "clock", "calendar", "camera", "recorder", "weather", "maps"]
     run = {a: subprocess.Popen([sys.executable, "-m", f"nexa_{a}"], stderr=subprocess.PIPE, text=True) for a in apps}
 
     def up():

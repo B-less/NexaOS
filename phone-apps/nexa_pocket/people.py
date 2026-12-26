@@ -90,6 +90,9 @@ def show(win, cid, changed=lambda: None):
             b.set_margin_start(10)
             b.pack_start(ui.label(text, wrap=True), False, False, 0)
             b.pack_start(ui.label(name, "pk-sub"), False, False, 0)
+            if name == "Address" and ui.has("nexa-maps"):
+                go = ui.button("", "find-location-symbolic", lambda t=text: ui.start("nexa-maps", t), "pk-flat", tip="Show on the map")
+                b = ui.line(b, go, grow=0)
             facts.pack_start(b, False, False, 0)
     if facts.get_children():
         page.pack_start(facts, False, False, 0)

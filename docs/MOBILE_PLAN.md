@@ -142,7 +142,7 @@ drives layer already are). On top:
 ## 6. Apps
 
 - **The phone's own apps** (`phone-apps/`, December 2026): Phone, Contacts,
-  Messages, Clock, Calendar, Camera, Recorder and Weather. All but Phone and
+  Messages, Clock, Calendar, Camera, Recorder, Weather and Maps. All but Phone and
   Messages are on the PC too. They share one private SQLite file
   (`~/.local/share/nexa-pocket/pocket.db`), so the keypad knows your people
   and the Calendar their birthdays. **nexa-remind** runs in the background:
@@ -158,12 +158,27 @@ drives layer already are). On top:
   a real network, and a SIM that is locked, must be tried on the first real
   phone.
   Still to come: waking a suspended phone for an alarm, picture messages.
+- **Maps** (`phone-apps/nexa_maps`): the map, places by name, saved places and
+  the way there by car, from OpenStreetMap's servers and OSRM's
+  (router.project-osrm.org). What was looked at is kept and works without
+  internet. Those servers are run by volunteers for light use and the app
+  keeps to their rules (`world.py`); before NexaOS has many users it needs map
+  servers of its own (`NEXA_MAPS_TILES`, `_PLACES`, `_ROUTES`). They learn
+  which places you look at. No GPS yet: you say where you start; "where am I"
+  and spoken directions come with the first real phone. Other apps open it
+  with `geo:` addresses; Contacts does for an address.
+- **Nexa Browser** says it is a phone, so sites send their phone page; one
+  that is still too wide is shown smaller ("PC pages" in the menu asks for
+  the other). `scripts/test-phone-browser.sh`.
+- **Backup** is also under Settings > Storage.
 - The Terminal isn't on the phone's home or in its search.
 - **The Store on a phone** has the apps from `apps/` with a phone layout
   (`MOBILE_STORE_APPS` in build.conf, built for aarch64 by
   `NEXA_ARCH=aarch64 sh scripts/build-apps.sh`): Mail, Backup, Video Player
   and Focus Timer. Mail and Backup come installed (`MOBILE_APPS`), put there
-  by the system broker like any other, so they can be removed. The online
+  by the system broker like any other, so they can be removed. (The broker
+  works only behind the kernel's Landlock, so while the image is made the
+  building computer's own copy of it runs, not an imitated ARM one.) The online
   catalogue has the PC's apps, so a phone doesn't list it yet.
 - **C and NexaLang apps** get the phone's look from `nexalang/src/phone_ui.h`,
   the counterpart of phone.py: the title and its arrow, the swipe back,

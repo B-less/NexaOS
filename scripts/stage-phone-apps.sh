@@ -1,6 +1,6 @@
 #!/bin/sh
 # Stage the everyday apps (phone-apps/): Contacts, Clock, Calendar, Camera,
-# Recorder and Weather everywhere; Phone and Messages only on the phone
+# Recorder, Weather and Maps everywhere; Phone and Messages only on the phone
 # (a PC has no modem). nexa-remind rings and reminds while they are closed.
 set -eu
 
@@ -37,6 +37,7 @@ app calendar Calendar "Your days, with reminders" "Office;Calendar;"
 app camera Camera "Photos and videos" "AudioVideo;Photography;"
 app recorder Recorder "Record a voice or a sound" "AudioVideo;Audio;Recorder;"
 app weather Weather "Now and the next days" "Utility;"
+app maps Maps "Look around, find a place and the way there" "Utility;Maps;" "MimeType=x-scheme-handler/geo;" " %u"
 if [ "${NEXA_ARCH:-x86_64}" = aarch64 ]; then
     app phone Phone "Call someone" "Network;Telephony;" "MimeType=x-scheme-handler/tel;" " %u"
     app messages Messages "Write a text" "Network;Telephony;" "MimeType=x-scheme-handler/sms;" " %u"
