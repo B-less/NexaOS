@@ -140,5 +140,13 @@ memory for this test, no graphics card), with the Android without Google:
   with the number a phone's button has (158). Android goes by that, not by the
   key's name.
 
-Not tried there: the Android with the Play Store, and the download from
-Waydroid's servers.
+Then all of it in the finished image with the 4 GB `start-nexaos-mobile.bat`
+gives it, the same Android served from this computer: download with checksum
+and unpacking (5 minutes here), "Open Android" to its home (11 minutes, 2 GB of
+memory still free), an app installed with its own icon on the home, typing with
+Android's keyboard and with the computer's, and "Remove Android", which left
+nothing behind. That run found three things the test system had and the image
+had not (dnsmasq's account, cgroup v2, 127.0.0.1); the boot test checks them.
+
+Not tried: the Android with the Play Store, and the download from Waydroid's
+own servers.
