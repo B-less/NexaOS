@@ -181,6 +181,14 @@ def look(n):
 look(json.load(sys.stdin)); sys.exit(1)
 """.strip()
 
+# Whether any window of the app named is on the screen.
+SEEN = """
+import json, sys
+def look(n):
+    return n.get("app_id") == sys.argv[1] and bool(n.get("visible")) or any(look(k) for k in n.get("nodes", []) + n.get("floating_nodes", []))
+print(look(json.load(sys.stdin)))
+""".strip()
+
 
 def as_user(command):
     return f'su user -c "XDG_RUNTIME_DIR=/run/user/1000 SWAYSOCK=$(ls /run/user/1000/sway-ipc.*) {command}"'
@@ -271,7 +279,7 @@ def main(argv):
         ok = bool(got and got.strip().isdigit())
         failed += not ok
         print(f"{'ok  ' if ok else 'FAIL'} nexa-remind runs" + ("" if ok else f": {got!r}"), flush=True)
-        for app in ("phone", "messages", "contacts", "clock", "calendar", "camera", "recorder", "weather"):
+        for app in ("phone", "messages", "contacts", "clock", "calendar", "camera", "recorder", "weather", "maps"):
             vm.run(as_user(f"swaymsg exec nexa-{app}"))
             where = vm.run(f"for i in $(seq 60); do {as_user('swaymsg -t get_tree')} | python3 -c '{WINDOW}' nexa-{app} && break; sleep 1; done", 200)
             ok = where == "0 360"
@@ -285,13 +293,15 @@ def main(argv):
             vm.run(as_user(f"swaymsg exec 'nexa-settings {page}'"))
             vm.run("sleep 45", 200)
             vm.shot(os.path.join(shots, f"settings-{page}.png"))
-        # A swipe from the edge: from a Settings page to the list of pages.
-        vm.run("rm -f /run/user/*/nexa-back")
-        vm.slide((4, 700), (320, 700), seconds=0.5)
-        got = vm.run("for i in $(seq 20); do cat /run/user/*/nexa-back 2>/dev/null && break; sleep 1; done", 60)
-        ok = got == "here"
+        # A swipe from the edge: from a Settings page to the list of pages, and
+        # from there home. (One that did nothing would leave Settings open.)
+        got = []
+        for _ in range(2):
+            vm.slide((4, 700), (320, 700), seconds=0.5)
+            got.append(vm.run(f"sleep 8; {as_user('swaymsg -t get_tree')} | python3 -c '{SEEN}' nexa-settings"))
+        ok = got == ["True", "False"]
         failed += not ok
-        print(f"{'ok  ' if ok else 'FAIL'} a swipe from the edge goes back" + ("" if ok else f": {got!r}"), flush=True)
+        print(f"{'ok  ' if ok else 'FAIL'} a swipe from the edge goes back a page, the next one home" + ("" if ok else f": {got!r}"), flush=True)
         # The app that came from the Store's catalogue, started confined.
         vm.run(as_user("swaymsg exec mail"))
         where = vm.run(f"for i in $(seq 60); do {as_user('swaymsg -t get_tree')} | python3 -c '{WINDOW}' mail && break; sleep 1; done", 200)
