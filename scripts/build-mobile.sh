@@ -60,6 +60,10 @@ step_tools() {
     sh scripts/build-native.sh
     sh scripts/build-c-tools.sh
     sh scripts/build-apps.sh
+    # Installs the apps that come with the phone, on this computer (stage-store.sh)
+    (NEXA_ARCH=$(uname -m); [ "$NEXA_ARCH" != arm64 ] || NEXA_ARCH=aarch64
+    export NEXA_ARCH
+    ONLY=nexa-brokerd DEST="$out/host" sh scripts/build-native.sh)
     run "nexa-rust:$images" gcc -O2 -Wall -static -DNEXA_PHONE -o "$out/bootsplash_bin" bootsplash.c -lm
 }
 

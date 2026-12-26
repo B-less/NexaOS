@@ -68,17 +68,25 @@ Keywords=apps;install;software;store;update;
 DESKTOP_EOF
 
 # Installed the way the Store does it: by the system broker, which checks the
-# signature. (What they need is in the image: nothing is downloaded.)
+# signature. (What they need is in the image: nothing is downloaded.) It works
+# only behind the kernel's Landlock, which a processor being imitated doesn't
+# have: this computer's own build of the broker does it (build-mobile.sh).
 if [ "${NEXA_ARCH:-x86_64}" != x86_64 ] && [ -d "$rootfs/usr/share/nexa-store/repo" ]; then
+    broker=$base/${NEXA_OUT:-build}/host/nexa-brokerd
+    [ -x "$broker" ] || { echo "no $broker: run scripts/build-mobile.sh tools" >&2; exit 1; }
+    install -m 0755 "$broker" "$rootfs/tmp/broker"
+    null=
+    [ -e "$rootfs/dev/null" ] || { mknod -m 666 "$rootfs/dev/null" c 1 3; null=$rootfs/dev/null; }
     for app in $(sed -n 's/^MOBILE_APPS=//p' "$base/build.conf" | tr , ' '); do
         pkg=$(cd "$rootfs" && ls "usr/share/nexa-store/repo/packages/$app"-*.nexa)
         said=$(printf '{"action": "install_app", "args": {"path": "/%s", "allow_unverified": false}, "caller": {"uid": 0, "user": "root"}}' "$pkg" |
-            chroot "$rootfs" /usr/local/bin/nexa-brokerd exec)
+            chroot "$rootfs" /tmp/broker exec) || true
         case $said in
             *'"ok":true'*|*'"ok": true'*) echo "$app is installed" ;;
-            *) echo "$app could not be installed: $said" >&2; exit 1 ;;
+            *) rm -f "$rootfs/tmp/broker" $null; echo "$app could not be installed: $said" >&2; exit 1 ;;
         esac
     done
+    rm -f "$rootfs/tmp/broker" $null
 fi
 
 echo "nexa-store staged into $rootfs"

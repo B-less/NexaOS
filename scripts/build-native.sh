@@ -3,6 +3,7 @@
 #   sh scripts/build-native.sh           release build of every tool
 #   sh scripts/build-native.sh test      cargo test for the whole workspace
 #   NEXA_ARCH=aarch64 sh scripts/...      the same for phones (build/aarch64/native)
+#   ONLY=nexa-brokerd DEST=build/x sh ... only that tool, into build/x
 #
 # Fast on repeat: a builder image with Rust already installed (nexa-rust),
 # one Cargo workspace (shared dependencies compile once) and a persistent
@@ -19,9 +20,10 @@ fi
 # PCs: tools/target, as always. Others keep theirs with their output.
 targets=/src/tools/target
 [ "$out" = build ] || targets=/src/$out/target
-mkdir -p "$repo/$out/native" /var/tmp/nexa-cargo
+dest=${DEST:-$out/native}
+mkdir -p "$repo/$dest" /var/tmp/nexa-cargo
 docker run --rm -v "$repo:/src" -v /var/tmp/nexa-cargo:/root/.cargo/registry \
-    -e MODE="$mode" -e OUT="/src/$out/native" -e CARGO_TARGET_DIR="$targets" -e OWNER="$(id -u):$(id -g)" -w /src/tools "$image" sh -c '
+    -e MODE="$mode" -e ONLY="${ONLY:-}" -e OUT="/src/$dest" -e CARGO_TARGET_DIR="$targets" -e OWNER="$(id -u):$(id -g)" -w /src/tools "$image" sh -c '
 set -e
 target=$(rustc -vV | sed -n "s/^host: //p")
 if [ "$MODE" = test ]; then
@@ -29,6 +31,12 @@ if [ "$MODE" = test ]; then
     grep -E "^test result|FAILED|panicked|^error" /tmp/test.log || true
     [ $rc = 0 ] || { tail -40 /tmp/test.log; exit $rc; }
 else
+    if [ -n "$ONLY" ]; then
+        RUSTFLAGS="-C target-feature=+crt-static" cargo build --release -p "$ONLY" -q --target "$target"
+        install -m 0755 "$CARGO_TARGET_DIR/$target/release/$ONLY" "$OUT/$ONLY"
+        chown -R "$OWNER" "$CARGO_TARGET_DIR" /src/tools/Cargo.lock "$OUT" 2>/dev/null || true
+        exit 0
+    fi
     # An explicit --target keeps the static flag off build-time macro crates.
     RUSTFLAGS="-C target-feature=+crt-static" cargo build --release --workspace -q --target "$target"
     # Each crate'"'"'s main binary, plus any extra ones (src/bin/*.rs, such as

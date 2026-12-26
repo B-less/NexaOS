@@ -67,6 +67,12 @@ TOR_NOTE = ("Traffic from this window goes through the Tor network and nothing i
 NEWTAB = "about:blank"
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 
+# What a phone says it is. Sites (Google for one) give their phone page only to
+# names they know, and there is none for NexaOS.
+PHONE_AGENT = ("Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/605.1.15 (KHTML, like Gecko) "
+               "Version/18.0 Mobile Safari/605.1.15")
+PC_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+
 PREFS = Prefs()
 BOOKMARKS = Bookmarks()
 _history = None
@@ -135,6 +141,8 @@ def _make_settings(private, use_tor):
     for prop, value in want.items():
         if s.find_property(prop):
             s.set_property(prop, value)
+    if phone.on():
+        s.set_user_agent(PHONE_AGENT)
     return s
 
 
@@ -212,7 +220,7 @@ class Tab:
         head = Gtk.Box(spacing=4)
         self.icon = Gtk.Image.new_from_icon_name("text-html-symbolic", Gtk.IconSize.MENU)
         self.spinner = Gtk.Spinner()
-        self.title = Gtk.Label(label="New tab", ellipsize=Pango.EllipsizeMode.END, width_chars=14, max_width_chars=18, xalign=0)
+        self.title = Gtk.Label(label="New tab", ellipsize=Pango.EllipsizeMode.END, width_chars=10 if phone.on() else 14, max_width_chars=18, xalign=0)
         self.audio = Gtk.Button(label="🔊")
         self.audio.set_name("tabaudio")
         self.audio.set_no_show_all(True)
@@ -554,7 +562,11 @@ class BrowserWindow(Gtk.Window):
         toolbar.reorder_child(self.menu_btn, -1)
         toolbar.set_border_width(0)
         toolbar.set_name("")
-        self.reader_btn.set_label("¶")
+        toolbar.remove(self.reader_btn)  # it is in the menu
+        # One page needs no row of tabs; the menu has "New tab" too.
+        for change in ("page-added", "page-removed"):
+            self.notebook.connect(change, lambda *_: self._show_tabs())
+        self._show_tabs()
         root.remove(toolbar)
         both = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         both.pack_start(address, False, False, 0)
@@ -562,6 +574,34 @@ class BrowserWindow(Gtk.Window):
         both.get_style_context().add_class("nexa-phone-bottom")
         both.get_style_context().add_class("nexa-phone-tight")
         root.pack_end(both, False, False, 0)
+
+    def _show_tabs(self):
+        self.notebook.set_show_tabs(not phone.on() or self.notebook.get_n_pages() > 1)
+
+    def _pc_pages(self):
+        """The page as a PC gets it, or a phone's again (for this window)."""
+        pc = self.settings.get_user_agent() == PHONE_AGENT
+        self.settings.set_user_agent(PC_AGENT if pc else PHONE_AGENT)
+        self.pc_label.set_text("Phone pages" if pc else "PC pages")
+        if self.view():
+            self.view().reload_bypass_cache()
+
+    def _fit_page(self, view):
+        """On a phone, a page made wider than the screen is shown smaller,
+        unless you chose how big this site is."""
+        uri = view.get_uri() or ""
+        if not phone.on() or site_of(uri) in PREFS["zoom"]:
+            return
+
+        def got(v, res):
+            try:
+                room, wide = (float(n) for n in v.evaluate_javascript_finish(res).to_string().split())
+            except (GLib.Error, ValueError):
+                return
+            if room and wide > room * 1.04 and v.get_uri() == uri and not v.is_loading():
+                v.set_zoom_level(max(0.5, v.get_zoom_level() * room / wide))
+        view.evaluate_javascript("innerWidth + ' ' + (document.scrollingElement || document.documentElement).scrollWidth",
+                                 -1, None, None, None, got)
 
     def _menu_popover(self):
         pop = Gtk.Popover()
@@ -573,13 +613,14 @@ class BrowserWindow(Gtk.Window):
             b.set_name("menuitem")
             row = Gtk.Box(spacing=24)
             row.pack_start(Gtk.Label(label=label, xalign=0), True, True, 0)
-            if accel:
+            if accel and not phone.on():
                 a = Gtk.Label(label=accel)
                 a.set_name("panel-muted")
                 row.pack_end(a, False, False, 0)
             b.add(row)
             b.connect("clicked", lambda *_: (pop.popdown(), fn()))
             box.pack_start(b, False, False, 0)
+            return row.get_children()[0]
         item("New tab", "Ctrl+T", lambda: self.new_tab(None))
         item("New private window", "Ctrl+Shift+N", _open_private_window)
         item("New Tor window", "", lambda: _track(BrowserWindow(use_tor=True)))
@@ -607,14 +648,22 @@ class BrowserWindow(Gtk.Window):
             b.connect("clicked", lambda _b, d=d: self.zoom(d))
             zoom.pack_start(b, False, False, 0)
         box.pack_start(zoom, False, False, 2)
-        item("Full screen", "F11", self.toggle_fullscreen)
-        item("Print…", "Ctrl+P", self.print_page)
-        item("View page source", "Ctrl+U", self.view_source)
-        item("Developer tools", "F12", lambda: self.view().get_inspector().show())
+        if phone.on():
+            self.pc_label = item("PC pages", "", self._pc_pages)
+        else:
+            item("Full screen", "F11", self.toggle_fullscreen)
+            item("Print…", "Ctrl+P", self.print_page)
+            item("View page source", "Ctrl+U", self.view_source)
+            item("Developer tools", "F12", lambda: self.view().get_inspector().show())
         box.pack_start(Gtk.Separator(), False, False, 4)
         item("Settings", "", self.show_settings)
-        box.show_all()
-        pop.add(box)
+        inside = box
+        if phone.on():  # taller than the screen
+            inside = Gtk.ScrolledWindow(propagate_natural_height=True, propagate_natural_width=True, max_content_height=480)
+            inside.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            inside.add(box)
+        inside.show_all()
+        pop.add(inside)
         return pop
 
     def _findbar(self):
@@ -969,6 +1018,7 @@ class BrowserWindow(Gtk.Window):
             self._sync_buttons()
         if event == WebKit2.LoadEvent.FINISHED:
             self.url_entry.set_progress_fraction(0)
+            GLib.timeout_add(300, lambda: self.tab_of(view) and self._fit_page(view) and False)
 
     def _on_decide_policy(self, view, decision, decision_type):
         if decision_type == WebKit2.PolicyDecisionType.NAVIGATION_ACTION:
@@ -1021,7 +1071,7 @@ class BrowserWindow(Gtk.Window):
 
     def _on_unfullscreen(self, _view):
         self.toolbar.show()
-        self.notebook.set_show_tabs(True)
+        self._show_tabs()
         return False
 
     def toggle_fullscreen(self):

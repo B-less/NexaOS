@@ -13,6 +13,7 @@ on:
       - 'scripts/provision-rootfs.sh'
       - 'scripts/build-apps.sh'
       - 'scripts/stage-store.sh'
+      - 'scripts/build-native.sh'
       - 'scripts/generate-configs.sh'
       - 'scripts/build-initramfs.sh'
       - 'power/**'

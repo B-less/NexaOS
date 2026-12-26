@@ -21,6 +21,9 @@ headerbar.nexa-titlebar {{ background-image: none; background-color: @nexa_bg_de
 #pagetitle, #page-title {{ font-size: 22px; font-weight: 800; }}
 #fieldlabel, #status, #error, #sidehead, #panel-muted, .nexa-caption {{ font-size: 13px; }}
 
+/* A finger points at nothing: what a pointer would be told only covers things. */
+tooltip, tooltip * {{ opacity: 0; }}
+
 /* Buttons: pills, as tall as a finger */
 button {{ min-height: 42px; min-width: 24px; padding: 0 17px; border-radius: 999px; border: none; box-shadow: none;
     background-image: none; background-color: alpha(@nexa_text_strong, 0.11); color: @nexa_text_strong; text-shadow: none; {drop} }}
